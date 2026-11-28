@@ -27,7 +27,7 @@ const saveFilters = (userId,value) => {
   try {window.localStorage.setItem(filterStorageKey(userId),JSON.stringify(value))}catch {/* Storage may be disabled. */}
 }
 
-export default function MioReplenishmentReview({userId,review,busy,onClose,onUpdate,onSend,onRecheckLawPay,onPreview,onConnect,connected,onSetEligibility,onFlagWithdrawal,onUpdateLimits}) {
+export default function MioReplenishmentReview({userId,review,busy,onClose,onUpdate,onSend,onRecheckLawPay,onPreview,onConnect,connected,connectionError,onSetEligibility,onFlagWithdrawal,onUpdateLimits}) {
   const closeRef=useRef(null)
   const [selectedId,setSelectedId]=useState(null)
   const [tab,setTab]=useState('overview')
@@ -76,6 +76,7 @@ export default function MioReplenishmentReview({userId,review,busy,onClose,onUpd
         </button>
         <span style={{fontSize:12,color:'#475569'}}>This fetches new transactions and recalculates the audit. It does not create invoices, move funds or send emails.</span>
       </div>
+      {connectionError&&!connected&&<p role="alert" style={{color:'#9a3412'}}>{connectionError}</p>}
       {review.error&&<p role="alert">{review.error}</p>}
       {!!failedRows.length&&<section role="alert" style={{background:'#fff7ed',border:'1px solid #fdba74',borderRadius:8,padding:'12px 14px',margin:'12px 0'}}>
         <strong style={{color:'#9a3412'}}>{failedRows.length} matter{failedRows.length===1?'':'s'} need attention in this tab</strong>

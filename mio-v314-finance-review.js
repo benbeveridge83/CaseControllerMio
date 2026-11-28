@@ -3,7 +3,87 @@ const app=fs.readFileSync(new URL('./src/mioFinanceReviewApp.inc',import.meta.ur
 function once(code,from,to,label){if(code.split(from).length!==2)throw Error(`V314 ${label}: source anchor not unique`);return code.replace(from,to)}
 function editFunction(code,name,edit){const re=new RegExp('  (?:async )?function '+name+'\\('),match=re.exec(code);if(!match)throw Error(`V314 missing ${name}`);const start=match.index,next=/\n {2}(?:async )?function /.exec(code.slice(start+match[0].length));if(!next)throw Error(`V314 missing end ${name}`);const end=start+match[0].length+next.index;return code.slice(0,start)+edit(code.slice(start,end))+code.slice(end)}
 export default function financeReview(){return {name:'mio-v314-finance-review',enforce:'pre',transform(source,id){if(!id.split('?')[0].replaceAll('\\','/').endsWith('/src/App.jsx'))return null
- let code="import MioReplenishmentReview from './MioReplenishmentReview.jsx'\nimport MioReplenishmentMatterSettings from './MioReplenishmentMatterSettings.jsx'\nimport {loadReplenishmentSettings,saveReplenishmentSettings} from './mioReplenishmentSettings.js'\nimport {sectionAReplenishmentEligibility} from './mioReplenishmentHandoff.js'\nimport {classifyReplenishmentMatter,overrideAllowed,calculateReplenishmentCents} from './mioReplenishmentTabs.js'\nimport {assertCurrentTrustLedger} from './mioReplenishmentPostLedger.js'\nimport {replenishmentFingerprint,claimReplenishmentSend,finishReplenishmentClaim,releaseUnstartedReplenishmentClaim} from './mioReplenishmentClaims.js'\nimport {passesTrustMinimum,compareInvoiceRows,replenishmentCandidate,replenishmentPlan,operatingPaymentMarkers,scanLawPayPages,auditLawPayRecords,lawPayReconciliationMessage,bulkInvoiceActionEligibility,lawPayAccountLabel} from './mioFinanceReview.js'\nimport {lawPayAttributionEntry,lawPayAttributionState,lawPayAttributionSummary,duplicateLawPayAttribution,lawPayTransactionId,accountKind,transactionMoneyOut} from './mioLawPayAttribution.js'\n"+source
+ let code="import {microsoftClient,microsoftRedirectResult} from './mioMicrosoftConnection.js'\nimport MioReplenishmentReview from './MioReplenishmentReview.jsx'\nimport MioReplenishmentMatterSettings from './MioReplenishmentMatterSettings.jsx'\nimport {loadReplenishmentSettings,saveReplenishmentSettings} from './mioReplenishmentSettings.js'\nimport {sectionAReplenishmentEligibility} from './mioReplenishmentHandoff.js'\nimport {classifyReplenishmentMatter,overrideAllowed,calculateReplenishmentCents} from './mioReplenishmentTabs.js'\nimport {assertCurrentTrustLedger} from './mioReplenishmentPostLedger.js'\nimport {replenishmentFingerprint,claimReplenishmentSend,finishReplenishmentClaim,releaseUnstartedReplenishmentClaim} from './mioReplenishmentClaims.js'\nimport {passesTrustMinimum,compareInvoiceRows,replenishmentCandidate,replenishmentPlan,operatingPaymentMarkers,scanLawPayPages,auditLawPayRecords,lawPayReconciliationMessage,bulkInvoiceActionEligibility,lawPayAccountLabel} from './mioFinanceReview.js'\nimport {lawPayAttributionEntry,lawPayAttributionState,lawPayAttributionSummary,duplicateLawPayAttribution,lawPayTransactionId,accountKind,transactionMoneyOut} from './mioLawPayAttribution.js'\n"+source
+ code=once(code,"  const [serviceGraphAuth, setServiceGraphAuth] = useState(() => {\n    try { return JSON.parse(localStorage.getItem('caseMioServiceGraphAuth') || 'null') || { connected: false, account: null } }\n    catch { return { connected: false, account: null } }\n  })","  const [serviceGraphAuth, setServiceGraphAuth] = useState({ connected: false, account: null })\n  const [microsoftConnectionError, setMicrosoftConnectionError] = useState('')",'session-scoped Microsoft connection')
+ code=once(code,"      caseMioServiceGraphAuth: { setter: setServiceGraphAuth, kind: 'object', fallback: { connected: false, account: null } },\n",'', 'do not hydrate Microsoft browser session from cloud')
+ code=once(code,"  useEffect(() => {\n    try { saveMioStateKey('caseMioServiceGraphAuth', JSON.stringify(serviceGraphAuth)) } catch {}\n  }, [serviceGraphAuth])\n",'', 'do not cloud-save browser Microsoft session')
+ code=editFunction(code,'getServiceMsalApp',()=>`  async function getServiceMsalApp() {
+    const clientId = (serviceGraphConfig.clientId || '').trim()
+    if (!clientId) throw new Error('Enter the Microsoft Application (client) ID in Service Email Settings first.')
+    const config = { clientId, authority: serviceGraphAuthority(), redirectUri: serviceGraphRedirectUri() }
+    return microsoftClient(config, async () => {
+      const msalLib = await loadMicrosoftMsalScript()
+      const app = new msalLib.PublicClientApplication({
+        auth: { ...config, navigateToLoginRequestUrl: false },
+        system: { allowNativeBroker: false },
+        cache: { cacheLocation: 'sessionStorage', storeAuthStateInCookie: false }
+      })
+      await app.initialize()
+      return app
+    })
+  }
+`)
+ const authStart=code.indexOf('useEffect(() => {\n  async function finishMicrosoftRedirectSignIn() {')
+ const authEnd=code.indexOf(' async function connectMicrosoftGraph() {',authStart)
+ if(authStart<0||authEnd<authStart)throw Error('V314 Microsoft redirect effects changed')
+ code=code.slice(0,authStart)+`useEffect(() => {
+  let cancelled = false
+  async function restoreMicrosoftGraphConnection() {
+    try {
+      const clientId = (serviceGraphConfig.clientId || '').trim()
+      if (!clientId) return
+      const config = { clientId, authority: serviceGraphAuthority(), redirectUri: serviceGraphRedirectUri() }
+      const app = await getServiceMsalApp()
+      const {result} = await microsoftRedirectResult(config, () => app)
+      const account = result?.account || app.getActiveAccount() || app.getAllAccounts()[0]
+      if (cancelled) return
+      if (!account) {
+        if (sessionStorage.getItem('caseMioMicrosoftReturnHash')) throw new Error('Microsoft returned without an account. Please reconnect and choose the billing-enabled account.')
+        return
+      }
+      app.setActiveAccount(account)
+      // An account alone is insufficient: sending requires a usable Graph token.
+      const token = result?.accessToken ? result : await app.acquireTokenSilent({ scopes: serviceGraphScopes, account })
+      if (!token?.accessToken || cancelled) throw new Error('Microsoft did not provide an email access token.')
+      setServiceGraphAuth({connected:true,account:{username:account.username||'',name:account.name||''},connected_at:new Date().toISOString()})
+      setMicrosoftConnectionError('')
+      setServiceGraphConfig(current=>({...current,mode:'live'}))
+      const returnHash=sessionStorage.getItem('caseMioMicrosoftReturnHash')
+      if(returnHash){
+        sessionStorage.removeItem('caseMioMicrosoftReturnPage')
+        sessionStorage.removeItem('caseMioMicrosoftReturnHash')
+        window.history.replaceState(null,'',returnHash)
+        setPage(returnHash.replace(/^#/,'').split('?')[0]||'service_inbox')
+      }
+      setServiceEmailScanNote('Connected to Microsoft as '+(account.username||account.name||'signed-in user')+'.')
+    } catch(error) {
+      if(cancelled)return
+      console.error('Microsoft redirect sign-in failed:',error)
+      setServiceGraphAuth({connected:false,account:null})
+      setMicrosoftConnectionError('Microsoft sign-in failed: '+(error.message||error))
+      setServiceEmailScanNote('Microsoft sign-in failed: '+(error.message||error))
+    } finally { if(!cancelled)setServiceGraphBusy(false) }
+  }
+  restoreMicrosoftGraphConnection()
+  return()=>{cancelled=true}
+}, [])
+`+code.slice(authEnd).replace(/^ async function connectMicrosoftGraph\(\)/,'  async function connectMicrosoftGraph()')
+ code=editFunction(code,'connectMicrosoftGraph',part=>{
+   part=once(part,'    clearLegacyMicrosoftMsalCache()\n    clearMicrosoftInteractionState()\n    const app = await getServiceMsalApp()',`    setMicrosoftConnectionError('')
+    const clientId = (serviceGraphConfig.clientId || '').trim()
+    const config = { clientId, authority: serviceGraphAuthority(), redirectUri: serviceGraphRedirectUri() }
+    const app = await getServiceMsalApp()
+    await microsoftRedirectResult(config, () => app)`,'complete previous redirect before login')
+   return once(part,"    setServiceGraphAuth({ connected: false, account: null })\n    setServiceEmailScanNote(`Microsoft connection failed: ${error.message || error}`)","    setServiceGraphAuth({ connected: false, account: null })\n    setMicrosoftConnectionError(`Microsoft connection failed: ${error.message || error}`)\n    setServiceEmailScanNote(`Microsoft connection failed: ${error.message || error}`)",'show auth error')
+ })
+ code=editFunction(code,'getMicrosoftGraphToken',part=>{
+   part=once(part,'    const app = await getServiceMsalApp()\n    await app.handleRedirectPromise().catch(() => null)',`    const clientId = (serviceGraphConfig.clientId || '').trim()
+    const config = { clientId, authority: serviceGraphAuthority(), redirectUri: serviceGraphRedirectUri() }
+    const app = await getServiceMsalApp()
+    await microsoftRedirectResult(config, () => app)`,'share redirect result')
+   part=part.replaceAll('      clearMicrosoftInteractionState()\n','')
+   return once(part,"      if (!allowInteractive) {\n        throw new Error('Microsoft sign-in expired or needs consent. Click Connect / Reconnect Microsoft, finish Microsoft sign-in, then run the scan again.')", "      if (!allowInteractive) {\n        setServiceGraphAuth({connected:false,account:null})\n        setMicrosoftConnectionError('Microsoft sign-in expired or needs consent. Click Connect Microsoft and finish sign-in.')\n        throw new Error('Microsoft sign-in expired or needs consent. Click Connect / Reconnect Microsoft, finish Microsoft sign-in, then run the scan again.')",'expired token disconnects review')
+ })
  code=once(code,'  const [bulkInvoiceLedgerOpen, setBulkInvoiceLedgerOpen] = useState(false)','  const [bulkInvoiceLedgerOpen, setBulkInvoiceLedgerOpen] = useState(false)\n  const [bulkInvoiceSelectedIds,setBulkInvoiceSelectedIds]=useState([])','invoice selection state')
  code=editFunction(code,'replenishSelectedMatters',()=>app.trimEnd()+'\n')
  code=editFunction(code,'sendInvoiceDocumentEmail',part=>once(part,"method: 'POST', allowInteractive: true,","method: 'POST', allowInteractive: options.allowInteractive !== false, beforeRequest: options.onBeforeSend,",'noninteractive replenishment send'))
@@ -12,7 +92,7 @@ export default function financeReview(){return {name:'mio-v314-finance-review',e
    return once(part,'delete fetchOptions.allowInteractive','delete fetchOptions.allowInteractive\n    delete fetchOptions.beforeRequest','omit callback from fetch')
  })
  code=once(code,'        {renderDailyBillingModal()}',`        {renderDailyBillingModal()}
-        <MioReplenishmentReview userId={session?.user?.id} review={replenishmentReview} busy={bulkBillingBusy} onClose={()=>setReplenishmentReview(current=>({...current,open:false}))} onUpdate={updateReplenishmentRow} onSend={sendReplenishmentReview} onRecheckLawPay={recheckReplenishmentLawPay} onPreview={previewReplenishmentPdf} onConnect={connectMicrosoftGraph} connected={!!serviceGraphAuth?.connected} onSetEligibility={setReplenishmentEligibility} onFlagWithdrawal={flagReplenishmentWithdrawal} onUpdateLimits={setReplenishmentLimits} />`,'global review')
+        <MioReplenishmentReview userId={session?.user?.id} review={replenishmentReview} busy={bulkBillingBusy} onClose={()=>setReplenishmentReview(current=>({...current,open:false}))} onUpdate={updateReplenishmentRow} onSend={sendReplenishmentReview} onRecheckLawPay={recheckReplenishmentLawPay} onPreview={previewReplenishmentPdf} onConnect={connectMicrosoftGraph} connected={!!serviceGraphAuth?.connected} connectionError={microsoftConnectionError} onSetEligibility={setReplenishmentEligibility} onFlagWithdrawal={flagReplenishmentWithdrawal} onUpdateLimits={setReplenishmentLimits} />`,'global review')
  code=editFunction(code,'renderClientDashboardFinances',part=>{
    const labels=['Pending LawPay','Minimum balance','Retainer replenishment target','Replenishment amount']
    const lines=part.split('\n'),cards=lines.filter(line=>labels.some(label=>line.includes(`label: '${label}'`)))
