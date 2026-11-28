@@ -92,3 +92,12 @@ test('signer refuses to sign an already-signed or mis-identified envelope', () =
   assert.throws(() => signTylerSoapEnvelope({ xml: noBodyId, privateKeyPem: identity.privateKeyPem, certificatePem: identity.certificatePem }), /distinct wsu:Id/)
   assert.throws(() => signTylerSoapEnvelope({ xml: unsignedSoap(), privateKeyPem: 'not-a-key', certificatePem: identity.certificatePem }), /Private key/)
 })
+
+test('accepts an allowlist of pins so a new certificate can rotate in', () => {
+  const signed = signOnce()
+  const pin = new X509Certificate(identity.certificatePem).fingerprint256
+  const otherPin = new X509Certificate(other.certificatePem).fingerprint256
+  const allow = verifyTylerSoapEnvelope({ xml: signed.xml, trustedCertificatePem: identity.certificatePem, approvedCertificateSha256Allowlist: [otherPin, pin], environment: 'stage' })
+  assert.equal(allow.cryptographicallyVerified, true)
+  assert.throws(() => verifyTylerSoapEnvelope({ xml: signed.xml, trustedCertificatePem: identity.certificatePem, approvedCertificateSha256Allowlist: [otherPin], environment: 'stage' }), /approved pin/)
+})
