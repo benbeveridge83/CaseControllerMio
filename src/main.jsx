@@ -1,3 +1,5 @@
+// Capture Microsoft's redirect response before Supabase or route startup reads the URL.
+import './mioMicrosoftConnection.js'
 import { StrictMode, lazy, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
