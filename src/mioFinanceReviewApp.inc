@@ -417,7 +417,12 @@
           await finishReplenishmentClaim(supabase,{...sendClaim,status:'sent',invoiceId:sent.id})
           sentCount++;updateReplenishmentRow(row.id,{invoice:sent,send_status:'sent',included:false,send_error:''})
         } catch(error) {
-          if(sendClaim){try{await finishReplenishmentClaim(supabase,{...sendClaim,status:'needs_review'})}catch{/* Claim stays locked pending manual review. */}}
+          if(sendClaim){
+            try {
+              if(sendStarted)await finishReplenishmentClaim(supabase,{...sendClaim,status:'needs_review'})
+              else await releaseUnstartedReplenishmentClaim(supabase,sendClaim)
+            } catch {/* Leave claim reserved if safe release cannot be verified. */}
+          }
           failedCount++
           updateReplenishmentRow(row.id,{send_status:sendStarted?'uncertain':'error',send_error:`${error?.message||error}${sendStarted?' Sending did not finish cleanly. Check Sent Items and the invoice email history before retrying; Mio will not automatically send it again.':''}`})
         }
