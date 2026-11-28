@@ -11,14 +11,33 @@ const locked = row => ['sent','sending','blocked','uncertain','error'].includes(
 const normalizeFilter = value => String(value??'').trim()
 const filterOptions = (rows,field) => [...new Set(rows.map(row=>normalizeFilter(row[field])).filter(Boolean))].sort((a,b)=>a.localeCompare(b))
 const defaultFilters = () => ({case_status:'',matter_status:'',case_type:''})
+const filterStorageKey = userId => `mioReplenishmentReviewFiltersV1:${userId}`
+const readFilters = userId => {
+  if(!userId)return defaultFilters()
+  try {
+    const value=JSON.parse(window.localStorage.getItem(filterStorageKey(userId))||'{}')
+    return Object.fromEntries(Object.keys(defaultFilters()).map(field=>[field,typeof value?.[field]==='string'?value[field]:'']))
+  }catch{return defaultFilters()}
+}
+const saveFilters = (userId,value) => {
+  if(!userId)return
+  try {window.localStorage.setItem(filterStorageKey(userId),JSON.stringify(value))}catch {/* Storage may be disabled. */}
+}
 
-export default function MioReplenishmentReview({review,busy,onClose,onUpdate,onSend,onRecheckLawPay,onPreview,onConnect,connected,onSetEligibility,onFlagWithdrawal,onUpdateLimits}) {
+export default function MioReplenishmentReview({userId,review,busy,onClose,onUpdate,onSend,onRecheckLawPay,onPreview,onConnect,connected,onSetEligibility,onFlagWithdrawal,onUpdateLimits}) {
   const closeRef=useRef(null)
   const [selectedId,setSelectedId]=useState(null)
   const [tab,setTab]=useState('overview')
   const [listTab,setListTab]=useState('eligible')
-  const [filters,setFilters]=useState(defaultFilters)
+  const [filters,setFilters]=useState(()=>readFilters(userId))
   const [confirmIds,setConfirmIds]=useState(null)
+  useEffect(()=>{setFilters(readFilters(userId))},[userId])
+  useEffect(()=>{
+    if(!userId)return
+    const sync=event=>{if(event.key===filterStorageKey(userId))setFilters(readFilters(userId))}
+    window.addEventListener('storage',sync)
+    return()=>window.removeEventListener('storage',sync)
+  },[userId])
   useEffect(()=>{if(!review.open)return;const prior=document.activeElement;closeRef.current?.focus();return()=>prior?.focus?.()},[review.open])
   if(!review.open)return null
   const allRows=review.rows||[]
@@ -29,7 +48,7 @@ export default function MioReplenishmentReview({review,busy,onClose,onUpdate,onS
   const failedRows=rows.filter(row=>['error','uncertain'].includes(row.send_status))
   const selectedTotal=ready.reduce((sum,row)=>sum+Number(row.amount||0),0)
   const filterActive=Object.values(filters).some(Boolean)
-  const setFilter=(field,value)=>{setConfirmIds(null);setSelectedId(null);setFilters(old=>({...old,[field]:value}))}
+  const setFilter=(field,value)=>{setConfirmIds(null);setSelectedId(null);setFilters(old=>{const next={...old,[field]:value};saveFilters(userId,next);return next})}
   const selectableRows=rows.filter(row=>!locked(row)&&(listTab==='eligible'||row.one_off_allowed))
   const selectVisible=(included)=>{setConfirmIds(null);selectableRows.filter(row=>!!row.included!==included).forEach(row=>onUpdate(row.id,{included}))}
   const showConfirmation=ids=>setConfirmIds(ids.map(String))
@@ -81,7 +100,7 @@ export default function MioReplenishmentReview({review,busy,onClose,onUpdate,onS
             {filterOptions(allRows,field).map(value=><option key={value} value={value}>{value}</option>)}
           </select>
         </label>)}
-        <button type="button" onClick={()=>{setFilters(defaultFilters());setConfirmIds(null)}} disabled={!filterActive} style={{padding:'9px 12px',border:'1px solid #cbd5e1',borderRadius:7,background:'#fff'}}>Clear filters</button>
+        <button type="button" onClick={()=>{const cleared=defaultFilters();saveFilters(userId,cleared);setFilters(cleared);setConfirmIds(null);setSelectedId(null)}} disabled={!filterActive} style={{padding:'9px 12px',border:'1px solid #cbd5e1',borderRadius:7,background:'#fff'}}>Clear filters</button>
         <span style={{fontSize:12,color:'#475569',marginLeft:'auto'}}>{rows.length} of {tabRows.length} matters shown</span>
       </div>
       {listTab==='excluded'&&<p style={{fontSize:12,color:'#475569',margin:'8px 0'}}>These matters are below minimum but not automatically selected. The Reason column explains why. Check an allowed matter for a one-time request up to its target; permanent settings do not change.</p>}

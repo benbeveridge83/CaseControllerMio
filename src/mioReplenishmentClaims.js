@@ -13,7 +13,18 @@ export async function claimReplenishmentSend(supabase,{userId,matterId,fingerpri
   const {data,error}=await supabase.from('mio_replenishment_send_claims')
     .insert({user_id:userId,matter_id:matterId,fingerprint,kind,status:'claimed'}).select().single();
   if(error) {
-    if(error.code==='23505')throw new Error('This replenishment decision was already started in another tab or earlier run. Check sent email and invoice history before retrying.');
+    if(error.code==='23505') {
+      // Only a recorded pre-send failure may be retried. Uncertain and sent
+      // claims stay reserved until their delivery has been reconciled.
+      const {data:retry,error:retryError}=await supabase.from('mio_replenishment_send_claims')
+        .update({status:'claimed',claimed_at:new Date().toISOString(),updated_at:new Date().toISOString()})
+        .eq('user_id',userId).eq('matter_id',matterId).eq('fingerprint',fingerprint)
+        .eq('status','failed_before_send').eq('kind',kind).is('invoice_id',null)
+        .select().maybeSingle();
+      if(retryError)throw retryError;
+      if(retry)return retry;
+      throw new Error('This replenishment decision was already started in another tab or earlier run. Check sent email and invoice history before retrying.');
+    }
     throw error;
   }
   return data;
@@ -28,10 +39,11 @@ export async function finishReplenishmentClaim(supabase,{userId,matterId,fingerp
 }
 
 export async function releaseUnstartedReplenishmentClaim(supabase,{userId,matterId,fingerprint}) {
-  // Only a claimed, unsent decision can be released; delivered and uncertain sends
-  // remain reserved to protect against duplicate financial communications.
+  // Preserve an audit record. DELETE had no grant or RLS policy, so the old
+  // release silently failed and left a permanent 409 on the next attempt.
   const {data,error}=await supabase.from('mio_replenishment_send_claims')
-    .delete().eq('user_id',userId).eq('matter_id',matterId)
+    .update({status:'failed_before_send',updated_at:new Date().toISOString()})
+    .eq('user_id',userId).eq('matter_id',matterId)
     .eq('fingerprint',fingerprint).eq('status','claimed').is('invoice_id',null)
     .select('fingerprint').maybeSingle()
   if(error)throw error
