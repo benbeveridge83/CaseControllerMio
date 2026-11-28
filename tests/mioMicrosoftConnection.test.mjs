@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { microsoftClient, microsoftRedirectResult } from '../src/mioMicrosoftConnection.js'
+import { microsoftAuthResponseHash, microsoftClient, microsoftRedirectResult } from '../src/mioMicrosoftConnection.js'
+
+test('captures a Microsoft response before Mio changes the route hash', () => {
+  assert.equal(microsoftAuthResponseHash('#code=abc&state=xyz'), '#code=abc&state=xyz')
+  assert.equal(microsoftAuthResponseHash('#error=consent_required&state=xyz'), '#error=consent_required&state=xyz')
+  assert.equal(microsoftAuthResponseHash('#billing'), undefined)
+})
 
 test('concurrent redirect restoration and token reads share one initialized client and redirect result', async () => {
   let creates = 0
