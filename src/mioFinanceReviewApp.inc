@@ -246,6 +246,21 @@
         sendingDisabledReason:reason}))
     } finally {setBulkBillingBusy(false)}
   }
+  function replenishmentInvoiceBalanceLink(invoice) {
+    const url=new URL(String(invoice.payment_url||''))
+    if(url.protocol!=='https:'||url.hostname!=='secure.lawpay.com'||
+       !['/pages/beveridgelaw/trust','/pages/beveridgelaw/operating'].includes(url.pathname))
+      throw new Error('Unverified LawPay payment link on invoice '+invoice.invoice_number)
+    const expectedPath=invoice.invoice_type==='trust_request'?'/pages/beveridgelaw/trust':'/pages/beveridgelaw/operating'
+    if(url.pathname!==expectedPath)throw new Error('Invoice '+invoice.invoice_number+' is linked to the wrong LawPay account.')
+    const remaining=Number(invoice.balance)
+    if(!Number.isFinite(remaining)||remaining<=0)throw new Error('Invoice balance must be positive.')
+    url.searchParams.set('amount',remaining.toFixed(2))
+    return url.toString()
+  }
+  function replenishmentInvoiceSection(label,items) {
+    return [label,...items.map(i=>'Invoice '+(i.invoice_number||i.id)+': '+money(i.balance)+' due — '+replenishmentInvoiceBalanceLink(i))].join('\n')
+  }
   async function sendReplenishmentReview(rowIds=null) {
     // Microsoft OAuth can navigate away and discard in-memory review state.
     // Never claim a send or create an invoice until email auth is confirmed.
@@ -355,7 +370,7 @@
             // Reminder-only: reuse an existing invoice and do not issue any new trust request.
             const reminderInvoice=plan.previouslyIssued[0]||work[0]
             if(!reminderInvoice)throw new Error('There is no outstanding invoice to remind the client about.')
-            const section=(label,items)=>[label,...items.map(i=>'Invoice '+(i.invoice_number||i.id)+': '+money(i.balance)+' due — '+i.payment_url)].join('\n')
+            const section=replenishmentInvoiceSection
             const combined=[
               'Please review your outstanding invoices. No new trust replenishment invoice is being issued.','',
               section('1. Invoices for previous work performed',work),'',
@@ -380,8 +395,14 @@
             line_items:[{date,description:'Trust / IOLTA retainer replenishment',amount}],recipient_email:row.recipient_email.trim(),sender_email:DEFAULT_BILLING_SENDER_EMAIL,
             created_at:current?.created_at||now.toISOString(),updated_at:now.toISOString()},current?'invoice_approved':'invoice_created',{source:'replenishment_review',approved_before_send:true,trust_at_issue:trust})
           updateReplenishmentRow(row.id,{invoice:approved,send_status:'sending'})
-          const replaceTokens=text=>text.replaceAll('[invoice number]',invoiceNumber).replaceAll('[amount]',money(amount))
-          const section=(label,items)=>[label,...items.map(i=>'Invoice '+(i.invoice_number||i.id)+': '+money(i.balance)+' due — '+i.payment_url)].join('\n')
+          const replaceTokens=text=>String(text||'')
+            .replaceAll('[invoice number]',invoiceNumber)
+            .replaceAll('[amount]',money(amount))
+            .replace(/\\{\\{\\s*minimum\\s*balance\\s*\\}\\}/gi,money(minimum))
+            .replace(/\\{\\{\\s*target\\s*balance\\s*\\}\\}/gi,money(target))
+            .replaceAll('[minimum balance]',money(minimum))
+            .replaceAll('[target balance]',money(target))
+          const section=replenishmentInvoiceSection
           const combined=[
             replaceTokens(row.message),'',
             section('1. Invoices for previous work performed',work),'',
