@@ -280,6 +280,14 @@
     replenishmentSendingRef.current=true;setBulkBillingBusy(true)
     let sentCount=0,failedCount=0
     try {
+      // A connected badge can outlive the Microsoft access token. Check silent
+      // refresh before a financial claim; redirecting after claiming strands it.
+      try {await getMicrosoftGraphToken({allowInteractive:false})}
+      catch(error){
+        setReplenishmentReview(current=>({...current,
+          message:'No requests sent. Microsoft email needs to be reconnected before approval. '+(error?.message||error)}))
+        return
+      }
       // Always request a fresh reconciliation at the time of approval. The
       // financeSyncReport state read by this handler is an earlier React
       // render and cannot prove whether a refresh just completed.
@@ -359,6 +367,9 @@
           const outstanding=[...work,...plan.previouslyIssued]
           if(outstanding.some(i=>!/^https:\/\/[^\s]+$/i.test(String(i.payment_url||''))))
             throw new Error('One or more unpaid invoices lack a verified HTTPS payment link. Resolve them before consolidated sending.')
+          // LawPay reconciliation may take minutes; verify the Microsoft token
+          // again immediately before reserving the decision.
+          await getMicrosoftGraphToken({allowInteractive:false})
           const fingerprint=await replenishmentFingerprint({
             matterId:row.matter_id,kind:amount===0?'reminder':'new',amount,trust,target,
             invoices:fresh.filter(i=>String(i.matter_id)===String(row.matter_id)&&i.invoice_type==='trust_request')
@@ -378,10 +389,14 @@
               '3. New trust replenishment invoice: None.'
             ].join('\n')
             updateReplenishmentRow(row.id,{send_status:'sending',send_error:''})
-            sendStarted=true
             const reminderSent=await sendInvoiceDocumentEmail(matter,reminderInvoice,{
               recipient_email:row.recipient_email.trim(),sender_email:DEFAULT_BILLING_SENDER_EMAIL,
-              subject:'Outstanding work invoices and trust replenishment reminder',message:combined
+              subject:'Outstanding work invoices and trust replenishment reminder',message:combined,
+              allowInteractive:false,
+              onBeforeSend:async()=>{
+                await finishReplenishmentClaim(supabase,{...sendClaim,status:'needs_review'})
+                sendStarted=true
+              }
             })
             await finishReplenishmentClaim(supabase,{...sendClaim,status:'sent',invoiceId:reminderSent.id})
             sentCount++;updateReplenishmentRow(row.id,{invoice:reminderSent,send_status:'sent',included:false,send_error:''})
@@ -413,7 +428,7 @@
           // The invoice sender creates the new Trust/IOLTA checkout link itself.
           // Earlier invoice links must already be verified; never fabricate URLs.
           sendStarted=true
-          const sent=await sendInvoiceDocumentEmail(matter,approved,{recipient_email:row.recipient_email.trim(),sender_email:DEFAULT_BILLING_SENDER_EMAIL,subject:replaceTokens(row.subject),message:combined})
+          const sent=await sendInvoiceDocumentEmail(matter,approved,{recipient_email:row.recipient_email.trim(),sender_email:DEFAULT_BILLING_SENDER_EMAIL,subject:replaceTokens(row.subject),message:combined,allowInteractive:false})
           await finishReplenishmentClaim(supabase,{...sendClaim,status:'sent',invoiceId:sent.id})
           sentCount++;updateReplenishmentRow(row.id,{invoice:sent,send_status:'sent',included:false,send_error:''})
         } catch(error) {

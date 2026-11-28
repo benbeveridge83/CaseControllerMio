@@ -11,13 +11,16 @@ const locked = row => ['sent','sending','blocked','uncertain','error'].includes(
 const normalizeFilter = value => String(value??'').trim()
 const filterOptions = (rows,field) => [...new Set(rows.map(row=>normalizeFilter(row[field])).filter(Boolean))].sort((a,b)=>a.localeCompare(b))
 const defaultFilters = () => ({case_status:'',matter_status:'',case_type:''})
+const initialFilters = () => ({...defaultFilters(),case_status:'Open'})
 const filterStorageKey = userId => `mioReplenishmentReviewFiltersV1:${userId}`
 const readFilters = userId => {
-  if(!userId)return defaultFilters()
+  if(!userId)return initialFilters()
   try {
-    const value=JSON.parse(window.localStorage.getItem(filterStorageKey(userId))||'{}')
+    const raw=window.localStorage.getItem(filterStorageKey(userId))
+    if(raw===null)return initialFilters()
+    const value=JSON.parse(raw)
     return Object.fromEntries(Object.keys(defaultFilters()).map(field=>[field,typeof value?.[field]==='string'?value[field]:'']))
-  }catch{return defaultFilters()}
+  }catch{return initialFilters()}
 }
 const saveFilters = (userId,value) => {
   if(!userId)return
