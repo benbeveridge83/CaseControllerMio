@@ -17,20 +17,21 @@ export default function MioReplenishmentReview({review,busy,onClose,onUpdate,onS
   const [selectedId,setSelectedId]=useState(null)
   const [tab,setTab]=useState('overview')
   const [listTab,setListTab]=useState('eligible')
-  const [filtersByTab,setFiltersByTab]=useState({eligible:defaultFilters(),excluded:defaultFilters(),above:defaultFilters()})
+  const [filters,setFilters]=useState(defaultFilters)
   const [confirmIds,setConfirmIds]=useState(null)
   useEffect(()=>{if(!review.open)return;const prior=document.activeElement;closeRef.current?.focus();return()=>prior?.focus?.()},[review.open])
   if(!review.open)return null
   const allRows=review.rows||[]
   const tabRows=allRows.filter(row=>(row.review_tab||'eligible')===listTab)
-  const filters=filtersByTab[listTab]||defaultFilters()
   const rows=tabRows.filter(row=>Object.entries(filters).every(([field,chosen])=>!chosen||normalizeFilter(row[field])===chosen))
   const ready=rows.filter(row=>row.included&&!locked(row)&&(!row.appointed_status_unknown||row.non_appointed_confirmed===true)&&(Number(row.amount||0)>0||(row.prior_trust_invoices||[]).length>0||(row.unpaid_work_invoices||[]).length>0))
   const confirmRows=confirmIds===null?[]:ready.filter(row=>confirmIds.includes(String(row.id)))
   const failedRows=rows.filter(row=>['error','uncertain'].includes(row.send_status))
   const selectedTotal=ready.reduce((sum,row)=>sum+Number(row.amount||0),0)
   const filterActive=Object.values(filters).some(Boolean)
-  const setFilter=(field,value)=>{setConfirmIds(null);setSelectedId(null);setFiltersByTab(old=>({...old,[listTab]:{...(old[listTab]||defaultFilters()),[field]:value}}))}
+  const setFilter=(field,value)=>{setConfirmIds(null);setSelectedId(null);setFilters(old=>({...old,[field]:value}))}
+  const selectableRows=rows.filter(row=>!locked(row)&&(listTab==='eligible'||row.one_off_allowed))
+  const selectVisible=(included)=>{setConfirmIds(null);selectableRows.filter(row=>!!row.included!==included).forEach(row=>onUpdate(row.id,{included}))}
   const showConfirmation=ids=>setConfirmIds(ids.map(String))
   return createPortal(<div style={{position:'fixed',inset:0,zIndex:99000,background:'rgba(15,23,42,.6)',padding:20,display:'grid',placeItems:'center'}}>
     <section role="dialog" aria-modal="true" aria-labelledby="replenishment-review-title" style={{background:'#fff',borderRadius:12,padding:20,width:'min(1440px,97vw)',maxHeight:'94vh',overflow:'auto'}} onKeyDown={event=>{
@@ -63,8 +64,7 @@ export default function MioReplenishmentReview({review,busy,onClose,onUpdate,onS
       </section>}
       <nav aria-label="Replenishment matter groups" style={{display:'flex',gap:8,marginTop:14,marginBottom:4,flexWrap:'wrap',borderBottom:'1px solid #cbd5e1',paddingBottom:10}}>
         {REPLENISHMENT_TABS.map(item=>{
-          const tabFilters=filtersByTab[item.id]||defaultFilters()
-          const count=allRows.filter(row=>(row.review_tab||'eligible')===item.id&&Object.entries(tabFilters).every(([field,chosen])=>!chosen||normalizeFilter(row[field])===chosen)).length
+          const count=allRows.filter(row=>(row.review_tab||'eligible')===item.id&&Object.entries(filters).every(([field,chosen])=>!chosen||normalizeFilter(row[field])===chosen)).length
           return <button key={item.id} type="button" aria-current={listTab===item.id?'page':undefined}
             onClick={()=>{setListTab(item.id);setSelectedId(null);setTab('overview');setConfirmIds(null)}}
             style={{border:'1px solid #cbd5e1',borderRadius:8,padding:'9px 13px',background:listTab===item.id?'#dbeafe':'white',fontWeight:listTab===item.id?700:500,cursor:'pointer'}}>{item.label} ({count})</button>
@@ -78,10 +78,10 @@ export default function MioReplenishmentReview({review,busy,onClose,onUpdate,onS
           <select aria-label={label+' filter'} value={filters[field]||''} onChange={e=>setFilter(field,e.target.value)}
             style={{fontSize:13,padding:'8px 9px',border:'1px solid #94a3b8',background:'white',borderRadius:6,color:'#0f172a'}}>
             <option value="">All {label.toLowerCase()}es</option>
-            {filterOptions(tabRows,field).map(value=><option key={value} value={value}>{value}</option>)}
+            {filterOptions(allRows,field).map(value=><option key={value} value={value}>{value}</option>)}
           </select>
         </label>)}
-        <button type="button" onClick={()=>{setFiltersByTab(old=>({...old,[listTab]:defaultFilters()}));setConfirmIds(null)}} disabled={!filterActive} style={{padding:'9px 12px',border:'1px solid #cbd5e1',borderRadius:7,background:'#fff'}}>Clear filters</button>
+        <button type="button" onClick={()=>{setFilters(defaultFilters());setConfirmIds(null)}} disabled={!filterActive} style={{padding:'9px 12px',border:'1px solid #cbd5e1',borderRadius:7,background:'#fff'}}>Clear filters</button>
         <span style={{fontSize:12,color:'#475569',marginLeft:'auto'}}>{rows.length} of {tabRows.length} matters shown</span>
       </div>
       {listTab==='excluded'&&<p style={{fontSize:12,color:'#475569',margin:'8px 0'}}>These matters are below minimum but not automatically selected. The Reason column explains why. Check an allowed matter for a one-time request up to its target; permanent settings do not change.</p>}
@@ -89,6 +89,8 @@ export default function MioReplenishmentReview({review,busy,onClose,onUpdate,onS
       <div style={{display:'flex',alignItems:'center',gap:12,flexWrap:'wrap',padding:'12px 0'}}>
         <span style={{fontWeight:650,fontSize:13}}>Selected in this view: {ready.length}</span>
         <strong>New trust requests selected: {money(selectedTotal)}</strong>
+        <button type="button" disabled={busy||!selectableRows.some(row=>!row.included)} onClick={()=>selectVisible(true)} style={{border:'1px solid #94a3b8',borderRadius:6,padding:'7px 12px',background:'#eff6ff'}}>Select all shown ({selectableRows.length})</button>
+        <button type="button" disabled={busy||!selectableRows.some(row=>row.included)} onClick={()=>selectVisible(false)} style={{border:'1px solid #94a3b8',borderRadius:6,padding:'7px 12px',background:'#fff'}}>Deselect all shown</button>
         {!connected&&<button type="button" onClick={onConnect} disabled={busy}>Connect Microsoft</button>}
       </div>
 
