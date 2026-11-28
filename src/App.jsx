@@ -5123,6 +5123,78 @@ function isMioEfileFolderError(error) {
   return error?.mioCode === 'MIO_EFILE_FOLDER' || error?.name === 'MioEfileFolderError'
 }
 
+function MatterColumnWidthInput({ label, value, onCommit, style }) {
+  const [draft, setDraft] = useState(String(value))
+
+  useEffect(() => setDraft(String(value)), [value])
+
+  return (
+    <input
+      type="number"
+      min="48"
+      value={draft}
+      aria-label={`${label} column width in pixels`}
+      title="Press Enter to save the column width; Escape cancels"
+      onChange={(event) => setDraft(event.target.value)}
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          setDraft(String(value))
+          event.currentTarget.blur()
+        } else if (event.key === 'Enter') {
+          event.preventDefault()
+          event.stopPropagation()
+          const width = Number(draft)
+          if (draft.trim() && Number.isFinite(width)) {
+            const committed = Math.max(48, Math.round(width))
+            setDraft(String(committed))
+            onCommit(committed)
+          } else {
+            setDraft(String(value))
+          }
+          event.currentTarget.blur()
+        }
+      }}
+      onBlur={() => setDraft(String(value))}
+      style={style}
+    />
+  )
+}
+
+function MatterWindowHeightInput({ value, onCommit }) {
+  const [draft, setDraft] = useState(String(value))
+  useEffect(() => setDraft(String(value)), [value])
+
+  return <input
+    type="number"
+    min="40"
+    max="180"
+    value={draft}
+    aria-label="Matters window height as a percentage of the screen height"
+    title="Press Enter to save; Escape cancels"
+    onChange={(event) => setDraft(event.target.value)}
+    onKeyDown={(event) => {
+      if (event.key === 'Escape') {
+        setDraft(String(value))
+        event.currentTarget.blur()
+      } else if (event.key === 'Enter') {
+        event.preventDefault()
+        const height = Number(draft)
+        if (draft.trim() && Number.isFinite(height)) {
+          const committed = Math.max(40, Math.min(180, Math.round(height)))
+          setDraft(String(committed))
+          onCommit(committed)
+        } else {
+          setDraft(String(value))
+        }
+        event.currentTarget.blur()
+      }
+    }}
+    onBlur={() => setDraft(String(value))}
+    style={{ width: 62, padding: '3px 4px' }}
+  />
+}
+
 
 function App() {
   const [session, setSession] = useState(null)
@@ -6786,6 +6858,7 @@ function App() {
   const [showTaskWindow, setShowTaskWindow] = useState(false)
   const [showMatterColumnsWindow, setShowMatterColumnsWindow] = useState(false)
   const [showMatterWidthControls, setShowMatterWidthControls] = useState(false)
+  const [showMatterWindowHeightControl, setShowMatterWindowHeightControl] = useState(false)
   const [matterPageFieldsEditable, setMatterPageFieldsEditable] = useState(false)
   const [showUnpopulatedMatterStatuses, setShowUnpopulatedMatterStatuses] = useState(() => localStorage.getItem('showUnpopulatedMatterStatuses') === 'true')
   const [showMatterStepsOnMatterPage, setShowMatterStepsOnMatterPage] = useState(() => localStorage.getItem('showMatterStepsOnMatterPage') === 'true')
@@ -6872,19 +6945,14 @@ function App() {
       opposing_party_1: true,
       opposing_party_1_counsel: true,
       opposing_party_1_counsel_firm: true,
-      notes: true,
-      action: true
+      notes: true
     }
 
     try {
       const savedColumns = JSON.parse(localStorage.getItem('visibleMatterColumns') || '{}')
       const nextColumns = {
         ...defaults,
-        ...savedColumns,
-        // Keep these core columns visible even when an older saved column layout exists.
-        trial_date: true,
-        days_until_trial: true,
-        action: true
+        ...savedColumns
       }
       saveMioStateKey('visibleMatterColumns', JSON.stringify(nextColumns))
       return nextColumns
@@ -7040,6 +7108,10 @@ function App() {
     } catch {
       return {}
     }
+  })
+  const [matterPageWindowHeightVh, setMatterPageWindowHeightVh] = useState(() => {
+    try { return Math.max(40, Math.min(180, Number(localStorage.getItem('matterPageWindowHeightVh')) || 72)) }
+    catch { return 72 }
   })
 
   const [clientFilter, setClientFilter] = useState('all')
@@ -7715,6 +7787,7 @@ function App() {
       matterPageFilterMatterStatus: { setter: setMatterPageFilterMatterStatus, kind: 'array', fallback: null },
       matterPageFilterCaseType: { setter: setMatterPageFilterCaseType, kind: 'array', fallback: null },
       matterColumnWidths: { setter: setMatterColumnWidths, kind: 'object', fallback: {} },
+      matterPageWindowHeightVh: { setter: (value) => setMatterPageWindowHeightVh(Math.max(40, Math.min(180, Number(value) || 72))), kind: 'number', fallback: 72 },
       taskSubpartCompletions: { setter: setTaskSubpartCompletions, kind: 'object', fallback: {} },
       caseControllerTimelineCompression: { setter: setTimelineRangeDays, kind: 'number', fallback: 60 },
       caseControllerTimelineHideEmptyDays: { setter: setTimelineHideEmptyDays, kind: 'boolean', fallback: false },
@@ -9578,19 +9651,6 @@ function App() {
     return () => window.clearTimeout(timer)
   }, [page, matterTimelineSortMode, matterTimelineCaseStatusFilters, matterTimelineMatterStatusFilters, matterTimelineOptions, matterTimelineDateAdjustments, matters, events, documents, tags, courtTimelineRules, matterTimelineViewportWidth, matterTimelineHiddenOptionKeys, matterTimelineLayoutMode])
 
-
-  useEffect(() => {
-    if (!visibleMatterColumns.trial_date || !visibleMatterColumns.days_until_trial || !visibleMatterColumns.action) {
-      const nextColumns = {
-        ...visibleMatterColumns,
-        trial_date: true,
-        days_until_trial: true,
-        action: true
-      }
-      setVisibleMatterColumns(nextColumns)
-      saveMioStateKey('visibleMatterColumns', JSON.stringify(nextColumns))
-    }
-  }, [visibleMatterColumns])
 
   useEffect(() => {
     const email = session?.user?.email || ''
@@ -14709,6 +14769,13 @@ function App() {
     return discoveryRequests.find((request) => request.document_id === docId || request.id === discoveryDocRequestId(doc)) || null
   }
 
+  function discoveryDateValueForDoc(doc, fieldKey) {
+    const values = doc?.document_field_values || {}
+    if (Object.prototype.hasOwnProperty.call(values, fieldKey)) return values[fieldKey] || ''
+    const stored = storedDiscoveryRequestForDoc(doc) || {}
+    return stored[fieldKey] || ''
+  }
+
   function upsertDiscoveryDocRequest(doc, patch) {
     const existing = storedDiscoveryRequestForDoc(doc)
     const id = existing?.id || discoveryDocRequestId(doc)
@@ -15090,8 +15157,8 @@ function App() {
 
   function discoveryMatrixResponseForDoc(doc) {
     const stored = storedDiscoveryRequestForDoc(doc) || {}
-    const explicitDue = stored.response_due || discoveryFieldValueByMeaning(doc, ['response due', 'discovery response date']) || ''
-    const requestServed = stored.request_served || discoveryDocServiceDate(doc) || ''
+    const explicitDue = discoveryDateValueForDoc(doc, 'response_due') || discoveryFieldValueByMeaning(doc, ['response due', 'discovery response date']) || ''
+    const requestServed = discoveryDateValueForDoc(doc, 'request_served') || discoveryFieldValueByMeaning(doc, ['request served', 'service date', 'srevice date', 'served date']) || ''
     const dueDate = explicitDue || (requestServed ? discoveryMatrixDefaultDueDate(requestServed) : '')
     const responses = Array.isArray(stored.responses) ? stored.responses : []
     const dated = responses
@@ -15613,12 +15680,10 @@ function App() {
         const thirtyBeforeTrial = discoveryThirtyDaysBeforeTrial(doc)
         const defaultTrial = trialDate ? dateToInputValue(trialDate) : ''
         const defaultThirtyBeforeTrial = thirtyBeforeTrial ? dateToInputValue(thirtyBeforeTrial) : ''
-        const defaultRequestServed = discoveryDocServiceDate(doc)
-        const defaultResponseDue = discoveryDocResponseDueDate(doc)
         const trial = discoveryStoredDateOrDefault(stored, 'trial', defaultTrial)
         const thirtyBeforeTrialValue = discoveryStoredDateOrDefault(stored, 'thirtyBeforeTrial', defaultThirtyBeforeTrial)
-        const requestServed = discoveryStoredDateOrDefault(stored, 'request_served', defaultRequestServed)
-        const responseDue = discoveryStoredDateOrDefault(stored, 'response_due', defaultResponseDue)
+        const requestServed = discoveryDateValueForDoc(doc, 'request_served') || discoveryFieldValueByMeaning(doc, ['request served', 'service date', 'srevice date', 'served date']) || ''
+        const responseDue = discoveryDateValueForDoc(doc, 'response_due') || discoveryFieldValueByMeaning(doc, ['response due', 'discovery response date', 'response date']) || ''
         const mediationDocumentExchange = discoveryStoredDateOrDefault(stored, 'mediation_document_exchange', '')
         return {
           id: discoveryDocRequestId(doc),
@@ -18788,6 +18853,16 @@ async function handleDiscoveryNewRequestFiles(fileList) {
                 <option value="response">Response</option>
               </select>
             </LabeledField>
+            {row.discovery_document_kind !== 'response' && (
+              <>
+                <LabeledField label="Request served">
+                  <input type="date" value={(row.document_field_values || {}).request_served || ''} onChange={(event) => onPatch({ document_field_values: { ...(row.document_field_values || {}), request_served: event.target.value } })} />
+                </LabeledField>
+                <LabeledField label="Response due">
+                  <input type="date" value={(row.document_field_values || {}).response_due || ''} onChange={(event) => onPatch({ document_field_values: { ...(row.document_field_values || {}), response_due: event.target.value } })} />
+                </LabeledField>
+              </>
+            )}
           </>
         )}
       </div>
@@ -28756,25 +28831,17 @@ async function updateTeamCell(memberId, field, value) {
     { key: 'opposing_party_1', label: 'Opposing/Addl Party 1', width: 220 },
     { key: 'opposing_party_1_counsel', label: 'Party 1 Counsel', width: 220 },
     { key: 'opposing_party_1_counsel_firm', label: 'Party 1 Counsel Firm', width: 240 },
-    { key: 'notes', label: 'Notes', width: 420 },
-    { key: 'action', label: 'Action', width: 260 }
+    { key: 'notes', label: 'Notes', width: 420 }
   ]
 
   function shownMatterColumns() {
-    return matterPageColumns.filter((column) => column.key === 'action' || visibleMatterColumns[column.key])
+    return matterPageColumns.filter((column) => visibleMatterColumns[column.key])
   }
 
   function toggleMatterColumn(columnKey) {
-    if (columnKey === 'action') {
-      const next = { ...visibleMatterColumns, action: true }
-      setVisibleMatterColumns(next)
-      saveMioStateKey('visibleMatterColumns', JSON.stringify(next))
-      return
-    }
     const next = {
       ...visibleMatterColumns,
-      [columnKey]: !visibleMatterColumns[columnKey],
-      action: true
+      [columnKey]: !visibleMatterColumns[columnKey]
     }
     setVisibleMatterColumns(next)
     saveMioStateKey('visibleMatterColumns', JSON.stringify(next))
@@ -28782,13 +28849,15 @@ async function updateTeamCell(memberId, field, value) {
 
   function matterColumnWidth(columnKey) {
     const column = matterPageColumns.find((item) => item.key === columnKey)
-    return Number(matterColumnWidths[columnKey] || column?.width || 160)
+    return Number(matterColumnWidths[columnKey] || column?.width || (columnKey === 'action' ? 230 : columnKey === 'trust' ? 132 : 160))
   }
 
   function matterColumnStyle(columnKey, isHeader = false) {
     const base = {
       minWidth: matterColumnWidth(columnKey),
       width: matterColumnWidth(columnKey),
+      maxWidth: matterColumnWidth(columnKey),
+      boxSizing: 'border-box',
       whiteSpace: isHeader ? 'nowrap' : 'nowrap',
       verticalAlign: isHeader ? 'middle' : 'middle',
       background: isHeader ? '#f7f7f7' : 'white',
@@ -28843,13 +28912,27 @@ async function updateTeamCell(memberId, field, value) {
   }
 
   function resizeMatterColumn(columnKey, width) {
-    const cleanWidth = Math.max(80, Number(width) || 80)
+    const cleanWidth = Math.max(48, Number(width) || 48)
     const next = {
       ...matterColumnWidths,
       [columnKey]: cleanWidth
     }
     setMatterColumnWidths(next)
     saveMioStateKey('matterColumnWidths', JSON.stringify(next))
+  }
+
+  function resizeMatterPageWindow(height) {
+    const next = Math.max(40, Math.min(180, Math.round(Number(height) || 72)))
+    setMatterPageWindowHeightVh(next)
+    saveMioStateKey('matterPageWindowHeightVh', String(next))
+  }
+
+  function matterPageTableColumns() {
+    return ['action', 'trust', ...shownMatterColumns().map((column) => column.key)]
+  }
+
+  function matterPageTableWidth() {
+    return matterPageTableColumns().reduce((total, key) => total + matterColumnWidth(key), 0)
   }
 
   function updateMatterPageFilter(key, value) {
@@ -31837,7 +31920,7 @@ async function updateTeamCell(memberId, field, value) {
 
   function matterEditableInputStyle(columnKey) {
     return {
-      width: Math.max(60, matterColumnWidth(columnKey) - 18),
+      width: Math.max(30, matterColumnWidth(columnKey) - 18),
       border: '1px solid #ccc',
       padding: 2,
       boxSizing: 'border-box'
@@ -31852,9 +31935,10 @@ async function updateTeamCell(memberId, field, value) {
     )
   }
 
-  function MatterEditableTextCell({ matter, field, columnKey, type = 'text' }) {
+  function MatterEditableTextCell({ matter, field, columnKey, type = 'text', displayValue }) {
     if (!matterPageFieldsEditable) {
-      return <MatterTextDisplay>{matter[field]}</MatterTextDisplay>
+      const text = displayValue ?? matter[field]
+      return <span title={String(text || '')}><MatterTextDisplay>{text}</MatterTextDisplay></span>
     }
 
     return (
@@ -31902,14 +31986,31 @@ async function updateTeamCell(memberId, field, value) {
   }
 
   function matterDocketUrl(matter = {}) {
-    return String(matter?.courts?.docket_url || matter?.courts?.court_docket_url || matter?.docket_url || '').trim()
+    return String(matter?.courts?.court_docket || matter?.courts?.docket_url || matter?.courts?.court_docket_url || matter?.docket_url || '').trim()
+  }
+
+  function matterCauseUrl(matter = {}) {
+    return normalizeExternalUrl(matterDocketUrl(matter) || matterCourtWebsiteUrl(matter))
+  }
+
+  function matterNameWithoutDuplicateCause(matter = {}) {
+    const name = String(matter.name || '').trim()
+    const cause = String(matter.cause_number || '').trim()
+    if (!name || !cause) return name
+    const escapedCause = cause.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const withoutCause = name.replace(new RegExp(`(?:\\s*[-–—#:]+\\s*|\\s+)${escapedCause}$`, 'i'), '').trim()
+    return withoutCause || name
   }
 
   function MatterPageHeaderRow() {
     return (
       <tr>
-        <th style={{ position: 'sticky', top: 38, whiteSpace: 'nowrap', textAlign: 'center', zIndex: 10, minWidth: 116 }}>Action</th>
-        <th style={{ position: 'sticky', top: 38, whiteSpace: 'nowrap', textAlign: 'center', zIndex: 10, minWidth: 132, background: '#f8fafc' }} title="Most recent loaded Clio Trust Management Report snapshot">Trust</th>
+        {['action', 'trust'].map((key) => (
+          <th key={key} style={{ ...matterColumnStyle(key, true), position: 'sticky', top: 38, textAlign: 'center', zIndex: 10, overflow: 'hidden' }} title={key === 'trust' ? 'Current Mio trust balance' : undefined}>
+            {key === 'action' ? 'Action' : 'Trust'}
+            {showMatterWidthControls && <MatterColumnWidthInput label={key} value={matterColumnWidth(key)} onCommit={(width) => resizeMatterColumn(key, width)} style={{ display: 'block', width: 58, fontSize: 11, margin: '4px auto 0' }} />}
+          </th>
+        ))}
         {shownMatterColumns().map((column) => (
           <th
             key={column.key}
@@ -31918,6 +32019,8 @@ async function updateTeamCell(memberId, field, value) {
               position: 'sticky',
               top: 38,
               whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
               textAlign: 'center',
               zIndex: column.key === 'matter' || column.key === 'client' ? 12 : 10
             }}
@@ -31944,13 +32047,10 @@ async function updateTeamCell(memberId, field, value) {
             </div>
 
             {showMatterWidthControls && (
-              <input
-                type="number"
-                min="80"
+              <MatterColumnWidthInput
+                label={column.label}
                 value={matterColumnWidth(column.key)}
-                onChange={(e) => resizeMatterColumn(column.key, e.target.value)}
-                onClick={(e) => e.stopPropagation()}
-                title="Adjust column width"
+                onCommit={(width) => resizeMatterColumn(column.key, width)}
                 style={{ width: 58, fontSize: 11, marginTop: 4 }}
               />
             )}
@@ -31986,7 +32086,7 @@ async function updateTeamCell(memberId, field, value) {
   function MatterPageCells({ matter }) {
     return (
       <>
-        <td style={{ ...matterDataCellStyle('action'), textAlign: 'left', minWidth: 230, padding: '2px 4px', whiteSpace: 'nowrap', verticalAlign: 'middle' }}>
+        <td style={{ ...matterDataCellStyle('action'), textAlign: 'left', padding: '2px 4px', whiteSpace: 'nowrap', verticalAlign: 'middle' }}>
           <span style={{ display:'inline-flex', alignItems:'center', gap:4, flexWrap:'nowrap' }}>
             <MatterQuickLinkIcons matter={matter} />
             <button type="button" onClick={() => openMatterTaskTemplates(matter)} title="Open dashboard" style={{ padding:'2px 5px', fontSize:10 }}>Dashboard</button>
@@ -31995,12 +32095,12 @@ async function updateTeamCell(memberId, field, value) {
             {showMatterStepsOnMatterPage && matterStepsForMatter(matter).length > 0 && <button type="button" onClick={() => toggleMatterStepsRow(matter.id)} style={{ padding:'2px 5px', fontSize:10 }}>{matterStepsRowVisible(matter.id) ? 'Hide steps' : 'Steps'}</button>}
           </span>
         </td>
-        <td style={{ ...matterDataCellStyle('trust'), minWidth: 132, textAlign: 'right', fontWeight: 700, color: latestTrustAmountForMatter(matter) ? '#166534' : '#94a3b8', background: '#f8fafc' }} title="Current Mio trust balance: frozen opening plus Mio and completed LawPay activity">
+        <td style={{ ...matterDataCellStyle('trust'), textAlign: 'right', fontWeight: 700, color: latestTrustAmountForMatter(matter) ? '#166534' : '#94a3b8', background: '#f8fafc' }} title="Current Mio trust balance: frozen opening plus Mio and completed LawPay activity">
           {latestTrustAmountForMatter(matter) || '--'}
         </td>
         {visibleMatterColumns.matter && (
           <td style={matterDataCellStyle('matter')}>
-            <MatterEditableTextCell matter={matter} field="name" columnKey="matter" />
+            <MatterEditableTextCell matter={matter} field="name" columnKey="matter" displayValue={matterNameWithoutDuplicateCause(matter)} />
           </td>
         )}
 
@@ -32015,7 +32115,9 @@ async function updateTeamCell(memberId, field, value) {
             {matterPageFieldsEditable ? (
               <MatterEditableTextCell matter={matter} field="cause_number" columnKey="cause_number" />
             ) : (
-              matterDocketUrl(matter) ? <a href={matterDocketUrl(matter)} target="_blank" rel="noreferrer" title="Open court docket">{matter.cause_number}</a> : <MatterLinkTextHover matter={matter}>{matter.cause_number}</MatterLinkTextHover>
+              matterCauseUrl(matter) && matter.cause_number
+                ? <a href={matterCauseUrl(matter)} target="_blank" rel="noreferrer" title={matterDocketUrl(matter) ? 'Open court docket' : 'Open court website'}>{matter.cause_number}</a>
+                : <MatterTextDisplay>{matter.cause_number}</MatterTextDisplay>
             )}
           </td>
         )}
@@ -60394,6 +60496,15 @@ create index if not exists clio_financial_snapshots_clio_matter_idx
             <div style={{ display: 'flex', gap: 10, marginBottom: 12, alignItems: 'center', flexWrap: 'wrap' }}>
               <button onClick={() => setShowMatterColumnsWindow(true)}>Columns</button>
               <button onClick={() => setShowMatterWidthControls(!showMatterWidthControls)}>Column Width</button>
+              <button type="button" aria-expanded={showMatterWindowHeightControl} onClick={() => setShowMatterWindowHeightControl(!showMatterWindowHeightControl)}>Vertical Window</button>
+              {showMatterWindowHeightControl && (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '3px 7px', border: '1px solid #cbd5e1', borderRadius: 5 }}>
+                  Height <MatterWindowHeightInput value={matterPageWindowHeightVh} onCommit={resizeMatterPageWindow} /> vh
+                  <button type="button" onClick={() => resizeMatterPageWindow(matterPageWindowHeightVh - 10)} aria-label="Make Matters window shorter">−10</button>
+                  <button type="button" onClick={() => resizeMatterPageWindow(matterPageWindowHeightVh + 10)} aria-label="Make Matters window taller">+10</button>
+                  <small title="100vh equals the browser window height">Enter to save · 100 = screen height</small>
+                </span>
+              )}
               <button onClick={() => setMatterPageFieldsEditable(!matterPageFieldsEditable)}>
                 {matterPageFieldsEditable ? 'Done Editing Fields' : 'Edit Fields'}
               </button>
@@ -60435,7 +60546,7 @@ create index if not exists clio_financial_snapshots_clio_matter_idx
                 optionsList={options('matter_type').map((option) => ({ value: option.name, label: option.name }))}
               />
 
-              <span style={{ fontSize: 13 }}>Matter headings repeat under each status section. Use Column Width to adjust widths. Choices save automatically.</span>
+              <span style={{ fontSize: 13 }}>Matter headings repeat under each status section. Press Enter to save a column width; Escape cancels.</span>
             </div>
 
             {showMatterColumnsWindow && (
@@ -60447,9 +60558,7 @@ create index if not exists clio_financial_snapshots_clio_matter_idx
                     <label key={column.key}>
                       <input
                         type="checkbox"
-                        checked={column.key === 'action' ? true : !!visibleMatterColumns[column.key]}
-                        disabled={column.key === 'action'}
-                        title={column.key === 'action' ? 'Action buttons stay visible so Matter Dashboard and Edit Matter are always available.' : ''}
+                        checked={!!visibleMatterColumns[column.key]}
                         onChange={() => toggleMatterColumn(column.key)}
                       />
                       {' '}
@@ -60469,10 +60578,11 @@ create index if not exists clio_financial_snapshots_clio_matter_idx
               onScroll={() => syncMatterPageScroll('top')}
               style={{ overflowX: 'auto', overflowY: 'hidden', width: '100%', height: 18, border: '1px solid #aaa', borderBottom: 0 }}
             >
-              <div style={{ width: 2600, height: 1 }} />
+              <div style={{ width: matterPageTableWidth(), height: 1 }} />
             </div>
-            <div ref={matterPageBodyScrollRef} onScroll={() => syncMatterPageScroll('body')} style={{ overflow: 'auto', maxHeight: '72vh', width: '100%', border: '1px solid #aaa' }}>
-              <table border="1" cellPadding="4" style={{ borderCollapse: 'collapse', minWidth: 2600, width: 'max-content' }}>
+            <div ref={matterPageBodyScrollRef} onScroll={() => syncMatterPageScroll('body')} style={{ overflow: 'auto', maxHeight: `${matterPageWindowHeightVh}vh`, width: '100%', border: '1px solid #aaa' }}>
+              <table border="1" cellPadding="4" style={{ borderCollapse: 'collapse', tableLayout: 'fixed', width: matterPageTableWidth() }}>
+                <colgroup>{matterPageTableColumns().map((key) => <col key={key} style={{ width: matterColumnWidth(key) }} />)}</colgroup>
                 <tbody>
                   {matterStatusSections.map((section) => (
                     <Fragment key={section.label}>
@@ -60497,7 +60607,7 @@ create index if not exists clio_financial_snapshots_clio_matter_idx
                         </td>
                       </tr>
 
-                      <MatterPageHeaderRow />
+                      {MatterPageHeaderRow()}
 
                       {section.matters.length === 0 && (
                         <tr>

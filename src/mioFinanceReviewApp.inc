@@ -184,7 +184,7 @@
           trust_balance:money(clientFinanceNumbers(matter,invoices).trust),minimum_balance:money(clientFinanceNumbers(matter,invoices).minimumBalance),retainer_target:money(matterRetainerTarget(matter)),due_date:'10 days after issue',payment_link:'[secure LawPay link below]'
         })
         return {id,matter_id:id,review_tab:category.tab,exclusion_reason:category.reason,
-          one_off_allowed:canOverride&&verified&&!plan.blocked,manual_override:false,financial_verified:verified,client_name:matterClientName(matter)||'Client',matter_name:matter.name||'',matter_number:billingMatterNumber(matter),invoice, current_trust:balance,minimum_trust:minimum,target_trust:target,
+          one_off_allowed:canOverride&&verified&&!plan.blocked,manual_override:false,financial_verified:verified,case_status:matter.case_status||'',matter_status:matter.matter_status||'',case_type:matter.matter_type||matter.case_type||'',client_name:matterClientName(matter)||'Client',matter_name:matter.name||'',matter_number:billingMatterNumber(matter),invoice, current_trust:balance,minimum_trust:minimum,target_trust:target,
           replenishment_enabled:pref.replenishment_enabled!==false,
           withdrawal_flagged:pref.withdrawal_flagged===true||['active','withdrawing','pending','requested'].includes(withdrawalStatuses.get(id)),
           appointed_status_unknown:false,non_appointed_confirmed:true,
@@ -211,6 +211,41 @@
     if(!Number.isFinite(amount)||amount<=0)return alert('Enter a positive request amount.')
     await openInvoicePdf({...row.invoice,id:row.prepared_id,invoice_number:row.invoice?.invoice_number||'PREVIEW - NOT ISSUED',invoice_type:'trust_request',matter_id:row.matter_id,client_name:row.client_name,matter_name:row.matter_name,issue_date:date,total:amount,subtotal:amount,balance:amount,amount_paid:0,line_items:[{date,description:'Trust / IOLTA retainer replenishment',amount}]},'open')
   }
+  async function recheckReplenishmentLawPay() {
+    if(replenishmentSendingRef.current||bulkBillingBusy)return
+    setBulkBillingBusy(true)
+    setReplenishmentReview(current=>({...current,message:'Connecting to LawPay and checking live transactions…',recheckStatus:'checking'}))
+    try {
+      const result=await refreshLawPayFinancialData({silent:false})
+      if(!result?.ok) {
+        const reason=result?.error||'The LawPay Edge Function could not be reached. This is a connection problem, not proof of two accounting discrepancies.'
+        setReplenishmentReview(current=>({...current,recheckStatus:'connection_error',
+          message:'LawPay connection could not be refreshed. No invoices were sent. '+reason,
+          sendingDisabledReason:reason}))
+        return
+      }
+      const issues=result.audit?.issues||[]
+      if(issues.length) {
+        const description=issues.map(i=>(i.invoiceNumber||i.kind||i.id||'Transaction')+': '+(i.reason||'Requires review')).join(' | ')
+        setReplenishmentReview(current=>({...current,recheckStatus:'discrepancy',
+          message:issues.length+' current LawPay reconciliation issue(s): '+description+'. No requests sent.',
+          sendingDisabledReason:description}))
+        return
+      }
+      setReplenishmentReview(current=>({...current,recheckStatus:'passed',
+        message:'Fresh LawPay reconciliation passed. No invoices were sent by this check. Review and reselect matters before approving.',
+        sendingDisabledReason:'',
+        rows:current.rows.map(row=>
+          row.send_status==='error'&&/LawPay|reconciliation|within five minutes/i.test(String(row.send_error||''))
+           ?{...row,send_status:'ready',send_error:'',included:false}
+           :row)}))
+    } catch(error) {
+      const reason=error?.message||String(error)
+      setReplenishmentReview(current=>({...current,recheckStatus:'connection_error',
+        message:'LawPay verification could not complete: '+reason,
+        sendingDisabledReason:reason}))
+    } finally {setBulkBillingBusy(false)}
+  }
   async function sendReplenishmentReview(rowIds=null) {
     if(replenishmentReview.sendingDisabledReason)
       return alert('Sending is disabled until reconciliation is resolved: '+replenishmentReview.sendingDisabledReason)
@@ -223,6 +258,34 @@
     replenishmentSendingRef.current=true;setBulkBillingBusy(true)
     let sentCount=0,failedCount=0
     try {
+      // Always request a fresh reconciliation at the time of approval. The
+      // financeSyncReport state read by this handler is an earlier React
+      // render and cannot prove whether a refresh just completed.
+      const reconciliation=await refreshLawPayFinancialData({silent:false})
+      if(!reconciliation?.ok){
+        const reason=reconciliation?.error||'LawPay could not complete the transaction refresh.'
+        setReplenishmentReview(current=>({...current,
+          message:'No requests sent. LawPay verification was unsuccessful: '+reason,
+          sendingDisabledReason:reason}))
+        return
+      }
+      if(reconciliation.audit?.issues?.length){
+        const issues=reconciliation.audit.issues
+        const count=issues.length
+        const detail=issues.slice(0,4).map(issue=>{
+          const name=issue.invoiceNumber||issue.kind||'Transaction'
+          return name+': '+(issue.reason||'Requires reconciliation')
+        }).join(' | ')
+        const reason=count+' LawPay reconciliation issue(s) prevent sending. '+detail+
+          (count>4?' | Plus '+(count-4)+' additional issue(s).':'')+
+          ' Review these transactions in Billing → LawPay reconciliation.'
+        setReplenishmentReview(current=>({...current,
+          message:'No requests sent. '+reason,
+          sendingDisabledReason:reason}))
+        return
+      }
+      // The ledger and each proposed amount are checked again below for
+      // every matter before invoice creation or email delivery.
       for(const row of rows) {
         let sendStarted=false, sendClaim=null
         try {
@@ -246,7 +309,6 @@
           if(!manual&&!eligible.eligible)throw new Error('Matter excluded from replenishment: '+eligible.reason)
           if(!weeklyRecord && row.non_appointed_confirmed!==true)
             throw new Error('Section A appointment settings are unavailable; stop for review.')
-          if(financeSyncReport?.state!=='checked'||!financeSyncReport?.checked_at||Date.now()-Date.parse(financeSyncReport.checked_at)>300000)throw new Error('Refresh and reconcile LawPay financial data before sending; last successful check must be within five minutes.')
           const pref=preferences[row.matter_id]||{}
           if(!manual&&(pref.replenishment_enabled===false||pref.primary_replenishment_matter===false))
             throw new Error('Matter has been excluded or is not the primary replenishment matter.')
