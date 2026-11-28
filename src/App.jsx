@@ -36152,23 +36152,17 @@ async function updateTeamCell(memberId, field, value) {
   }
 
   function serviceGraphRedirectUri() {
-    // Full-page MSAL redirect must return to the currently hosted React app, not to the static
-    // /auth-redirect.html placeholder. The placeholder is fine for some popup
-    // flows, but in Chrome it was leaving the popup stuck on "Signing in..."
-    // until MSAL timed out. Returning to the app lets handleRedirectPromise()
-    // complete the sign-in and restore the page.
-    const configured = String(serviceGraphConfig.redirectUri || '').trim()
-    if (configured && !/auth-redirect\.html/i.test(configured)) return configured.split('#')[0]
-    return `${window.location.origin}${window.location.pathname || '/'}`
+    // Full-page MSAL redirect must return to the currently hosted app (this deployment,
+    // preview or production), not to a redirect URI saved while running on a different
+    // deployment and not to the static /auth-redirect.html placeholder.
+    const origin = window.location.origin || ''
+    return `${origin}${window.location.pathname || '/'}`
   }
 
   function microsoftPopupRedirectUri() {
-    // Popup redirects must exactly match the SPA redirect URI registered in Azure.
-    // Do not use the current route (for example /service_inbox), because only the app root
-    // is registered and MSAL will otherwise leave the popup waiting until it times out.
-    const configured = String(serviceGraphConfig.redirectUri || '').trim()
-    if (configured && !/auth-redirect\.html/i.test(configured)) return configured.split('#')[0].replace(/\/$/, '') || window.location.origin
-    return window.location.origin
+    // Popup redirects must exactly match the SPA redirect URI registered in Azure: use the
+    // current app origin, not a saved value from another deployment.
+    return window.location.origin || ''
   }
 
   function clearMicrosoftInteractionState() {
