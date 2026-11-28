@@ -26,3 +26,14 @@ export async function finishReplenishmentClaim(supabase,{userId,matterId,fingerp
   if(error)throw error;
   return data;
 }
+
+export async function releaseUnstartedReplenishmentClaim(supabase,{userId,matterId,fingerprint}) {
+  // Only a claimed, unsent decision can be released; delivered and uncertain sends
+  // remain reserved to protect against duplicate financial communications.
+  const {data,error}=await supabase.from('mio_replenishment_send_claims')
+    .delete().eq('user_id',userId).eq('matter_id',matterId)
+    .eq('fingerprint',fingerprint).eq('status','claimed').is('invoice_id',null)
+    .select('fingerprint').maybeSingle()
+  if(error)throw error
+  return !!data
+}
