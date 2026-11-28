@@ -398,8 +398,8 @@
           const replaceTokens=text=>String(text||'')
             .replaceAll('[invoice number]',invoiceNumber)
             .replaceAll('[amount]',money(amount))
-            .replace(/\\{\\{\\s*minimum\\s*balance\\s*\\}\\}/gi,money(minimum))
-            .replace(/\\{\\{\\s*target\\s*balance\\s*\\}\\}/gi,money(target))
+            .replace(/\{\{\s*minimum\s*balance\s*\}\}/gi,money(minimum))
+            .replace(/\{\{\s*target\s*balance\s*\}\}/gi,money(target))
             .replaceAll('[minimum balance]',money(minimum))
             .replaceAll('[target balance]',money(target))
           const section=replenishmentInvoiceSection
