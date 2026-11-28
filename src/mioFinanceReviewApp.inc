@@ -247,6 +247,13 @@
     } finally {setBulkBillingBusy(false)}
   }
   async function sendReplenishmentReview(rowIds=null) {
+    // Microsoft OAuth can navigate away and discard in-memory review state.
+    // Never claim a send or create an invoice until email auth is confirmed.
+    if(!serviceGraphAuth?.connected){
+      setReplenishmentReview(current=>({...current,
+        message:'No requests sent. Connect Microsoft email first, then reopen this review and approve a fresh selection.'}))
+      return
+    }
     if(replenishmentReview.sendingDisabledReason)
       return alert('Sending is disabled until reconciliation is resolved: '+replenishmentReview.sendingDisabledReason)
     if(replenishmentSendingRef.current)return
