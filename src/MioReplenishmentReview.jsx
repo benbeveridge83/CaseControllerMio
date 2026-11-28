@@ -39,8 +39,8 @@ export default function MioReplenishmentReview({review,busy,onClose,onUpdate,onS
     }}>
       <header style={{display:'flex',justifyContent:'space-between',alignItems:'start',gap:12,flexWrap:'wrap'}}>
         <div><h2 id="replenishment-review-title" style={{margin:'0 0 6px'}}>Replenishment Review</h2><p style={{margin:'0 0 6px',color:'#475569',fontSize:13}}>1. Choose a tab and filters. 2. Check the matters to include. 3. Click <strong>Next: Review Selected</strong>.</p></div>
-        <div style={{display:'flex',gap:10,alignItems:'center',marginLeft:'auto'}}>
-          <button type="button" disabled={busy||review.loading||!ready.length||!!review.sendingDisabledReason} onClick={()=>showConfirmation(ready.map(row=>row.id))}
+        <div style={{display:'flex',gap:10,alignItems:'center',marginLeft:'auto'}}>{!connected&&<span style={{color:'#9a3412',fontSize:12,fontWeight:650}}>Connect Microsoft email before continuing</span>}
+          <button type="button" disabled={busy||review.loading||!ready.length||!!review.sendingDisabledReason||!connected} onClick={()=>showConfirmation(ready.map(row=>row.id))}
             style={{background:!ready.length||review.sendingDisabledReason?'#cbd5e1':'#1d4ed8',color:'#fff',border:0,borderRadius:8,padding:'12px 17px',fontWeight:750,fontSize:14,cursor:ready.length&&!review.sendingDisabledReason?'pointer':'not-allowed'}}>Next: Review Selected ({ready.length}) →</button>
           <button ref={closeRef} type="button" disabled={busy} onClick={onClose} style={{padding:'9px 12px'}}>Close</button>
         </div>
@@ -195,7 +195,7 @@ export default function MioReplenishmentReview({review,busy,onClose,onUpdate,onS
           {review.sendingDisabledReason&&<p role="alert" style={{color:'#9a3412'}}>Sending unavailable: {review.sendingDisabledReason}</p>}
           <div style={{display:'flex',gap:12,justifyContent:'flex-end',marginTop:18}}>
             <button type="button" onClick={()=>setConfirmIds(null)} disabled={busy} style={{padding:'11px 16px'}}>Back to review</button>
-            <button type="button" disabled={busy||!confirmRows.length||!!review.sendingDisabledReason} onClick={()=>{const ids=confirmRows.map(row=>row.id);setConfirmIds(null);onSend(ids)}}
+            <button type="button" disabled={busy||!confirmRows.length||!!review.sendingDisabledReason||!connected} onClick={()=>{const ids=confirmRows.map(row=>row.id);setConfirmIds(null);onSend(ids)}}
               style={{padding:'12px 17px',background:confirmRows.length&&!review.sendingDisabledReason?'#1d4ed8':'#cbd5e1',color:'white',border:0,borderRadius:7,fontWeight:700}}>
               Approve &amp; Send {confirmRows.length} Selected
             </button>
