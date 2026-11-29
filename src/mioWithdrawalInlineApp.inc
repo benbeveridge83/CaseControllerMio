@@ -4,9 +4,9 @@
     setMioWdDraftRequest(null)
     void generateDraftForMatter(mioWdDraftRequest.matter_id).catch(error=>setMioWithdrawalIntegrationError('Draft generation failed: '+(error.message||error)))
   },[mioWdDraftRequest,page,draftingSelection])
-  async function mioWdEnter(matterId){
+  async function mioWdEnter(matterId,{openWorkflow=true}={}){
     const matter=matters.find(m=>String(m.id)===String(matterId));if(!matter)throw new Error('Matter not found.')
-    if(!window.confirm('Confirm withdrawal for '+matterClientName(matter)+' - '+matter.name+'? This changes the withdrawal status and prepares the drafting step. Nothing is filed or sent.'))return
+    if(!window.confirm('Confirm withdrawal for '+matterClientName(matter)+' - '+matter.name+'? This changes the withdrawal status and prepares the drafting step. Nothing is filed or sent.'))return false
     const at=new Date().toISOString(),extra={...matterExtraInfoById,[matterId]:{...cloneMatterExtraInfo(matterExtraInfoById[matterId]||{}),withdrawal_status:'withdrawing',withdrawal_entered_at:matterExtraInfoById[matterId]?.withdrawal_entered_at||at}}
     await saveMioStateKeyNow('caseControllerMatterExtraInfo',JSON.stringify(extra),{throwOnError:true})
     await mioWithdrawalStore.initialize(session.user.id,String(matterId),extra[matterId].withdrawal_entered_at)
@@ -16,7 +16,8 @@
       current=mioWithdrawalStore.getSnapshot().rows[matterId]?.state
     }
     if(current?.steps.decision.status!=='complete')await mioWithdrawalStore.apply(session.user.id,String(matterId),{type:'step_update',step_id:'decision',status:'complete',note:'Attorney confirmed this matter should enter withdrawal.',evidence:{reference:'Attorney approval on the withdrawal candidate panel'},confirmed:true})
-    setMatterExtraInfoById(extra);setMioWdFocusMatter(String(matterId))
+    setMatterExtraInfoById(extra);if(openWorkflow)setMioWdFocusMatter(String(matterId))
+    return true
   }
   async function mioWdRelease(matterId){
     const matter=matters.find(m=>String(m.id)===String(matterId));if(!matter)throw new Error('Matter not found.')

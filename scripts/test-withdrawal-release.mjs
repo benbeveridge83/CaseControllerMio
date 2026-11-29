@@ -9,6 +9,7 @@ const specs=[...config.matchAll(/import (\w+) from '\.\/(mio-[^']+)'/g)].filter(
 const plugins=await Promise.all(specs.map(async([,,file])=>(await import('../'+file)).default()))
 export async function transformed(file){let code=fs.readFileSync(file,'utf8');for(const p of plugins){const out=await p.transform?.(code,'/repo/'+file);code=typeof out==='string'?out:out?.code??code}return code}
 const app=await transformed('src/App.jsx'),ui=await transformed('src/MioWithdrawalBlocks.jsx'),repo=await transformed('src/mioWithdrawalRepository.js')
+const triage=await transformed('src/MioWithdrawalTriage.jsx')
 const has=(code,text,label)=>assert.ok(code.includes(text),label)
 assert.match(app,/Mio V31[1-9] \(.*\)/,'Actual app release label')
 has(app,"if(step.action==='mailform')",'Mailform action survives Dropbox Sign transform')
@@ -24,6 +25,10 @@ assert.ok(!ui.includes('slice(0,12)'),'No fixed cap may hide matching matters fr
 has(ui,'Save matter status','Status dialog shipped')
 has(repo,"event.type==='workflow_complete'?'mio_close_withdrawal_row_v311'",'Row close uses supported server RPC')
 has(app,"if(['released','complete'].includes(workflowStatus))return 'not_withdrawing'",'Terminal workflow overrides stale extras')
+has(app,'if(openWorkflow)setMioWdFocusMatter(String(matterId))','Payment follow-up can mark a matter without switching to the workflow tab')
+has(ui,"await onEnter(row.matter_id,{openWorkflow:false})",'Payment follow-up uses the existing durable withdrawal action')
+has(ui,'await onRelease(row.matter_id)','Payment follow-up uses the existing durable release action')
+has(triage,'aria-pressed={!!row.withdrawing}','Each payment row exposes its saved withdrawal state')
 const release=app.slice(app.indexOf('  async function mioWdRelease(matterId){'),app.indexOf('  async function mioWdPrepareEfile'))
 assert.ok(!release.includes('saveMioStateKeyNow'),'Release must not rewrite shared extras')
 has(release,'await mioWithdrawalStore.apply','Release awaits durable per-matter save')
