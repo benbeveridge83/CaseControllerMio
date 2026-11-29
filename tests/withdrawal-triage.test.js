@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { triageMatter, triageRows } from '../src/mioWithdrawalTriage.js'
+import { triageMatter, triageRows, triageChartPeriod } from '../src/mioWithdrawalTriage.js'
 
 const now = Date.parse('2026-11-29T12:00:00Z')
 const base = { matter_id: 'one', client: 'A', trust: 395.83, minimum: 2000, initial_retainer: 3500,
@@ -36,4 +36,16 @@ test('only an incoming recorded trust ledger transaction appears as a trust paym
 test('recent request stays below older unpaid requests in the triage order', () => {
   const recent = { ...base, matter_id: 'two', client: 'B', requests: [{ ...base.requests[0], sent_dates: ['2026-11-28T12:00:00Z'] }] }
   assert.deepEqual(triageRows([recent, base], now).map(row => row.matter_id), ['one', 'two'])
+})
+
+test('recent chart starts at the last known balance and hides older event markers', () => {
+  const result = triageMatter({ ...base, points: [...base.points,
+    { date: '2026-11-27T12:00:00Z', balance: 445.83, graph_event_kind: 'trust_transaction', graph_event_direction: 'in', graph_event_amount: 50 }] }, now)
+  const chart = triageChartPeriod(result, 7, now)
+  assert.equal(chart.points[0].period_start, true)
+  assert.equal(chart.points[0].balance, 395.83)
+  assert.equal(chart.points[1].balance, 445.83)
+  assert.equal(chart.markers.length, 1)
+  assert.equal(chart.payments.length, 1)
+  assert.equal(triageChartPeriod(result, 'all', now).markers.length, 2)
 })

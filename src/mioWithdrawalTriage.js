@@ -26,3 +26,14 @@ export function triageRows(rows, now = Date.now()) {
   const priority = { 'Review now': 0, 'Follow up': 1, 'Recently requested': 2, 'In withdrawal': 3, 'No open sent request': 4 }
   return rows.map(row => triageMatter(row, now)).sort((a, b) => priority[a.stage] - priority[b.stage] || (b.days || 0) - (a.days || 0) || a.client.localeCompare(b.client))
 }
+
+export function triageChartPeriod(row, days = 90, now = Date.now()) {
+  if (days === 'all') return { points: row.points, markers: row.markers, payments: row.payments }
+  const cutoff = now - Number(days) * 86400000
+  const previous = row.points.filter(point => point.time <= cutoff).at(-1)
+  return {
+    points: [...(previous ? [{ ...previous, time: cutoff, date: new Date(cutoff).toISOString(), period_start: true }] : []), ...row.points.filter(point => point.time > cutoff)],
+    markers: row.markers.filter(marker => marker.time >= cutoff),
+    payments: row.payments.filter(point => point.time >= cutoff)
+  }
+}
