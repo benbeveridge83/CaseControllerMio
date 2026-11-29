@@ -55,7 +55,7 @@ export function appointedMatters(matters, settings = {}) {
 }
 export function normalizeState(value = {}) {
   return { version: 1, profile: {}, outlines: {}, reviews: {}, ...value,
-    batch: { matter_ids: [], invoice_ids: [], ...(value.batch || {}), step: Math.min(3, Math.max(1, Number(value.batch?.step) || 1)) } }
+    batch: { matter_ids: [], invoice_ids: [], ...(value.batch || {}), step: Math.min(4, Math.max(1, Number(value.batch?.step) || 1)) } }
 }
 export function fingerprint(invoice) {
   return JSON.stringify({ id: invoice.id, total: invoice.total, type: invoice.invoice_type,

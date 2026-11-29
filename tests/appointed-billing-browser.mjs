@@ -5,6 +5,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import http from 'node:http'
 import { PDFDocument } from 'pdf-lib'
+import JSZip from 'jszip'
+import { voucherDownloadDate } from '../src/mioAppointedPacket.js'
 import { chunkRows } from './cloud-chunk-fixture.js'
 import { APPOINTED_KEY, LEGACY_KEY, WEEKLY_SETTINGS_KEY, normalizeState } from '../src/mioAppointedBillingModel.js'
 
@@ -163,7 +165,7 @@ try {
   assert.equal(await modal.getByRole('link', { name: 'Download completed voucher', exact: true }).count(), 3)
   const download = page.waitForEvent('download'); await modal.getByRole('link', { name: 'Download completed voucher', exact: true }).first().click()
   await (await download).saveAs('test-results/appointed-browser-voucher.pdf')
-  assert.equal((await PDFDocument.load(fs.readFileSync('test-results/appointed-browser-voucher.pdf'))).getPageCount(), 1, 'No invoice is appended')
+  assert.equal((await PDFDocument.load(fs.readFileSync('test-results/appointed-browser-voucher.pdf'))).getPageCount(), 1, 'Standalone voucher remains separate from the combined download')
   const zip = page.waitForEvent('download'); await modal.getByRole('button', { name: 'Download 3 completed vouchers', exact: true }).click()
   await (await zip).saveAs('test-results/appointed-browser-vouchers.zip')
   // Edits must invalidate approval and hide downloads from the older voucher.
@@ -187,11 +189,49 @@ try {
   assert.equal(await modal.getByLabel(`Voucher category 1.1 ${created.invoice_number}`).inputValue(), 'motion')
   await modal.getByRole('button', { name: 'Approve all & create vouchers', exact: true }).click()
   await modal.getByText('3 of 3 approved', { exact: true }).waitFor()
+  // Saved approvals must be discoverable after a completed run, without creating invoices again.
+  const invoiceWritesBefore = writes.filter(write => write.table === 'mio_invoices').length
+  await modal.getByRole('button', { name: 'New billing run', exact: true }).click()
+  await modal.getByRole('heading', { name: 'Approved vouchers ready to combine', exact: true }).waitFor()
+  await modal.getByText('3 need a combined download.', { exact: false }).waitFor()
+  await modal.getByRole('button', { name: 'Combine previously approved vouchers', exact: true }).click()
+  await modal.getByRole('heading', { name: 'Combine fee vouchers and invoices', exact: true }).waitFor()
+  await modal.getByLabel('Add my typed attorney signature:', {exact:false}).check()
+  await modal.getByRole('button', { name: 'Combine all & prepare downloads', exact: true }).click()
+  await modal.getByText('3 of 3 combined PDFs ready', { exact: true }).waitFor()
+  const packetDownload = page.waitForEvent('download')
+  await modal.getByRole('link', { name: 'Download combined PDF', exact: true }).first().click()
+  const downloadedPacket = await packetDownload
+  assert.equal(downloadedPacket.suggestedFilename(), `Fee Voucher SAMPLE-1-F Example ${voucherDownloadDate()}.pdf`)
+  assert.ok(!downloadedPacket.suggestedFilename().includes(created.invoice_number))
+  await downloadedPacket.saveAs('test-results/appointed-browser-packet.pdf')
+  const packetPdf = await PDFDocument.load(fs.readFileSync('test-results/appointed-browser-packet.pdf'))
+  assert.equal(packetPdf.getPageCount(), 2, 'Voucher first, complete supporting invoice behind it')
+  assert.equal(packetPdf.getForm().getFields().length, 0, 'Voucher appearances are flattened for reliable combined-PDF rendering')
+  const packetsZip = page.waitForEvent('download')
+  await modal.getByRole('button', { name: 'Download 3 combined PDFs', exact: true }).click()
+  const downloadedZip = await packetsZip; await downloadedZip.saveAs('test-results/appointed-browser-packets.zip')
+  const archive = await JSZip.loadAsync(fs.readFileSync('test-results/appointed-browser-packets.zip'))
+  assert.equal(Object.keys(archive.files).length, 3)
+  assert.ok(Object.keys(archive.files).every(name => /^Fee Voucher SAMPLE-[123]-F Example \d{2}\.\d{2}\.\d{2}\.pdf$/.test(name)))
+  assert.equal(Object.keys(saved().packet_downloads).length, 3)
+  assert.equal(writes.filter(write => write.table === 'mio_invoices').length, invoiceWritesBefore)
+  await page.screenshot({ path: 'test-results/appointed-step-4.png' })
+  await page.reload({ waitUntil: 'domcontentloaded' }); await open()
+  await modal.getByRole('heading', { name: 'Combine fee vouchers and invoices', exact: true }).waitFor()
+  assert.equal(await modal.getByRole('link', { name: 'Download combined PDF', exact: true }).count(), 0)
+  assert.equal(await modal.getByLabel('Add my typed attorney signature:', {exact:false}).isChecked(), true)
+  await modal.getByRole('button', { name: 'Combine all & prepare downloads', exact: true }).click()
+  await modal.getByText('3 of 3 combined PDFs ready', { exact: true }).waitFor()
+  await modal.getByRole('button', { name: 'New billing run', exact: true }).click()
+  await modal.getByText('0 need a combined download.', { exact: false }).waitFor()
+  await modal.getByRole('button', { name: 'Include vouchers with earlier downloads', exact: true }).click()
+  await modal.getByRole('heading', { name: 'Combine fee vouchers and invoices', exact: true }).waitFor()
   await page.setViewportSize({ width: 760, height: 1000 })
   assert.ok(await modal.locator('.apb-body').evaluate(el => el.scrollWidth <= el.clientWidth), 'Working surface must fit narrow screens')
   await page.screenshot({ path: 'test-results/appointed-narrow.png' })
   assert.ok(aiCalls.length); assert.ok(!writes.some(write => /trust|lawpay/.test(write.table)))
   assert.deepEqual(errors, [])
-  console.log(JSON.stringify({ appointedAcrossCaseTypes: true, explicitExclusion: true, canonicalWipAndLinks: true, savedOutlines: true, legacyImport: true, allMatterReview: true, individualAndBulkApproval: true, invoiceNotAppended: true, changedApprovalHidesOldDownloads: true, failedSaveBlocksApproval: true, aiFailureKeepsManualWork: true, persistsAfterReload: true, narrowOverflow: false, pageErrors: errors }))
+  console.log(JSON.stringify({ appointedAcrossCaseTypes: true, explicitExclusion: true, canonicalWipAndLinks: true, savedOutlines: true, legacyImport: true, allMatterReview: true, individualAndBulkApproval: true, standaloneVoucherPreserved: true, combinedVoucherThenInvoice: true, discoversSavedApprovals: true, downloadStatusPersisted: true, packetFilename: true, changedApprovalHidesOldDownloads: true, failedSaveBlocksApproval: true, aiFailureKeepsManualWork: true, persistsAfterReload: true, narrowOverflow: false, pageErrors: errors }))
 } catch (error) { await page.screenshot({ path: 'test-results/appointed-browser-failure.png', fullPage: true }); throw error }
 finally { await browser.close(); server.close() }
