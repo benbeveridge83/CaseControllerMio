@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { PDFDocument, StandardFonts } from 'pdf-lib'
+import { PDFDocument, StandardFonts, PDFRef } from 'pdf-lib'
 import { combineVoucherInvoicePdf, voucherPacketFilename, uniquePacketNames, voucherDownloadDate } from '../src/mioAppointedPacket.js'
 import { normalizeState } from '../src/mioAppointedBillingModel.js'
 
@@ -22,6 +22,7 @@ test('packet preserves all voucher and invoice pages in order and flattens fille
   const voucher = await PDFDocument.create(), font = await voucher.embedFont(StandardFonts.Helvetica)
   voucher.addPage([612, 792]); voucher.addPage([613, 792])
   const field = voucher.getForm().createTextField('Cause Number'); field.setText('TEST-123-F'); field.addToPage(voucher.getPage(0), { x: 50, y: 650, width: 200, height: 24 }); voucher.getForm().updateFieldAppearances(font)
+  voucher.getPage(0).node.Annots().push(PDFRef.of(999, 0)) // County form's duplicate/deleted widget edge case.
   const invoice = await PDFDocument.create()
   for (const width of [620, 621, 622]) { const page = invoice.addPage([width, 792]); page.drawText('Supporting invoice page ' + (width - 619), { x: 50, y: 700 }) }
   const bytes = await combineVoucherInvoicePdf({ voucherBytes: await voucher.save(), invoiceBytes: await invoice.save() })
@@ -29,6 +30,7 @@ test('packet preserves all voucher and invoice pages in order and flattens fille
   assert.deepEqual(pdf.getPages().map(page => page.getWidth()), [612, 613, 620, 621, 622])
   assert.equal(pdf.getForm().getFields().length, 0)
   assert.ok(pdf.getPage(0).node.Contents())
+  assert.equal(pdf.getPage(0).node.Annots()?.size() || 0, 0, 'No dangling widget references remain in the final packet')
   assert.equal(voucher.getForm().getTextField('Cause Number').getText(), 'TEST-123-F', 'Source voucher remains editable')
   fs.mkdirSync('test-results', { recursive: true }); fs.writeFileSync('test-results/appointed-packet-page-order.pdf', bytes)
 })

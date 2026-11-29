@@ -24,6 +24,14 @@ export async function combineVoucherInvoicePdf({ voucherBytes, invoiceBytes }) {
   // Bake the county form's approved appearances into the packet before copying pages.
   // Otherwise copying a PDF's widgets without its AcroForm can lose filled values.
   voucher.getForm().flatten()
+  // The supplied county form has duplicate widget references. Flattening removes
+  // the widget objects but can leave those duplicates in the annotation array.
+  for (const page of voucher.getPages()) {
+    const annotations = page.node.Annots()
+    if (annotations) for (let i = annotations.size() - 1; i >= 0; i--) {
+      if (!voucher.context.lookup(annotations.get(i))) annotations.remove(i)
+    }
+  }
   const packet = await PDFDocument.create()
   for (const source of [voucher, invoice]) for (const page of await packet.copyPages(source, source.getPageIndices())) packet.addPage(page)
   packet.setTitle('Fee Voucher and Supporting Invoice')
