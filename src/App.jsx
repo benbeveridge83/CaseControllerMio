@@ -19839,7 +19839,7 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
       })
       const payload = await response.json().catch(() => ({}))
       if (!response.ok || !payload.ok) return { parties: [], aiConfigured: false, error: payload.error || `Request failed (${response.status}).` }
-      return { parties: Array.isArray(payload.parties) ? payload.parties : [], aiConfigured: Boolean(payload.aiConfigured), error: payload.error || '', rawCount: payload.rawCount || 0, rawLen: payload.rawLen || 0 }
+      return { parties: Array.isArray(payload.parties) ? payload.parties : [], aiConfigured: Boolean(payload.aiConfigured), error: payload.error || '', rawCount: payload.rawCount || 0, rawLen: payload.rawLen || 0, providerStatus: payload.providerStatus || '', finishReason: payload.finishReason || '' }
     } catch (error) {
       return { parties: [], aiConfigured: false, error: (error?.name === 'AbortError' || error?.name === 'TimeoutError') ? 'AI extraction timed out.' : (error?.message || 'AI request failed.') }
     }
@@ -19903,9 +19903,20 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
         try {
           const downloadUrl = item['@microsoft.graph.downloadUrl'] || ''
           if (!downloadUrl) throw new Error('no download URL')
-          const response = await fetch(downloadUrl)
-          if (!response.ok) throw new Error(`download ${response.status}`)
-          blob = await response.blob()
+          let lastError = null
+          for (let attempt = 0; attempt < 3; attempt += 1) {
+            try {
+              const response = await fetch(downloadUrl)
+              if (!response.ok) throw new Error(`download ${response.status}`)
+              blob = await response.blob()
+              lastError = null
+              break
+            } catch (fetchError) {
+              lastError = fetchError
+              if (attempt < 2) await sleepServiceGraph(800 * (attempt + 1))
+            }
+          }
+          if (lastError) throw lastError
         } catch (error) {
           doc.unreadable = true
           doc.unreadableReason = `Could not download: ${error.message || error}`
@@ -19963,7 +19974,11 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
       documents.forEach((d, i) => {
         const extracted = d.text ? extractDocumentParties(d.text || '') : []
         const alnum = (String(d.text || '').match(/[A-Za-z0-9]/g) || []).length
-        console.log(`[party-scan] doc${i + 1} kind=${d.kind || 'other'} chars=${String(d.text || '').length} useful=${usefulTextCharacterCount(d.text || '')} alnum=${alnum} parties=${extracted.length} unreadable=${d.unreadable} skip=${d.skipReason ? 1 : 0} ocr=${d.usedOcr ? 1 : 0}`)
+        const lower = String(d.text || '').toLowerCase()
+        const hasCaption = /interest of|matter of|marriage of/i.test(lower)
+        const hasRole = /\brespondent\b|\bpetitioner\b/i.test(lower)
+        const hasParties = /\bparties\b/i.test(lower)
+        console.log(`[party-scan] doc${i + 1} kind=${d.kind || 'other'} chars=${String(d.text || '').length} useful=${usefulTextCharacterCount(d.text || '')} alnum=${alnum} parties=${extracted.length} caption=${hasCaption} role=${hasRole} partiesList=${hasParties} unreadable=${d.unreadable} skip=${d.skipReason ? 1 : 0} ocr=${d.usedOcr ? 1 : 0}`)
       })
 
       const existingParties = [
@@ -19983,7 +19998,7 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
           callPartyExtractionApi(readableDocs),
           new Promise((resolve) => setTimeout(() => resolve({ parties: [], aiConfigured: false, error: 'AI extraction timed out.' }), 55000))
         ])
-        console.log(`[party-scan] ai response parties=${Array.isArray(ai?.parties) ? ai.parties.length : 0} rawCount=${ai?.rawCount || 0} rawLen=${ai?.rawLen || 0} configured=${ai?.aiConfigured} error=${ai?.error || 'none'}`)
+        console.log(`[party-scan] ai response parties=${Array.isArray(ai?.parties) ? ai.parties.length : 0} rawCount=${ai?.rawCount || 0} rawLen=${ai?.rawLen || 0} status=${ai?.providerStatus || ''} finish=${ai?.finishReason || ''} configured=${ai?.aiConfigured} error=${ai?.error || 'none'}`)
         if (Array.isArray(ai?.parties) && ai.parties.length) {
           result = buildScanProposals({ documents, existingParties, existingPeople, attorneyDirectory, filers, aiParties: ai.parties })
           aiStatus = 'done'

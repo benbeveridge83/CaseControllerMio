@@ -1,7 +1,7 @@
 // Synthetic data only. No sign-in, production reads, or network writes.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { normalizeParties, parsePartiesJson, sanitizeDocuments } from '../lib/party-extraction.js'
+import { extractOutputText, normalizeParties, parsePartiesJson, sanitizeDocuments } from '../lib/party-extraction.js'
 
 test('parsePartiesJson reads {parties:[...]} and bare arrays, tolerating fences', () => {
   assert.equal(parsePartiesJson('```json\n{"parties":[{"name":"Jane Doe"}]}\n```').length, 1)
@@ -33,4 +33,11 @@ test('sanitizeDocuments caps doc count and filters empty text', () => {
 test('sanitizeDocuments truncates long text per document', () => {
   const out = sanitizeDocuments([{ fileName: 'long.pdf', text: 'x'.repeat(20000) }])
   assert.equal(out[0].text.length, 6000)
+})
+
+test('extractOutputText handles direct, message content, and reasoning summary blocks', () => {
+  assert.equal(extractOutputText({ output_text: 'direct' }), 'direct')
+  assert.equal(extractOutputText({ output: [{ type: 'message', content: [{ type: 'output_text', text: 'hello' }] }] }), 'hello')
+  assert.ok(extractOutputText({ output: [{ type: 'reasoning', summary: [{ type: 'summary_text', text: 'thought' }] }] }).includes('thought'))
+  assert.equal(extractOutputText({ output: [] }), '')
 })
