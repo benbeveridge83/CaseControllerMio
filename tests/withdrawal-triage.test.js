@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { triageMatter, triageRows, triageChartPeriod } from '../src/mioWithdrawalTriage.js'
+import { triageMatter, triageRows, triageChartPeriod, sortTriageRows } from '../src/mioWithdrawalTriage.js'
 
 const now = Date.parse('2026-11-29T12:00:00Z')
 const base = { matter_id: 'one', client: 'A', trust: 395.83, minimum: 2000, initial_retainer: 3500,
@@ -9,7 +9,7 @@ const base = { matter_id: 'one', client: 'A', trust: 395.83, minimum: 2000, init
 
 test('oldest still-unpaid request determines review age, even after a resend', () => {
   const result = triageMatter(base, now)
-  assert.equal(result.stage, 'Review now')
+  assert.equal(result.stage, 'Review for withdrawal')
   assert.equal(result.days, 28)
   assert.equal(result.markers.length, 2)
   assert.equal(result.outstanding, 3104.17)
@@ -48,4 +48,24 @@ test('recent chart starts at the last known balance and hides older event marker
   assert.equal(chart.markers.length, 1)
   assert.equal(chart.payments.length, 1)
   assert.equal(triageChartPeriod(result, 'all', now).markers.length, 2)
+})
+
+test('current trust sorts in both numeric directions after filtering', () => {
+  const rows = [{ client: 'Mid', trust: 500 }, { client: 'Low', trust: 0 }, { client: 'High', trust: 3500 }]
+  assert.deepEqual(sortTriageRows(rows, 'trust_ascending').map(row => row.client), ['Low', 'Mid', 'High'])
+  assert.deepEqual(sortTriageRows(rows, 'trust_descending').map(row => row.client), ['High', 'Mid', 'Low'])
+  assert.deepEqual(sortTriageRows(rows).map(row => row.client), ['Mid', 'Low', 'High'])
+})
+
+test('partially paid sent invoice becomes a review cue on the chosen day', () => {
+  const row = { ...base, requests: [{ ...base.requests[0], balance: 250, paid: 2854.17, sent_dates: ['2026-11-22T12:00:00Z'] }] }
+  assert.equal(triageMatter(row, now, 7).stage, 'Review for withdrawal')
+  assert.equal(triageMatter(row, now, 8).stage, 'Recently requested')
+  assert.equal(triageMatter(row, now, 7).outstanding, 250)
+})
+
+test('unpaid sent balance sorting sums outstanding invoices per matter', () => {
+  const rows = [{ client: 'Two invoices', outstanding: 3500, days: 10 }, { client: 'One invoice', outstanding: 4000, days: 8 }]
+  assert.deepEqual(sortTriageRows(rows, 'unpaid_descending').map(row => row.client), ['One invoice', 'Two invoices'])
+  assert.deepEqual(sortTriageRows(rows, 'unpaid_ascending').map(row => row.client), ['Two invoices', 'One invoice'])
 })
