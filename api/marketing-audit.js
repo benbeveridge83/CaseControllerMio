@@ -65,8 +65,8 @@ export default async function handler(req, res) {
       if (!process.env.OPENAI_API_KEY) return json(res, 200, { ok: true, aiConfigured: false, parties: [] })
       const documents = sanitizeDocuments(req.body?.documents)
       if (!documents.length) return json(res, 200, { ok: true, aiConfigured: true, parties: [] })
-      const { parties, error } = await extractPartiesWithAi(documents)
-      return json(res, 200, { ok: true, aiConfigured: true, parties, ...(error ? { error } : {}) })
+      const { parties, error, rawLen, rawCount } = await extractPartiesWithAi(documents)
+      return json(res, 200, { ok: true, aiConfigured: true, parties, ...(error ? { error } : {}), rawLen: rawLen || 0, rawCount: rawCount || 0 })
     }
     const action = req.body?.action || 'audit'
     if (['context', 'chat'].includes(action)) {

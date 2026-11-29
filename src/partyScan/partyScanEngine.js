@@ -227,6 +227,26 @@ function extractPartiesList(text) {
   }
   return out
 }
+function extractMultilineLabeledParties(text) {
+  // Handles OCR/text-extraction artifacts where a name and its role land on
+  // separate lines, e.g. "ANDREA TUCKER" then "Respondent".
+  const lines = splitLines(text)
+  const out = []
+  const roleRe = /^(petitioner|respondent|counter-petitioner|cross-petitioner|counter-respondent|cross-respondent)\s*[,.;]?\s*$/i
+  const looksName = (line) => {
+    const name = normalizeName(line)
+    return name && name.length > 1 && /^[A-Z]/.test(name) && name.split(/\s+/).length >= 2 && !/[—–-]/.test(name)
+  }
+  for (let i = 0; i < lines.length; i += 1) {
+    const roleMatch = lines[i].match(roleRe)
+    if (!roleMatch) continue
+    const role = normalizeRole(roleMatch[1])
+    if (i > 0 && looksName(lines[i - 1])) out.push({ name: normalizeName(lines[i - 1]), role, method: 'labeled-multiline' })
+    else if (i + 1 < lines.length && looksName(lines[i + 1])) out.push({ name: normalizeName(lines[i + 1]), role, method: 'labeled-multiline' })
+  }
+  return out
+}
+
 // --- Counsel / signature-block extraction ----------------------------------------
 
 function looksLikePersonName(line) {
@@ -295,7 +315,8 @@ export function extractDocumentParties(text = '', { fileName = '' } = {}) {
     ...extractStandaloneChildren(text),
     ...extractVsParties(text),
     ...extractLabeledParties(text),
-    ...extractPartiesList(text)
+    ...extractPartiesList(text),
+    ...extractMultilineLabeledParties(text)
   ])
 
   const counselBlocks = extractCounselBlocks(text)

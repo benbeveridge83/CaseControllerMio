@@ -30,7 +30,7 @@ import { SEED_LIBRARY, SEED_MAPPINGS, SEED_GENERAL } from './discoveryRelief/see
 import { DISCLOSURE_CATEGORIES } from './discoveryRelief/catalog.js'
 import { discoveryTypeLabel } from './discoveryRelief/types.js'
 import { generateDiscoveryDocx, buildDiscoveryRequestsData } from './discoveryRelief/generate.js'
-import { ATTORNEY_TYPES, PARTY_ROLES, buildScanProposals, classifyPleading, nameKey, parseDocumentDate } from './partyScan/partyScanEngine.js'
+import { ATTORNEY_TYPES, PARTY_ROLES, buildScanProposals, classifyPleading, extractDocumentParties, nameKey, parseDocumentDate } from './partyScan/partyScanEngine.js'
 
 const MioFilerCorrectionControl = React.memo(function MioFilerCorrectionControl({ matterId, filerId, options, affectedCount, onApply }) {
   const [selected, setSelected] = useState('')
@@ -19839,7 +19839,7 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
       })
       const payload = await response.json().catch(() => ({}))
       if (!response.ok || !payload.ok) return { parties: [], aiConfigured: false, error: payload.error || `Request failed (${response.status}).` }
-      return { parties: Array.isArray(payload.parties) ? payload.parties : [], aiConfigured: Boolean(payload.aiConfigured), error: payload.error || '' }
+      return { parties: Array.isArray(payload.parties) ? payload.parties : [], aiConfigured: Boolean(payload.aiConfigured), error: payload.error || '', rawCount: payload.rawCount || 0, rawLen: payload.rawLen || 0 }
     } catch (error) {
       return { parties: [], aiConfigured: false, error: (error?.name === 'AbortError' || error?.name === 'TimeoutError') ? 'AI extraction timed out.' : (error?.message || 'AI request failed.') }
     }
@@ -19961,10 +19961,15 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
       const diagReadable = documents.filter((d) => !d.unreadable && !d.skipReason && d.text)
       console.log(`[party-scan] files=${documents.length} readable=${diagReadable.length} skipped=${documents.filter((d) => d.skipReason).length} unreadable=${documents.filter((d) => d.unreadable).length} ocr=${documents.filter((d) => d.usedOcr).length}`)
       documents.forEach((d, i) => {
-        console.log(`[party-scan] doc${i + 1} kind=${d.kind || 'other'} chars=${String(d.text || '').length} useful=${usefulTextCharacterCount(d.text || '')} unreadable=${d.unreadable} skip=${d.skipReason ? 1 : 0} ocr=${d.usedOcr ? 1 : 0}`)
+        const extracted = d.text ? extractDocumentParties(d.text || '') : []
+        const alnum = (String(d.text || '').match(/[A-Za-z0-9]/g) || []).length
+        console.log(`[party-scan] doc${i + 1} kind=${d.kind || 'other'} chars=${String(d.text || '').length} useful=${usefulTextCharacterCount(d.text || '')} alnum=${alnum} parties=${extracted.length} unreadable=${d.unreadable} skip=${d.skipReason ? 1 : 0} ocr=${d.usedOcr ? 1 : 0}`)
       })
 
-      const existingParties = litigationStoredParties(id)
+      const existingParties = [
+        ...litigationStoredParties(id),
+        ...defaultLitigationMatterParties(id)
+      ]
       const filers = litigationFilingParties(id)
       const existingPeople = matterPeople.filter((person) => String(person.matter_id || '') === id)
       let result = buildScanProposals({ documents, existingParties, existingPeople, attorneyDirectory, filers })
@@ -19978,7 +19983,7 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
           callPartyExtractionApi(readableDocs),
           new Promise((resolve) => setTimeout(() => resolve({ parties: [], aiConfigured: false, error: 'AI extraction timed out.' }), 55000))
         ])
-        console.log(`[party-scan] ai response parties=${Array.isArray(ai?.parties) ? ai.parties.length : 0} configured=${ai?.aiConfigured} error=${ai?.error || 'none'}`)
+        console.log(`[party-scan] ai response parties=${Array.isArray(ai?.parties) ? ai.parties.length : 0} rawCount=${ai?.rawCount || 0} rawLen=${ai?.rawLen || 0} configured=${ai?.aiConfigured} error=${ai?.error || 'none'}`)
         if (Array.isArray(ai?.parties) && ai.parties.length) {
           result = buildScanProposals({ documents, existingParties, existingPeople, attorneyDirectory, filers, aiParties: ai.parties })
           aiStatus = 'done'

@@ -187,3 +187,25 @@ test('extractDocumentParties recognizes answer-style caption, parties list, chil
   assert.equal(parties.length, 3)
 })
 
+test('extractDocumentParties handles name and role on separate lines', () => {
+  const text = [
+    'ANDREA TUCKER',
+    'Respondent',
+    '',
+    'OFFICE OF THE ATTORNEY GENERAL',
+    'Petitioner',
+    '',
+    'Respectfully submitted,',
+    'Ben Beveridge',
+    'Attorney for Andrea Tucker'
+  ].join('\n')
+  const parties = extractDocumentParties(text)
+  const andrea = parties.find((p) => nameKey(p.name) === 'andrea tucker')
+  const oag = parties.find((p) => nameKey(p.name) === 'office of the attorney general')
+  assert.ok(andrea, 'extracts Andrea Tucker from split lines')
+  assert.equal(andrea.role, 'Respondent')
+  assert.ok(oag, 'extracts Office of the Attorney General from split lines')
+  assert.equal(oag.role, 'Petitioner')
+  assert.equal(andrea.attorney?.name, 'Ben Beveridge')
+})
+
