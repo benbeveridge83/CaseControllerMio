@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { appointedMatters, makeReview, currentReview, summarize, splitLine, changeSplitHours, guessCategory, approvalContext, canApprove, approvedCurrent } from '../src/mioAppointedBillingModel.js'
+import { appointedFilterMatches, appointedFilterOptions, APPOINTED_FILTER_DEFAULTS, appointedMatters, makeReview, currentReview, summarize, splitLine, changeSplitHours, guessCategory, approvalContext, canApprove, approvedCurrent } from '../src/mioAppointedBillingModel.js'
 
 export const profile = { attorney_name: 'Test Attorney', bar_number: '12345678', ssn_last4: '1234', phone: '281-555-0100', address: '100 Test St, Alvin, TX 77511' }
 export const matter = { id: 'test-matter', cause_number: 'TEST-123-F', appointed: true }
@@ -45,4 +45,20 @@ test('form limits are flagged without silently changing the amount', () => {
   assert.match(summarize(high, review).warnings.join(' '), /300\/day/)
   assert.match(canApprove(high, review, outline, profile, matter).join(' '), /acknowledge/i)
   assert.deepEqual(canApprove(high, { ...review, acknowledged: true }, outline, profile, matter), [])
+})
+
+
+test('appointed view filters combine all three fields, include blanks, and default to open cases', () => {
+  const rows = [
+    {id:'open', case_status:'Open', matter_type:'DFPS', matter_status:'Active Client'},
+    {id:'closed', case_status:'Closed', matter_type:'DFPS', matter_status:'Active Client'},
+    {id:'other', case_status:'Pending', case_type:'Other', matter_status:'Need Order'},
+    {id:'blank'}
+  ]
+  assert.deepEqual(rows.filter(m=>appointedFilterMatches(m)).map(m=>m.id), ['open','other','blank'])
+  assert.deepEqual(rows.filter(m=>appointedFilterMatches(m,{case_status:['__all__'],matter_type:['DFPS'],matter_status:['Active Client']})).map(m=>m.id), ['open','closed'])
+  assert.deepEqual(rows.filter(m=>appointedFilterMatches(m,{...APPOINTED_FILTER_DEFAULTS,matter_status:[]})), [])
+  assert.deepEqual(rows.filter(m=>appointedFilterMatches(m,{...APPOINTED_FILTER_DEFAULTS,matter_type:['Other']})).map(m=>m.id), ['other'])
+  const options=appointedFilterOptions(rows,{caseTypes:['Divorce','DFPS']})
+  assert.deepEqual(options.matter_type,['','DFPS','Divorce','Other'])
 })

@@ -1,4 +1,18 @@
 import { weeklyBillingDefaults } from './mioWeeklyBillingModel.js'
+import { caseFilterMatches } from './mioStickyFilterValues.js'
+
+export const APPOINTED_FILTER_DEFAULTS = { case_status: ['__open__'], matter_type: ['__all__'], matter_status: ['__all__'] }
+export function appointedFilterMatches(matter, filters = APPOINTED_FILTER_DEFAULTS) {
+  return caseFilterMatches(filters.case_status, matter.case_status)
+    && [ ['matter_type', matter.matter_type || matter.case_type], ['matter_status', matter.matter_status] ].every(([key, value]) => {
+      const selected = filters[key] || ['__all__']
+      return selected.includes('__all__') || selected.includes(String(value || '').trim())
+    })
+}
+export function appointedFilterOptions(matters, configured = {}) {
+  return Object.fromEntries([['case_status', 'caseStatuses'], ['matter_type', 'caseTypes'], ['matter_status', 'matterStatuses']].map(([key, setting]) =>
+    [key, [...new Set([...(configured[setting] || []), ...matters.map(m => key === 'matter_type' ? m.matter_type || m.case_type : m[key])].map(v => String(v || '').trim()))].sort((a, b) => a.localeCompare(b))]))
+}
 
 export const APPOINTED_KEY = 'caseMioAppointedBillingV1'
 export const LEGACY_KEY = 'caseMioDfpsBillingV1'
