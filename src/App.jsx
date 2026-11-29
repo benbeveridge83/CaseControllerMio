@@ -19890,6 +19890,7 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
           text: '',
           unreadable: false,
           needsOcr: false,
+          usedOcr: false,
           unreadableReason: '',
           skipReason: ''
         }
@@ -19914,9 +19915,28 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
         try {
           const dataUrl = await blobToDataUrl(blob)
           let text = ''
-          if (ext === 'pdf') text = await extractPdfEmbeddedText(dataUrl)
-          else if (ext === 'docx') text = await extractRfpDocxText(dataUrlToUint8Array(dataUrl))
-          else text = await blob.text()
+          if (ext === 'pdf') {
+            text = await extractPdfEmbeddedText(dataUrl)
+            // Fall back to OCR when the embedded text is empty or clearly garbled
+            // (e.g. broken ToUnicode maps). OCR re-reads the rendered glyphs.
+            const useful = usefulTextCharacterCount(text)
+            const alnum = (String(text).match(/[A-Za-z0-9]/g) || []).length
+            if (useful < 60 || (useful > 0 && alnum / useful < 0.25)) {
+              try {
+                const ocrText = await ocrPdfPages(dataUrl, 8)
+                if (usefulTextCharacterCount(ocrText) > useful) {
+                  text = ocrText
+                  doc.usedOcr = true
+                }
+              } catch (ocrError) {
+                console.warn(`[party-scan] OCR fallback failed: ${ocrError?.code || ocrError?.name || 'error'}`)
+              }
+            }
+          } else if (ext === 'docx') {
+            text = await extractRfpDocxText(dataUrlToUint8Array(dataUrl))
+          } else {
+            text = await blob.text()
+          }
           doc.text = text
           if (!String(text || '').trim()) {
             doc.unreadable = true
@@ -19936,18 +19956,29 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
         }
         documents.push(doc)
       }
+
+      // Diagnostics: log only counts and lengths, never document text or keys.
+      const diagReadable = documents.filter((d) => !d.unreadable && !d.skipReason && d.text)
+      console.log(`[party-scan] files=${documents.length} readable=${diagReadable.length} skipped=${documents.filter((d) => d.skipReason).length} unreadable=${documents.filter((d) => d.unreadable).length} ocr=${documents.filter((d) => d.usedOcr).length}`)
+      documents.forEach((d, i) => {
+        console.log(`[party-scan] doc${i + 1} kind=${d.kind || 'other'} chars=${String(d.text || '').length} useful=${usefulTextCharacterCount(d.text || '')} unreadable=${d.unreadable} skip=${d.skipReason ? 1 : 0} ocr=${d.usedOcr ? 1 : 0}`)
+      })
+
       const existingParties = litigationStoredParties(id)
       const filers = litigationFilingParties(id)
       const existingPeople = matterPeople.filter((person) => String(person.matter_id || '') === id)
       let result = buildScanProposals({ documents, existingParties, existingPeople, attorneyDirectory, filers })
+      console.log(`[party-scan] deterministic proposals=${result.summary.proposals} conflicts=${result.summary.conflicts} existingParties=${existingParties.length} people=${existingPeople.length}`)
       let aiStatus = 'none'
       let aiError = ''
       const readableDocs = documents.filter((d) => !d.unreadable && !d.skipReason && d.text)
+      console.log(`[party-scan] ai request sending=${readableDocs.length > 0} docs=${readableDocs.length} chars=${readableDocs.reduce((s, d) => s + String(d.text || '').length, 0)}`)
       if (readableDocs.length) {
         const ai = await Promise.race([
           callPartyExtractionApi(readableDocs),
           new Promise((resolve) => setTimeout(() => resolve({ parties: [], aiConfigured: false, error: 'AI extraction timed out.' }), 55000))
         ])
+        console.log(`[party-scan] ai response parties=${Array.isArray(ai?.parties) ? ai.parties.length : 0} configured=${ai?.aiConfigured} error=${ai?.error || 'none'}`)
         if (Array.isArray(ai?.parties) && ai.parties.length) {
           result = buildScanProposals({ documents, existingParties, existingPeople, attorneyDirectory, filers, aiParties: ai.parties })
           aiStatus = 'done'
