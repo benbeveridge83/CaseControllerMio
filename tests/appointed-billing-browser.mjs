@@ -116,7 +116,7 @@ try {
   await matterFilter.getByRole('button',{name:'None',exact:true}).click()
   await matterFilter.getByLabel('Need Order',{exact:true}).check()
   assert.equal(await modal.getByText('Alpha Example',{exact:true}).count(),0)
-  await modal.getByText('Bravo Example',{exact:true}).waitFor()
+  await modal.getByText('Bravo Example',{exact:true}).first().waitFor()
   await matterFilter.locator('summary').click()
   await modal.getByRole('button',{name:'Reset filters',exact:true}).click()
   await page.screenshot({ path: 'test-results/appointed-step-1.png' })
