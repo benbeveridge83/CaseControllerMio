@@ -15,7 +15,7 @@ const b64 = value => Buffer.from(JSON.stringify(value)).toString('base64url'), e
 const session = { access_token: `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub: owner, email, role: 'authenticated', exp, aud: 'authenticated' })}.test`, refresh_token: 'synthetic-test-only', expires_at: exp, expires_in: 3600, token_type: 'bearer', user }
 const names = ['Alpha', 'Bravo', 'Charlie', 'Excluded']
 const matters = names.map((name, i) => ({ id: `00000000-0000-4000-8000-00000000510${i + 1}`, client_id: `client-${i}`, name: `${name} SAMPLE`, cause_number: `SAMPLE-${i + 1}-F`, court_id: 'court-300',
-  matter_type: ['SAPCR/Modification', 'DFPS', 'Other', 'DFPS'][i], matter_status: i === 1 ? 'Need Order' : 'Active Client', case_status: i === 2 ? 'Pending' : 'Open', is_active: true, created_at: now,
+  matter_type: ['SAPCR/Modification', 'DFPS', 'Other', 'Legacy only'][i], matter_status: i === 1 ? 'Need Order' : 'Active Client', case_status: i === 2 ? 'Pending' : 'Open', is_active: true, created_at: now,
   clients: { id: `client-${i}`, first_name: name, last_name: 'Example', email: `${name.toLowerCase()}@example.invalid` } }))
 const profile = { attorney_name: 'Example Attorney', bar_number: '12345678', ssn_last4: '1234', phone: '281-555-0100', address: '100 Sample St, Alvin TX 77511' }
 const outline = matter => ({ court: '300th', cause_number: matter.cause_number, party_name: `${matter.clients.first_name} Example`, represented_role: 'Alleged Father', cps: true, appeal: false, confirmed_at: now })
@@ -101,6 +101,8 @@ try {
   const statusFilter = modal.locator('details').filter({ has: page.locator('summary', { hasText: 'Case status:' }) })
   const matterFilter = modal.locator('details').filter({ has: page.locator('summary', { hasText: 'Matter status:' }) })
   await typeFilter.locator('summary').click()
+  assert.equal(await typeFilter.locator('input[type="checkbox"]').count(), 4)
+  assert.equal(await typeFilter.getByText('Legacy only', {exact:true}).count(), 0)
   await typeFilter.getByRole('button', {name:'None',exact:true}).click()
   await typeFilter.getByLabel('Other', {exact:true}).check()
   await typeFilter.locator('summary').click()

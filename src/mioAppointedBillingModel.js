@@ -6,12 +6,24 @@ export function appointedFilterMatches(matter, filters = APPOINTED_FILTER_DEFAUL
   return caseFilterMatches(filters.case_status, matter.case_status)
     && [ ['matter_type', matter.matter_type || matter.case_type], ['matter_status', matter.matter_status] ].every(([key, value]) => {
       const selected = filters[key] || ['__all__']
-      return selected.includes('__all__') || selected.includes(String(value || '').trim())
+      return selected.includes('__all__') || (key === 'matter_type'
+        ? selected.some(choice => choice.toLocaleLowerCase() === String(value || '').trim().toLocaleLowerCase())
+        : selected.includes(String(value || '').trim()))
     })
+}
+export function appointedCaseTypeSelection(selected, choices) {
+  if (!Array.isArray(selected) || selected.includes('__all__')) return ['__all__']
+  if (!selected.length) return []
+  const valid = choices.filter(choice => selected.some(value => String(value).trim().toLocaleLowerCase() === choice.toLocaleLowerCase()))
+  // An old saved selection can contain only legacy, unconfigured matter values.
+  // Treat that as All so it cannot silently hide every appointed matter.
+  return valid.length ? valid : ['__all__']
 }
 export function appointedFilterOptions(matters, configured = {}) {
   return Object.fromEntries([['case_status', 'caseStatuses'], ['matter_type', 'caseTypes'], ['matter_status', 'matterStatuses']].map(([key, setting]) =>
-    [key, [...new Set([...(configured[setting] || []), ...matters.map(m => key === 'matter_type' ? m.matter_type || m.case_type : m[key])].map(v => String(v || '').trim()))].sort((a, b) => a.localeCompare(b))]))
+    [key, key === 'matter_type'
+      ? [...new Map((configured.caseTypes || []).map(value => String(value || '').trim()).filter(Boolean).map(value => [value.toLocaleLowerCase(), value])).values()]
+      : [...new Set([...(configured[setting] || []), ...matters.map(m => m[key])].map(v => String(v || '').trim()))].sort((a, b) => a.localeCompare(b))]))
 }
 
 export const APPOINTED_KEY = 'caseMioAppointedBillingV1'

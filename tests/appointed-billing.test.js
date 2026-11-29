@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { appointedFilterMatches, appointedFilterOptions, APPOINTED_FILTER_DEFAULTS, appointedMatters, makeReview, currentReview, summarize, splitLine, changeSplitHours, guessCategory, approvalContext, canApprove, approvedCurrent } from '../src/mioAppointedBillingModel.js'
+import { appointedFilterMatches, appointedFilterOptions, appointedCaseTypeSelection, APPOINTED_FILTER_DEFAULTS, appointedMatters, makeReview, currentReview, summarize, splitLine, changeSplitHours, guessCategory, approvalContext, canApprove, approvedCurrent } from '../src/mioAppointedBillingModel.js'
 
 export const profile = { attorney_name: 'Test Attorney', bar_number: '12345678', ssn_last4: '1234', phone: '281-555-0100', address: '100 Test St, Alvin, TX 77511' }
 export const matter = { id: 'test-matter', cause_number: 'TEST-123-F', appointed: true }
@@ -60,5 +60,9 @@ test('appointed view filters combine all three fields, include blanks, and defau
   assert.deepEqual(rows.filter(m=>appointedFilterMatches(m,{...APPOINTED_FILTER_DEFAULTS,matter_status:[]})), [])
   assert.deepEqual(rows.filter(m=>appointedFilterMatches(m,{...APPOINTED_FILTER_DEFAULTS,matter_type:['Other']})).map(m=>m.id), ['other'])
   const options=appointedFilterOptions(rows,{caseTypes:['Divorce','DFPS']})
-  assert.deepEqual(options.matter_type,['','DFPS','Divorce','Other'])
+  assert.deepEqual(options.matter_type,['Divorce','DFPS'])
+  assert.deepEqual(appointedCaseTypeSelection(['Dfps', 'Other'], options.matter_type), ['DFPS'])
+  assert.deepEqual(appointedCaseTypeSelection(['Other'], options.matter_type), ['__all__'])
+  assert.deepEqual(appointedCaseTypeSelection([], options.matter_type), [])
+  assert.deepEqual(rows.filter(m=>appointedFilterMatches(m,{...APPOINTED_FILTER_DEFAULTS,matter_type:['dfps']})).map(m=>m.id), ['open'])
 })

@@ -3,7 +3,7 @@ import { mioCloudStore, mioStorage } from './mioCloudRuntime.js'
 import { useMioStickyFilter } from './useMioStickyFilter.js'
 import { caseFilterMatches } from './mioStickyFilterValues.js'
 import { APPOINTED_KEY, LEGACY_KEY, WEEKLY_SETTINGS_KEY, ROLES, CATEGORIES, appointedMatters, normalizeState, serviceInvoice,
-  num, currentReview, summarize, canApprove, approvedCurrent, approvalContext, outlineErrors, profileErrors, splitLine, changeSplitHours, isExpense, APPOINTED_FILTER_DEFAULTS, appointedFilterMatches, appointedFilterOptions } from './mioAppointedBillingModel.js'
+  num, currentReview, summarize, canApprove, approvedCurrent, approvalContext, outlineErrors, profileErrors, splitLine, changeSplitHours, isExpense, APPOINTED_FILTER_DEFAULTS, appointedFilterMatches, appointedFilterOptions, appointedCaseTypeSelection } from './mioAppointedBillingModel.js'
 import { buildOutlinePdf, buildVoucherPdf, readVoucherOutline, bytesToBase64, base64ToBytes } from './mioAppointedVoucherPdf.js'
 import './mioAppointedBilling.css'
 
@@ -57,9 +57,10 @@ export default function MioAppointedBilling({ matters, invoices, firmProfile, cl
 
   const eligible = useMemo(() => settings ? appointedMatters(matters, settings) : [], [matters, settings])
   const eligibleIds = useMemo(() => new Set(eligible.map(m => String(m.id))), [eligible])
-  const visibleMatters = eligible.filter(matter => appointedFilterMatches(matter, filters))
-  const visibleIds = new Set(visibleMatters.map(m => String(m.id)))
   const choices = appointedFilterOptions(matters, filterOptions)
+  const effectiveFilters = { ...filters, matter_type: appointedCaseTypeSelection(filters.matter_type, choices.matter_type) }
+  const visibleMatters = eligible.filter(matter => appointedFilterMatches(matter, effectiveFilters))
+  const visibleIds = new Set(visibleMatters.map(m => String(m.id)))
   const available = invoices.filter(invoice => eligibleIds.has(String(invoice.matter_id)) && serviceInvoice(invoice) && num(invoice.total) > 0)
   const visibleAvailable = available.filter(invoice => visibleIds.has(String(invoice.matter_id)))
   const { batch, outlines, reviews } = value, step = batch.step
@@ -172,7 +173,7 @@ export default function MioAppointedBilling({ matters, invoices, firmProfile, cl
     <header className="apb-header"><div className="apb-title"><div><h2>Appointed billing</h2><p>Create invoices, reuse matter outlines, and fill fee vouchers.</p></div><div className="apb-actions" style={{ margin: 0 }}><button disabled={!!busy} onClick={() => { if (change({ ...value, batch: { step: 1, matter_ids: [], invoice_ids: [] } })) { setVouchers([]); setNotice('New billing run started. Saved outlines and previous approvals are retained.'); setError('') } }}>New billing run</button><button onClick={onClose} disabled={!!busy}>Close</button></div></div>
       <nav className="apb-steps" aria-label="Appointed billing steps">{steps.map((label, i) => <button key={label} aria-current={step === i + 1 ? 'step' : undefined} disabled={!!busy || (i > 0 && (!selected.length || missing))} onClick={() => setBatch({ step: i + 1 })}><span>{i + 1}</span>{label}</button>)}</nav>
       <div className="apb-filters" aria-label="Appointed matter filters">
-        {[['case_status', 'Case status'], ['matter_type', 'Case type'], ['matter_status', 'Matter status']].map(([key, label]) => <MatterFilter key={key} label={label} choices={choices[key]} selected={filters[key] || APPOINTED_FILTER_DEFAULTS[key]} caseStatus={key === 'case_status'} disabled={!!busy} onChange={selected => setFilters({ ...filters, [key]: selected })} />)}
+        {[['case_status', 'Case status'], ['matter_type', 'Case type'], ['matter_status', 'Matter status']].map(([key, label]) => <MatterFilter key={key} label={label} choices={choices[key]} selected={effectiveFilters[key] || APPOINTED_FILTER_DEFAULTS[key]} caseStatus={key === 'case_status'} disabled={!!busy} onChange={selected => setFilters({ ...effectiveFilters, [key]: selected })} />)}
         <button disabled={!!busy} onClick={() => setFilters(APPOINTED_FILTER_DEFAULTS)}>Reset filters</button>
         <span>{visibleMatters.length} of {eligible.length} appointed matters</span>
       </div>
