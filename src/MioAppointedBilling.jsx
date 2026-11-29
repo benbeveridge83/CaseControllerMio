@@ -1,20 +1,31 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { mioCloudStore, mioStorage } from './mioCloudRuntime.js'
+import { useMioStickyFilter } from './useMioStickyFilter.js'
+import { caseFilterMatches } from './mioStickyFilterValues.js'
 import { APPOINTED_KEY, LEGACY_KEY, WEEKLY_SETTINGS_KEY, ROLES, CATEGORIES, appointedMatters, normalizeState, serviceInvoice,
-  num, currentReview, summarize, canApprove, approvedCurrent, approvalContext, outlineErrors, profileErrors, splitLine, changeSplitHours, isExpense } from './mioAppointedBillingModel.js'
+  num, currentReview, summarize, canApprove, approvedCurrent, approvalContext, outlineErrors, profileErrors, splitLine, changeSplitHours, isExpense, APPOINTED_FILTER_DEFAULTS, appointedFilterMatches, appointedFilterOptions } from './mioAppointedBillingModel.js'
 import { buildOutlinePdf, buildVoucherPdf, readVoucherOutline, bytesToBase64, base64ToBytes } from './mioAppointedVoucherPdf.js'
 import './mioAppointedBilling.css'
 
 const usd = value => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(num(value))
 const steps = ['Create invoices', 'Check voucher outlines', 'Fill & review vouchers']
 const Field = ({ label, children }) => <label className="apb-field"><span>{label}</span>{children}</label>
+function MatterFilter({ label, choices, selected, onChange, disabled, caseStatus = false }) {
+  const checked = choice => caseStatus ? caseFilterMatches(selected, choice) : selected.includes('__all__') || selected.includes(choice)
+  const title = selected.includes('__all__') ? 'All' : selected.includes('__open__') ? 'Open' : `${selected.length} selected`
+  return <details className="apb-filter"><summary>{label}: {title}</summary><div className="apb-filter-menu">
+    <div className="apb-filter-actions"><button disabled={disabled} onClick={() => onChange(['__all__'])}>All</button><button disabled={disabled} onClick={() => onChange([])}>None</button>{caseStatus && <button disabled={disabled} onClick={() => onChange(['__open__'])}>Open</button>}</div>
+    {choices.map(choice => <label className="apb-check" key={choice}><input type="checkbox" disabled={disabled} checked={checked(choice)} onChange={() => { const current = choices.filter(checked); onChange(checked(choice) ? current.filter(v => v !== choice) : [...current, choice]) }} />{choice || '(Blank)'}</label>)}
+  </div></details>
+}
 const safeName = value => String(value || '').replace(/[^A-Za-z0-9._-]/g, '_')
 const download = (url, name) => { const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove() }
 function readState() {
   try { return normalizeState(JSON.parse(mioStorage.getItem(APPOINTED_KEY) || mioStorage.getItem(LEGACY_KEY) || '{}')) } catch { return normalizeState() }
 }
 
-export default function MioAppointedBilling({ matters, invoices, firmProfile, clientName, courtName, financeFor, onCreateWip, createdInvoices, supabase, session, onClose }) {
+export default function MioAppointedBilling({ matters, invoices, firmProfile, clientName, courtName, financeFor, onCreateWip, createdInvoices, supabase, session, onClose, filterOptions = {} }) {
+  const [filters, setFilters] = useMioStickyFilter('appointedBillingFilters', APPOINTED_FILTER_DEFAULTS)
   const [value, setValue] = useState(readState), live = useRef(value), processed = useRef(new Set())
   const [settings, setSettings] = useState(null), [settingsError, setSettingsError] = useState('')
   const [busy, setBusy] = useState(''), [error, setError] = useState(''), [notice, setNotice] = useState('')
@@ -46,10 +57,15 @@ export default function MioAppointedBilling({ matters, invoices, firmProfile, cl
 
   const eligible = useMemo(() => settings ? appointedMatters(matters, settings) : [], [matters, settings])
   const eligibleIds = useMemo(() => new Set(eligible.map(m => String(m.id))), [eligible])
+  const visibleMatters = eligible.filter(matter => appointedFilterMatches(matter, filters))
+  const visibleIds = new Set(visibleMatters.map(m => String(m.id)))
+  const choices = appointedFilterOptions(matters, filterOptions)
   const available = invoices.filter(invoice => eligibleIds.has(String(invoice.matter_id)) && serviceInvoice(invoice) && num(invoice.total) > 0)
+  const visibleAvailable = available.filter(invoice => visibleIds.has(String(invoice.matter_id)))
   const { batch, outlines, reviews } = value, step = batch.step
-  const selected = batch.invoice_ids.map(id => available.find(invoice => String(invoice.id) === String(id))).filter(Boolean)
-  const missing = selected.length !== batch.invoice_ids.length
+  const allSelected = batch.invoice_ids.map(id => available.find(invoice => String(invoice.id) === String(id))).filter(Boolean)
+  const selected = allSelected.filter(invoice => visibleIds.has(String(invoice.matter_id)))
+  const missing = allSelected.length !== batch.invoice_ids.length
   const selectedMatters = [...new Set(selected.map(invoice => String(invoice.matter_id)))].map(id => matters.find(m => String(m.id) === id)).filter(Boolean)
   const profile = { attorney_name: '', bar_number: '', ssn_last4: '', address: firmProfile.address || '', phone: firmProfile.phone || '', ...value.profile }
   const getOutline = matter => outlines[String(matter.id)] || { court: courtName(matter) || '300th', cause_number: matter.cause_number || '', party_name: clientName(matter) || '',
@@ -155,6 +171,11 @@ export default function MioAppointedBilling({ matters, invoices, firmProfile, cl
   return <div className="apb-overlay" role="dialog" aria-modal="true" aria-label="Appointed billing"><section className="apb-shell">
     <header className="apb-header"><div className="apb-title"><div><h2>Appointed billing</h2><p>Create invoices, reuse matter outlines, and fill fee vouchers.</p></div><div className="apb-actions" style={{ margin: 0 }}><button disabled={!!busy} onClick={() => { if (change({ ...value, batch: { step: 1, matter_ids: [], invoice_ids: [] } })) { setVouchers([]); setNotice('New billing run started. Saved outlines and previous approvals are retained.'); setError('') } }}>New billing run</button><button onClick={onClose} disabled={!!busy}>Close</button></div></div>
       <nav className="apb-steps" aria-label="Appointed billing steps">{steps.map((label, i) => <button key={label} aria-current={step === i + 1 ? 'step' : undefined} disabled={!!busy || (i > 0 && (!selected.length || missing))} onClick={() => setBatch({ step: i + 1 })}><span>{i + 1}</span>{label}</button>)}</nav>
+      <div className="apb-filters" aria-label="Appointed matter filters">
+        {[['case_status', 'Case status'], ['matter_type', 'Case type'], ['matter_status', 'Matter status']].map(([key, label]) => <MatterFilter key={key} label={label} choices={choices[key]} selected={filters[key] || APPOINTED_FILTER_DEFAULTS[key]} caseStatus={key === 'case_status'} disabled={!!busy} onChange={selected => setFilters({ ...filters, [key]: selected })} />)}
+        <button disabled={!!busy} onClick={() => setFilters(APPOINTED_FILTER_DEFAULTS)}>Reset filters</button>
+        <span>{visibleMatters.length} of {eligible.length} appointed matters</span>
+      </div>
     </header>
     <div className="apb-body" aria-busy={!!busy}>
       {busy && <div className="apb-message" role="status">{busy}…</div>}
@@ -164,18 +185,20 @@ export default function MioAppointedBilling({ matters, invoices, firmProfile, cl
       {settings === null && !settingsError && <div className="apb-empty">Loading appointed-case settings…</div>}
       {missing && <div className="apb-message apb-error">A selected invoice is no longer available or its matter is no longer appointed. Update your selection in step 1.</div>}
 
+      {allSelected.length > selected.length && <div className="apb-message">{allSelected.length - selected.length} selected invoice(s) hidden by filters. Continue, approval and download actions apply only to the invoices shown.</div>}
+      {settings && !visibleMatters.length && <div className="apb-empty">No appointed matters match these filters. Change or reset the filters to see more matters.</div>}
       {step === 1 && settings && <>
-        <section className="apb-card"><div className="apb-section-title"><div><h3>Create invoices from WIP</h3><p>Includes matters marked Appointed in Billing Settings.</p></div><button disabled={!!busy} onClick={() => setBatch({ matter_ids: eligible.filter(m => num(financeFor(m).wip) > .005).map(m => String(m.id)) })}>Select all with WIP</button></div>
+        <section className="apb-card"><div className="apb-section-title"><div><h3>Create new invoices from WIP</h3><p>Select unbilled work to turn into new invoices. The invoices you create are selected for vouchers automatically.</p></div><button disabled={!!busy} onClick={() => setBatch({ matter_ids: visibleMatters.filter(m => num(financeFor(m).wip) > .005).map(m => String(m.id)) })}>Select all with WIP</button></div>
           {!eligible.length && <div className="apb-empty">No appointed matters found. Mark the matter Appointed in Billing Settings to include it.</div>}
-          {eligible.map(matter => { const id = String(matter.id), wip = num(financeFor(matter).wip); return <label className="apb-row" key={id}>
+          {visibleMatters.map(matter => { const id = String(matter.id), wip = num(financeFor(matter).wip); return <label className="apb-row" key={id}>
             <input type="checkbox" disabled={!!busy || wip <= .005} checked={batch.matter_ids.includes(id)} onChange={e => setBatch({ matter_ids: e.target.checked ? [...batch.matter_ids, id] : batch.matter_ids.filter(item => item !== id) })} />
             <span><strong>{clientName(matter) || matter.name}</strong><small>{matter.cause_number || 'Cause number needed'} · {matter.name} · {matter.matter_type || matter.case_type || 'Other'}</small></span><span className="apb-amount"><strong>{usd(wip)}</strong><small>Work in progress</small></span>
           </label> })}
-          <div className="apb-actions"><button className="apb-primary" disabled={!!busy || !batch.matter_ids.some(id => eligibleIds.has(id) && num(financeFor(eligible.find(m => String(m.id) === id)).wip) > .005)} onClick={() => onCreateWip(batch.matter_ids.filter(id => eligibleIds.has(id)))}>Review WIP & create invoices</button></div>
+          <div className="apb-actions"><button className="apb-primary" disabled={!!busy || !batch.matter_ids.some(id => visibleIds.has(id) && num(financeFor(eligible.find(m => String(m.id) === id)).wip) > .005)} onClick={() => onCreateWip(batch.matter_ids.filter(id => visibleIds.has(id) && num(financeFor(eligible.find(m => String(m.id) === id)).wip) > .005))}>Review WIP & create invoices</button></div>
         </section>
-        <section className="apb-card"><div className="apb-section-title"><div><h3>Invoices for this billing run</h3><p>New invoices are added here automatically. You can also select existing invoices.</p></div><button disabled={!!busy} onClick={() => setBatch({ invoice_ids: available.filter(invoice => invoice.status !== 'paid' && !approvedCurrent(invoice, currentReview(invoice, reviews[invoice.id]), getOutline(invoiceMatter(invoice)), profile, invoiceMatter(invoice))).map(invoice => String(invoice.id)) })}>Select outstanding without vouchers</button></div>
-          {!available.length && <div className="apb-empty">Create invoices above to begin preparing vouchers.</div>}
-          {[...available].sort((a, b) => String(b.created_at || b.issue_date).localeCompare(String(a.created_at || a.issue_date))).map(invoice => <label className="apb-row" key={invoice.id}>
+        <section className="apb-card"><div className="apb-section-title"><div><h3>Choose invoices for vouchers</h3><p>These invoices already exist. Select the ones that need a voucher, or create new invoices from WIP above. Selecting here does not create another invoice.</p></div><button disabled={!!busy} onClick={() => setBatch({ invoice_ids: visibleAvailable.filter(invoice => invoice.status !== 'paid' && !approvedCurrent(invoice, currentReview(invoice, reviews[invoice.id]), getOutline(invoiceMatter(invoice)), profile, invoiceMatter(invoice))).map(invoice => String(invoice.id)) })}>Select outstanding without vouchers</button></div>
+          {!visibleAvailable.length && <div className="apb-empty">Create invoices above to begin preparing vouchers.</div>}
+          {[...visibleAvailable].sort((a, b) => String(b.created_at || b.issue_date).localeCompare(String(a.created_at || a.issue_date))).map(invoice => <label className="apb-row" key={invoice.id}>
             <input type="checkbox" disabled={!!busy} checked={batch.invoice_ids.includes(String(invoice.id))} onChange={e => setBatch({ invoice_ids: e.target.checked ? [...batch.invoice_ids, String(invoice.id)] : batch.invoice_ids.filter(id => id !== String(invoice.id)) })} />
             <span><strong>{invoice.client_name || invoice.matter_name}</strong><small>{invoice.invoice_number} · {invoice.issue_date} · {invoice.status}</small></span><strong className="apb-amount">{usd(invoice.total)}</strong>
           </label>)}

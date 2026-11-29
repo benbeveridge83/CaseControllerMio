@@ -1,8 +1,8 @@
 # Appointed billing
 
-Open **Billing → Bulk Billing → Appointed billing**. The workspace has three steps.
+Open **Billing → Bulk Billing → Appointed billing**. The workspace has three steps. Case status, Case type, and Matter status filters stay at the top across all three steps and remember your choices. The default shows open cases. Bulk creation, approval, and downloads apply only to visible rows; a notice identifies selected invoices hidden by filters. Reset filters restores the open-case view.
 
-1. **Create invoices.** Select appointed matters with WIP and use the existing Bulk WIP review. Review entries, then create invoices individually or together. The verified invoices are automatically selected for the next step. Existing invoices may also be selected. This path does not pay from trust or email a client.
+1. **Create invoices.** “Create new invoices from WIP” turns unbilled work into invoices. “Choose invoices for vouchers” selects already-created invoices for the voucher steps; selecting an invoice here does not create a duplicate. Select appointed matters with WIP and use the existing Bulk WIP review. Review entries, then create invoices individually or together. The verified invoices are automatically selected for the next step. Existing invoices may also be selected. This path does not pay from trust or email a client.
 2. **Check voucher outlines.** Reuse each matter's saved attorney/case details. Fill missing details or import a prior one-page voucher outline, then save it. Cause-number mismatches must be resolved before billing. Attorney information is shared across outlines. These steps replace the first uploaded HTML.
 3. **Fill & review vouchers.** Inspect all invoices on one scrolling page, change categories, or split mixed activities. Hours and cents must reconcile to the saved invoice. Review any notes from the limits printed on the supplied form. Approve one invoice or all invoices to fill their vouchers. Download each completed voucher or a ZIP of the completed vouchers. These steps replace the second uploaded HTML. No invoice is appended to the voucher in this release.
 
