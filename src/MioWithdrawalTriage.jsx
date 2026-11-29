@@ -8,13 +8,13 @@ const clamp = (value, low, high) => Math.min(high, Math.max(low, value))
 
 function TrustStory({ row }) {
   const now = Date.now(), dates = [...row.points.map(point => point.time), ...row.markers.map(marker => marker.time), now]
-  const start = Math.min(...dates), span = Math.max(now - start, 86400000), x = time => 33 + 268 * clamp((time - start) / span, 0, 1)
+  const start = Math.min(...dates), span = Math.max(now - start, 86400000), x = time => 58 + 243 * clamp((time - start) / span, 0, 1)
   const y = balance => 78 - 61 * clamp(balance / row.ceiling, 0, 1)
   const line = row.points.length ? row.points.map((point, index) => `${index ? 'L' : 'M'}${x(point.time).toFixed(1)} ${y(point.balance).toFixed(1)}`).join(' ') + ` L${x(now).toFixed(1)} ${y(row.trust).toFixed(1)}` : ''
   return <div className="mio-triage-chart"><svg viewBox="0 0 345 94" role="img" aria-label={`${row.client}: trust ${money(row.trust)}; ${row.markers.length} recorded invoice emails; ${row.payments.length} recorded incoming trust transactions`}>
-    <line x1="33" y1="17" x2="306" y2="17" className="mio-triage-grid"/><line x1="33" y1="78" x2="306" y2="78" className="mio-triage-zero"/>
-    <text x="30" y="14" textAnchor="end" className="mio-triage-axis">{money(row.ceiling)}</text><text x="30" y="81" textAnchor="end" className="mio-triage-axis">$0</text>
-    {line ? <path d={line} className="mio-triage-line"/> : <line x1="33" x2="301" y1={y(row.trust)} y2={y(row.trust)} className="mio-triage-unknown"/>}
+    <line x1="58" y1="17" x2="306" y2="17" className="mio-triage-grid"/><line x1="58" y1="78" x2="306" y2="78" className="mio-triage-zero"/>
+    <text x="53" y="14" textAnchor="end" className="mio-triage-axis">{money(row.ceiling)}</text><text x="53" y="81" textAnchor="end" className="mio-triage-axis">$0</text>
+    {line ? <path d={line} className="mio-triage-line"/> : <line x1="58" x2="301" y1={y(row.trust)} y2={y(row.trust)} className="mio-triage-unknown"/>}
     {row.markers.map((marker, index) => <g key={`${marker.number}-${marker.date}-${index}`}><line x1={x(marker.time)} y1="80" x2={x(marker.time)} y2="86" className="mio-triage-email-line"/><text x={x(marker.time)} y="91" textAnchor="middle" className="mio-triage-mail">✉<title>{`${day(marker.date)}: ${marker.type === 'trust_request' ? 'Trust request' : 'Invoice'} ${marker.number} sent`}</title></text></g>)}
     {row.payments.map((point, index) => <circle key={`${point.time}-${index}`} cx={x(point.time)} cy={y(point.balance)} r="3.7" className="mio-triage-payment"><title>{`${day(point.date)}: incoming trust transaction ${money(point.graph_event_amount)}`}</title></circle>)}
     <circle cx="301" cy={y(row.trust)} r="3.5" className="mio-triage-current"/><text x="310" y={clamp(y(row.trust) + 3, 12, 78)} className="mio-triage-axis">Now</text>
