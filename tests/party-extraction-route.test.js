@@ -32,5 +32,5 @@ test('sanitizeDocuments caps doc count and filters empty text', () => {
 
 test('sanitizeDocuments truncates long text per document', () => {
   const out = sanitizeDocuments([{ fileName: 'long.pdf', text: 'x'.repeat(20000) }])
-  assert.equal(out[0].text.length, 9000)
+  assert.equal(out[0].text.length, 6000)
 })

@@ -19827,21 +19827,21 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
   async function callPartyExtractionApi(documents) {
     const { data: authData } = await supabase.auth.getSession().catch(() => ({ data: null }))
     const token = authData?.session?.access_token
-    if (!token) return { parties: [], aiConfigured: false, error: true }
-    const readable = (Array.isArray(documents) ? documents : []).filter((d) => d && d.text).map((d) => ({ fileName: d.name || '', text: String(d.text).slice(0, 12000) })).slice(0, 12)
+    if (!token) return { parties: [], aiConfigured: false, error: 'No Mio session token.' }
+    const readable = (Array.isArray(documents) ? documents : []).filter((d) => d && d.text).map((d) => ({ fileName: d.name || '', text: String(d.text).slice(0, 9000) })).slice(0, 12)
     if (!readable.length) return { parties: [], aiConfigured: false }
     try {
       const response = await fetch('/api/marketing-audit', {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'party_extraction', documents: readable }),
-        signal: AbortSignal.timeout(25000)
+        signal: AbortSignal.timeout(60000)
       })
       const payload = await response.json().catch(() => ({}))
-      if (!response.ok || !payload.ok) return { parties: [], aiConfigured: false, error: true }
-      return { parties: Array.isArray(payload.parties) ? payload.parties : [], aiConfigured: Boolean(payload.aiConfigured), error: payload.error ? true : false }
-    } catch {
-      return { parties: [], aiConfigured: false, error: true }
+      if (!response.ok || !payload.ok) return { parties: [], aiConfigured: false, error: payload.error || `Request failed (${response.status}).` }
+      return { parties: Array.isArray(payload.parties) ? payload.parties : [], aiConfigured: Boolean(payload.aiConfigured), error: payload.error || '' }
+    } catch (error) {
+      return { parties: [], aiConfigured: false, error: (error?.name === 'AbortError' || error?.name === 'TimeoutError') ? 'AI extraction timed out.' : (error?.message || 'AI request failed.') }
     }
   }
 
@@ -19941,23 +19941,25 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
       const existingPeople = matterPeople.filter((person) => String(person.matter_id || '') === id)
       let result = buildScanProposals({ documents, existingParties, existingPeople, attorneyDirectory, filers })
       let aiStatus = 'none'
+      let aiError = ''
       const readableDocs = documents.filter((d) => !d.unreadable && !d.skipReason && d.text)
       if (readableDocs.length) {
         const ai = await Promise.race([
           callPartyExtractionApi(readableDocs),
-          new Promise((resolve) => setTimeout(() => resolve({ parties: [], aiConfigured: false, error: true }), 15000))
+          new Promise((resolve) => setTimeout(() => resolve({ parties: [], aiConfigured: false, error: 'AI extraction timed out.' }), 55000))
         ])
         if (Array.isArray(ai?.parties) && ai.parties.length) {
           result = buildScanProposals({ documents, existingParties, existingPeople, attorneyDirectory, filers, aiParties: ai.parties })
           aiStatus = 'done'
         } else if (ai?.error) {
           aiStatus = 'unavailable'
+          aiError = ai.error
         } else if (ai?.aiConfigured === false) {
           aiStatus = 'unconfigured'
         }
       }
       setPartyScanDraft({ edits: {}, approvals: {}, pleadings: {} })
-      setPartyScanSession({ matterId: id, status: 'review', error: '', result, aiStatus })
+      setPartyScanSession({ matterId: id, status: 'review', error: '', result, aiStatus, aiError })
     } catch (error) {
       setPartyScanSession({ matterId: id, status: 'error', error: `Could not scan the e-file folder: ${error.message || error}`, result: null })
     }
@@ -20112,7 +20114,7 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
 
               {session.aiStatus === 'done' && <div style={{ fontSize: 12, color: '#0f766e' }}>AI extraction added suggestions (marked “AI”). Review them the same as any other.</div>}
               {session.aiStatus === 'unconfigured' && <div style={{ fontSize: 12, color: '#64748b' }}>AI extraction is not configured on the server — deterministic results shown.</div>}
-              {session.aiStatus === 'unavailable' && <div style={{ fontSize: 12, color: '#64748b' }}>AI extraction unavailable — deterministic results shown.</div>}
+              {session.aiStatus === 'unavailable' && <div style={{ fontSize: 12, color: '#64748b' }}>AI extraction unavailable{session.aiError ? ` (${session.aiError})` : ''} — deterministic results shown.</div>}
 
               {result.documents.some((d) => d.unreadable || d.skipReason) && (
                 <div style={{ padding: 8, borderRadius: 6, background: '#fffbeb', border: '1px solid #fde68a' }}>

@@ -171,19 +171,59 @@ function extractVsParties(text) {
 function extractLabeledParties(text) {
   const lines = splitLines(text)
   const out = []
+  const roleGroup = '(' + ROLE_WORD + '(?:\\s*(?:\\/|and|&)\\s*' + ROLE_WORD + ')?)'
   for (const line of lines) {
-    const trailing = line.match(new RegExp('^(.{2,80}?)\\s*,\\s*(' + ROLE_WORD + '(?:\\s*(?:\\/|and|&)\\s*' + ROLE_WORD + ')?)\\s*$', 'i'))
-    if (trailing) {
-      out.push({ name: normalizeName(trailing[1]), role: normalizeRole(trailing[2]), method: 'labeled-name-role' })
-      continue
+    // "JANE DOE, Respondent" / "JANE DOE, Respondent," (tolerates trailing punctuation)
+    let m = line.match(new RegExp('^(.{2,80}?)\\s*,\\s*' + roleGroup + '\\s*[,.;]?\\s*$', 'i'))
+    if (m) { out.push({ name: normalizeName(m[1]), role: normalizeRole(m[2]), method: 'labeled-name-role' }); continue }
+    // "JANE DOE (Respondent)"
+    m = line.match(new RegExp('^(.{2,80}?)\\s*\\(' + roleGroup + '\\)\\s*[,.;]?\\s*$', 'i'))
+    if (m) { out.push({ name: normalizeName(m[1]), role: normalizeRole(m[2]), method: 'labeled-name-role' }); continue }
+    // "Respondent: JANE DOE"
+    m = line.match(new RegExp('^(' + ROLE_WORD + ')\\s*:\\s*(.{2,80})$', 'i'))
+    if (m) { out.push({ name: normalizeName(m[2]), role: normalizeRole(m[1]), method: 'labeled-role-name' }); continue }
+    // "Petitioner is JANE DOE" / "Petitioner, JANE DOE"
+    m = line.match(/^(petitioner|respondent)\s+(?:is|,)\s+(.{2,80})$/i)
+    if (m) out.push({ name: normalizeName(m[2]), role: normalizeRole(m[1]), method: 'labeled-is' })
+  }
+  return out
+}
+
+function extractStandaloneChildren(text) {
+  const lines = splitLines(text)
+  const out = []
+  for (const line of lines) {
+    if (/^(?:and\s+)?in\s+the\s+(?:interest|matter)\s+of\b/i.test(line)) continue
+    // "CHANDLER JORDYN, a Child" / "X, a minor child"
+    const m = line.match(/^([A-Z][A-Za-z.' -]{2,60}?)\s*,\s*(?:a\s+|the\s+)?(?:minor\s+)?(?:child|children)\s*[,.;]?$/i)
+    if (m) out.push({ name: normalizeName(m[1]), role: 'Children', method: 'child-label' })
+  }
+  return out
+}
+
+function extractPartiesList(text) {
+  const lines = splitLines(text)
+  const out = []
+  const roleWord = '(?:petitioner|respondent|counter-petitioner|cross-petitioner|counter-respondent|cross-respondent)'
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!/^parties\s*:?\s*$/i.test(lines[i])) continue
+    for (let j = i + 1; j < Math.min(lines.length, i + 12); j += 1) {
+      const clean = normalize(lines[j]).replace(/^\s*(?:\d+[.)]\s*|[-–—•]\s*)+/, '')
+      if (!clean) continue
+      // Stop at the end of the parties list (signature block, headings, or prose).
+      if (/respectfully|submitted|state bar|attorney for|counsel for|signed|by:|phone|email|fax|@|\bpllc\b|\bllc\b|\bllp\b|law firm|law office/i.test(clean)) break
+      // "Name, Role" / "Name — Role"
+      const withRole = clean.match(new RegExp('^(.{2,80}?)\\s*[,—–-]\\s*(' + roleWord + '(?:\\s*(?:\\/|and|&)\\s*' + roleWord + ')?)\\s*[,.;]?\\s*$', 'i'))
+      if (withRole) {
+        out.push({ name: normalizeName(withRole[1]), role: normalizeRole(withRole[2]), method: 'parties-list' })
+        continue
+      }
+      const name = normalizeName(clean)
+      if (name && name.length > 1 && /^[A-Z]/.test(name) && name.split(/\s+/).length >= 2) {
+        out.push({ name, role: '', method: 'parties-list' })
+      }
     }
-    const leading = line.match(new RegExp('^(' + ROLE_WORD + ')\\s*:\\s*(.{2,80})$', 'i'))
-    if (leading) {
-      out.push({ name: normalizeName(leading[2]), role: normalizeRole(leading[1]), method: 'labeled-role-name' })
-      continue
-    }
-    const isForm = line.match(/^(petitioner|respondent)\s+(?:is|,)\s+(.{2,80})$/i)
-    if (isForm) out.push({ name: normalizeName(isForm[2]), role: normalizeRole(isForm[1]), method: 'labeled-is' })
+    break
   }
   return out
 }
@@ -210,7 +250,9 @@ function extractCounselBlocks(text) {
     const barMatch = joined.match(/state\s+bar\s+no\.?\s*[:#]?\s*(\d+)/i)
     const email = (joined.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/i) || [])[0] || ''
     const firm = windowLines.find((line) => /pllc|p\.?c\.?|llp|llc|l\.?l\.?p\.?|law office|law firm|&\s*associates/i.test(line)) || ''
-    const name = windowLines.find((line) => looksLikePersonName(line) && !/pllc|p\.?c\.?|llp|llc|law office|law firm|state bar|attorney for|counsel for|respectfully|@|no\.?\s*\d/i.test(line)) || ''
+    const nameLine = windowLines.find((line) => looksLikePersonName(line) && !/pllc|p\.?c\.?|llp|llc|law office|law firm|state bar|attorney for|counsel for|respectfully|@|no\.?\s*\d/i.test(line)) || ''
+    const inlineName = joined.match(/([A-Z][A-Za-z.' -]{2,60}?)\s*(?:—|–|-|,)\s*(?:Attorney|Counsel)\s+for/i)
+    const name = normalizeName(nameLine || (inlineName ? inlineName[1] : ''))
     if (!name && !email && !barMatch) continue
     blocks.push({
       roleRaw,
@@ -250,16 +292,17 @@ export function extractDocumentParties(text = '', { fileName = '' } = {}) {
   const parties = dedupeByName([
     ...extractMarriageParties(text),
     ...extractChildrenParties(text),
+    ...extractStandaloneChildren(text),
     ...extractVsParties(text),
-    ...extractLabeledParties(text)
+    ...extractLabeledParties(text),
+    ...extractPartiesList(text)
   ])
 
   const counselBlocks = extractCounselBlocks(text)
   for (const counsel of counselBlocks) {
     if (!counsel.name && !counsel.email) continue
     const target = parties.find((party) => {
-      if (!party.role) return false
-      if (counsel.roleTier && counselRoleTier(party.role) === counsel.roleTier) return true
+      if (counsel.roleTier && party.role && counselRoleTier(party.role) === counsel.roleTier) return true
       return counsel.roleRaw && nameKey(counsel.roleRaw) === nameKey(party.name)
     }) || parties[0]
     if (!target) continue

@@ -153,3 +153,37 @@ test('buildScanProposals merges AI parties and flags aiDetected', () => {
   assert.equal(result.proposals.length, 3)
 })
 
+test('extractDocumentParties recognizes answer-style caption, parties list, child, and inline attorney', () => {
+  const text = [
+    'NO. 2024-12345',
+    'IN THE INTEREST OF CHANDLER JORDYN, A CHILD',
+    '',
+    'ANDREA TUCKER, Respondent,',
+    'and',
+    'OFFICE OF THE ATTORNEY GENERAL, Petitioner.',
+    '',
+    'ORIGINAL ANSWER',
+    '',
+    'Parties:',
+    'Andrea Tucker',
+    'Office of the Attorney General',
+    '',
+    'Respectfully submitted,',
+    'Beveridge Law Firm, PLLC',
+    'Ben Beveridge — Attorney for Andrea Tucker',
+    'State Bar No. 24012345'
+  ].join('\n')
+  const parties = extractDocumentParties(text)
+  const andrea = parties.find((p) => nameKey(p.name) === 'andrea tucker')
+  const oag = parties.find((p) => nameKey(p.name) === 'office of the attorney general')
+  const chandler = parties.find((p) => nameKey(p.name) === 'chandler jordyn')
+  assert.ok(andrea, 'extracts Andrea Tucker')
+  assert.equal(andrea.role, 'Respondent')
+  assert.equal(andrea.attorney?.name, 'Ben Beveridge')
+  assert.ok(oag, 'extracts Office of the Attorney General')
+  assert.equal(oag.role, 'Petitioner')
+  assert.ok(chandler, 'extracts the child')
+  assert.equal(chandler.role, 'Children')
+  assert.equal(parties.length, 3)
+})
+
