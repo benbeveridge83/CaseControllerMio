@@ -13,6 +13,8 @@ test('oldest still-unpaid request determines review age, even after a resend', (
   assert.equal(result.days, 28)
   assert.equal(result.markers.length, 2)
   assert.equal(result.outstanding, 3104.17)
+  assert.equal(result.open[0].ageDays, 28)
+  assert.equal(result.open[0].firstSent, '2026-11-01T12:00:00Z')
   assert.equal(result.ceiling, 3500)
   assert.equal(result.payments.length, 0)
 })
@@ -68,4 +70,15 @@ test('unpaid sent balance sorting sums outstanding invoices per matter', () => {
   const rows = [{ client: 'Two invoices', outstanding: 3500, days: 10 }, { client: 'One invoice', outstanding: 4000, days: 8 }]
   assert.deepEqual(sortTriageRows(rows, 'unpaid_descending').map(row => row.client), ['One invoice', 'Two invoices'])
   assert.deepEqual(sortTriageRows(rows, 'unpaid_ascending').map(row => row.client), ['Two invoices', 'One invoice'])
+})
+
+test('each unpaid invoice retains its own age, partial payment, and display order', () => {
+  const row = { ...base, requests: [
+    { id: 'newer', number: 'W-2', type: 'work', total: 800, paid: 250, balance: 550, sent_dates: ['2026-11-25T12:00:00Z'] },
+    { id: 'older', number: 'T-1', type: 'trust_request', total: 3500, paid: 500, balance: 3000, sent_dates: ['2026-11-08T12:00:00Z', '2026-11-28T12:00:00Z'] }
+  ] }
+  const result = triageMatter(row, now)
+  assert.deepEqual(result.open.map(request => [request.id, request.ageDays, request.remaining, request.paid]), [['older', 21, 3000, 500], ['newer', 4, 550, 250]])
+  assert.equal(result.outstanding, 3550)
+  assert.equal(result.markers.length, 3)
 })

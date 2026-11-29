@@ -3,9 +3,10 @@ const timestamp = value => { const time = Date.parse(value || ''); return Number
 
 export function triageMatter(row, now = Date.now(), unpaidDays = 7) {
   const requests = (row.requests || []).filter(request => (request.sent_dates || []).some(date => timestamp(date) != null))
-    .map(request => ({ ...request, remaining: amount(request.balance), sent_dates: request.sent_dates.filter(date => timestamp(date) != null).sort() }))
-  const open = requests.filter(request => request.remaining > 0.005)
-  const firstOpen = open.flatMap(request => request.sent_dates).sort()[0] || null
+    .map(request => { const sent_dates = request.sent_dates.filter(date => timestamp(date) != null).sort((a, b) => timestamp(a) - timestamp(b))
+      return { ...request, remaining: amount(request.balance), sent_dates, firstSent: sent_dates[0], ageDays: Math.max(0, Math.floor((now - timestamp(sent_dates[0])) / 86400000)) } })
+  const open = requests.filter(request => request.remaining > 0.005).sort((a, b) => b.ageDays - a.ageDays || b.remaining - a.remaining)
+  const firstOpen = open[0]?.firstSent || null
   const days = firstOpen ? Math.max(0, Math.floor((now - timestamp(firstOpen)) / 86400000)) : null
   const outstanding = open.reduce((sum, request) => sum + request.remaining, 0)
   // Aging is a review cue. It does not decide whether the attorney should withdraw.
