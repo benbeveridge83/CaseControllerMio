@@ -50,17 +50,20 @@
       byMatter.get(id).push(snapshotGraphPointFromRow(row,'matter_trust_funds',matter))
     }
     return matters.map(m=>{
-      const id=String(m.id),finance=bulkFinanceByMatterId.get(id)||clientFinanceNumbers(m),notices=[]
+      const id=String(m.id),finance=bulkFinanceByMatterId.get(id)||clientFinanceNumbers(m),notices=[],requests=[]
       const sent=financeInvoicesForMatter(m).filter(i=>!['void','draft'].includes(i.status)).map(invoice=>{
         const history=(invoice.email_history||[]).filter(e=>e.sent_at)
         const sends=history.length?history:(invoice.emailed_at?[{sent_at:invoice.emailed_at}]:[])
         for(const entry of sends)notices.push({date:entry.sent_at,series_id:id,invoice_id:invoice.id,invoice_number:invoice.invoice_number||'Invoice',label:(invoice.invoice_type==='trust_request'?'Trust request ':'Invoice ')+(invoice.invoice_number||'')+' sent',amount:invoice.total,balance:invoiceBalanceAmount(invoice),recipient:entry.recipient_email||invoice.recipient_email,graph_event_kind:'invoice_sent',graph_event_source:'Recorded invoice email history'})
-        return {invoice,last:sends.map(e=>e.sent_at).sort().at(-1)||null,first:sends.map(e=>e.sent_at).sort()[0]||null}
+        const dates=sends.map(e=>e.sent_at).sort()
+        if(dates.length)requests.push({id:invoice.id,number:invoice.invoice_number||'Invoice',type:invoice.invoice_type||'',total:invoice.total,paid:invoicePaidAmount(invoice),balance:invoiceBalanceAmount(invoice),sent_dates:dates})
+        return {invoice,last:dates.at(-1)||null,first:dates[0]||null}
       }).filter(x=>x.last).sort((a,b)=>String(b.last).localeCompare(String(a.last)))
       const workflow=mioWithdrawalSnapshot.rows[id]?.state
       for(const [stepId,step]of Object.entries(workflow?.steps||{}))if(step.last_outbound_at)notices.push({date:step.last_outbound_at,series_id:id,invoice_id:'withdrawal-'+stepId,invoice_number:WITHDRAWAL_STEPS.find(s=>s.id===stepId)?.name||'Withdrawal email',label:'Withdrawal email: '+(WITHDRAWAL_STEPS.find(s=>s.id===stepId)?.name||stepId),graph_event_kind:'withdrawal_email_sent',graph_event_source:'Recorded withdrawal workflow email send'})
       const latest=sent[0],below=Number(finance.trust)<Number(finance.minimumBalance)
-      return {matter_id:id,name:m.name||'',client:matterClientName(m),cause_number:m.cause_number||'',case_type:String(m.case_type||m.matter_type||clioFixedCaseTypeForMioMatter(m)||'Unspecified'),matter_status:m.matter_status||m.case_status||'',active:m.is_active!==false&&!/closed|inactive/i.test([m.matter_status,m.case_status].join(' ')),trust:finance.trust,minimum:finance.minimumBalance,below,candidate:below&&!!latest&&invoiceBalanceAmount(latest.invoice)>0&&Date.now()-Date.parse(latest.first)>=7*86400000,withdrawing:matterWithdrawalStatus(m)==='withdrawing'&&workflow?.status!=='released',complete:workflow?.status==='complete',last_invoice_sent:latest?.last,last_withdrawal_sent:notices.filter(n=>n.graph_event_kind==='withdrawal_email_sent').map(n=>n.date).sort().at(-1),points:byMatter.get(id)||[],notices}
+      const opening=mioFinanceOpeningBalances?.[id]||finance.snapshot||{}
+      return {matter_id:id,name:m.name||'',client:matterClientName(m),cause_number:m.cause_number||'',case_type:String(m.case_type||m.matter_type||clioFixedCaseTypeForMioMatter(m)||'Unspecified'),matter_status:m.matter_status||m.case_status||'',active:m.is_active!==false&&!/closed|inactive/i.test([m.matter_status,m.case_status].join(' ')),initial_retainer:financeNumber(opening.initial_retainer??clioInitialRetainersByMatterId?.[id]??m.initial_retainer??m.retainer_amount),requests,trust:finance.trust,minimum:finance.minimumBalance,below,candidate:below&&!!latest&&invoiceBalanceAmount(latest.invoice)>0&&Date.now()-Date.parse(latest.first)>=7*86400000,withdrawing:matterWithdrawalStatus(m)==='withdrawing'&&workflow?.status!=='released',complete:workflow?.status==='complete',last_invoice_sent:latest?.last,last_withdrawal_sent:notices.filter(n=>n.graph_event_kind==='withdrawal_email_sent').map(n=>n.date).sort().at(-1),points:byMatter.get(id)||[],notices}
     })
   }
   function mioWdRenderGraph(rows){
