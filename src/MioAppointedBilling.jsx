@@ -5,10 +5,11 @@ import { caseFilterMatches } from './mioStickyFilterValues.js'
 import { APPOINTED_KEY, LEGACY_KEY, WEEKLY_SETTINGS_KEY, ROLES, CATEGORIES, appointedMatters, normalizeState, serviceInvoice,
   num, currentReview, summarize, canApprove, approvedCurrent, approvalContext, outlineErrors, profileErrors, splitLine, changeSplitHours, isExpense, APPOINTED_FILTER_DEFAULTS, appointedFilterMatches, appointedFilterOptions, appointedCaseTypeSelection } from './mioAppointedBillingModel.js'
 import { buildOutlinePdf, buildVoucherPdf, readVoucherOutline, bytesToBase64, base64ToBytes } from './mioAppointedVoucherPdf.js'
+import { combineVoucherInvoicePdf, uniquePacketNames, voucherDownloadDate } from './mioAppointedPacket.js'
 import './mioAppointedBilling.css'
 
 const usd = value => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(num(value))
-const steps = ['Create invoices', 'Check voucher outlines', 'Fill & review vouchers']
+const steps = ['Create invoices', 'Check voucher outlines', 'Fill & review vouchers', 'Combine & download']
 const Field = ({ label, children }) => <label className="apb-field"><span>{label}</span>{children}</label>
 function MatterFilter({ label, choices, selected, onChange, disabled, caseStatus = false }) {
   const checked = choice => caseStatus ? caseFilterMatches(selected, choice) : selected.includes('__all__') || selected.includes(choice)
@@ -24,12 +25,12 @@ function readState() {
   try { return normalizeState(JSON.parse(mioStorage.getItem(APPOINTED_KEY) || mioStorage.getItem(LEGACY_KEY) || '{}')) } catch { return normalizeState() }
 }
 
-export default function MioAppointedBilling({ matters, invoices, firmProfile, clientName, courtName, financeFor, onCreateWip, createdInvoices, supabase, session, onClose, filterOptions = {} }) {
+export default function MioAppointedBilling({ matters, invoices, firmProfile, clientName, courtName, financeFor, onCreateWip, createdInvoices, supabase, session, onClose, filterOptions = {}, clientLastName = matter => matter?.clients?.last_name || '', invoicePdf }) {
   const [filters, setFilters] = useMioStickyFilter('appointedBillingFilters', APPOINTED_FILTER_DEFAULTS)
   const [value, setValue] = useState(readState), live = useRef(value), processed = useRef(new Set())
   const [settings, setSettings] = useState(null), [settingsError, setSettingsError] = useState('')
   const [busy, setBusy] = useState(''), [error, setError] = useState(''), [notice, setNotice] = useState('')
-  const [showProfile, setShowProfile] = useState(false), [sign, setSign] = useState(false), [vouchers, setVouchers] = useState([])
+  const [showProfile, setShowProfile] = useState(false), [sign, setSign] = useState(false), [vouchers, setVouchers] = useState([]), [packets, setPackets] = useState([])
   const urls = useRef(new Set())
   useEffect(() => () => { for (const url of urls.current) URL.revokeObjectURL(url) }, [])
   useEffect(() => {
@@ -74,6 +75,10 @@ export default function MioAppointedBilling({ matters, invoices, firmProfile, cl
   const invoiceMatter = invoice => matters.find(m => String(m.id) === String(invoice.matter_id))
   const approved = selected.filter(invoice => approvedCurrent(invoice, currentReview(invoice, reviews[invoice.id]), getOutline(invoiceMatter(invoice)), profile, invoiceMatter(invoice)))
   const outlineCount = selectedMatters.filter(m => !outlineErrors(getOutline(m), m).length).length
+  const previouslyApproved = visibleAvailable.filter(invoice => approvedCurrent(invoice, currentReview(invoice, reviews[invoice.id]), getOutline(invoiceMatter(invoice)), profile, invoiceMatter(invoice)))
+  const needsCombinedDownload = previouslyApproved.filter(invoice => value.packet_downloads?.[invoice.id]?.approved_at !== reviews[invoice.id]?.approved_at)
+  const resumeApproved = targets => run('Opening approved vouchers', () => commit({ ...value, batch: { ...batch, invoice_ids: targets.map(invoice => String(invoice.id)), step: 4 } }))
+
   const setBatch = patch => change({ ...value, batch: { ...batch, ...patch } })
   const setReview = (invoice, review) => change({ ...value, reviews: { ...reviews, [invoice.id]: { ...review, approved_at: '', acknowledged: false } } })
   const changeLine = (invoice, i, fn) => {
@@ -93,7 +98,10 @@ export default function MioAppointedBilling({ matters, invoices, firmProfile, cl
     if (!saved) throw new Error('The imported outline PDF could not be loaded. Reimport the outline before filling it.')
     return base64ToBytes(saved)
   }
-  const filename = invoice => `Fee_Voucher_${safeName(getOutline(invoiceMatter(invoice)).cause_number)}_${safeName(invoice.invoice_number)}.pdf`
+  const lastNameFor = invoice => value.download_names?.[invoice.matter_id] ?? clientLastName(invoiceMatter(invoice))
+  const downloadNames = () => uniquePacketNames(allSelected.map(invoice => ({ id: invoice.id, causeNumber: getOutline(invoiceMatter(invoice)).cause_number || 'Matter', lastName: lastNameFor(invoice) || 'Client' })))
+  const filename = invoice => downloadNames()[invoice.id]
+  const packetSnapshot = invoice => JSON.stringify([invoice, invoiceMatter(invoice), firmProfile])
 
   async function saveOutline(matter) {
     const outline = { ...getOutline(matter), confirmed_at: new Date().toISOString() }
@@ -169,9 +177,41 @@ export default function MioAppointedBilling({ matters, invoices, firmProfile, cl
     return approvedCurrent(invoice, review, outline, profile, invoiceMatter(invoice)) && review.approved_at === voucher.approved_at && review.fingerprint === voucher.fingerprint && approvalContext(outline, profile) === voucher.context && sign === voucher.sign
   })
 
+  const currentPackets = packets.filter(packet => {
+    const invoice = selected.find(item => item.id === packet.id)
+    if (!invoice) return false
+    const review = currentReview(invoice, reviews[invoice.id]), outline = getOutline(invoiceMatter(invoice))
+    return approvedCurrent(invoice, review, outline, profile, invoiceMatter(invoice)) && packet.approved_at === review.approved_at
+      && packet.context === approvalContext(outline, profile) && packet.snapshot === packetSnapshot(invoice) && packet.sign === sign && String(lastNameFor(invoice) || '').trim()
+  })
+  async function recordPacketDownloads(targets, names) {
+    const current = live.current, records = { ...current.packet_downloads }, now = new Date().toISOString()
+    for (const invoice of targets) records[invoice.id] = { approved_at: current.reviews[invoice.id].approved_at, download_started_at: now, filename: names[invoice.id] }
+    await commit({ ...current, packet_downloads: records })
+  }
+  async function preparePackets(targets) {
+    if (missing || !targets.length) throw new Error('Select available invoices before combining vouchers.')
+    if (typeof invoicePdf !== 'function') throw new Error('The invoice PDF generator is unavailable. Reopen Appointed billing and retry.')
+    for (const invoice of targets) {
+      if (!approved.some(item => item.id === invoice.id)) throw new Error('Approve the current voucher details in step 3 before combining.')
+      if (!String(lastNameFor(invoice) || '').trim()) throw new Error('Enter the client last name for each PDF filename below.')
+    }
+    const generated = []
+    for (const invoice of targets) {
+      const matter = invoiceMatter(invoice), outline = getOutline(matter), review = currentReview(invoice, reviews[invoice.id])
+      const voucherBytes = currentVouchers.find(item => item.id === invoice.id)?.bytes || await buildVoucherPdf({ invoice, review, outline, profile, matter, templateBytes: templateFor(outline), sign })
+      const invoiceBytes = await invoicePdf(invoice)
+      const bytes = await combineVoucherInvoicePdf({ voucherBytes, invoiceBytes })
+      generated.push({ id: invoice.id, bytes, approved_at: review.approved_at, context: approvalContext(outline, profile), snapshot: packetSnapshot(invoice), sign })
+    }
+    const ready = generated.map(packet => ({ ...packet, url: makeUrl(packet.bytes) })), ids = new Set(ready.map(packet => packet.id))
+    setPackets(current => [...current.filter(packet => !ids.has(packet.id)), ...ready])
+    setNotice(`${ready.length} combined fee voucher${ready.length === 1 ? '' : 's'} ready. Each voucher is followed by its supporting invoice.`)
+  }
+
   return <div className="apb-overlay" role="dialog" aria-modal="true" aria-label="Appointed billing"><section className="apb-shell">
-    <header className="apb-header"><div className="apb-title"><div><h2>Appointed billing</h2><p>Create invoices, reuse matter outlines, and fill fee vouchers.</p></div><div className="apb-actions" style={{ margin: 0 }}><button disabled={!!busy} onClick={() => { if (change({ ...value, batch: { step: 1, matter_ids: [], invoice_ids: [] } })) { setVouchers([]); setNotice('New billing run started. Saved outlines and previous approvals are retained.'); setError('') } }}>New billing run</button><button onClick={onClose} disabled={!!busy}>Close</button></div></div>
-      <nav className="apb-steps" aria-label="Appointed billing steps">{steps.map((label, i) => <button key={label} aria-current={step === i + 1 ? 'step' : undefined} disabled={!!busy || (i > 0 && (!selected.length || missing))} onClick={() => setBatch({ step: i + 1 })}><span>{i + 1}</span>{label}</button>)}</nav>
+    <header className="apb-header"><div className="apb-title"><div><h2>Appointed billing</h2><p>Create invoices, reuse matter outlines, and fill fee vouchers.</p></div><div className="apb-actions" style={{ margin: 0 }}><button disabled={!!busy} onClick={() => { if (change({ ...value, batch: { step: 1, matter_ids: [], invoice_ids: [] } })) { setVouchers([]); setPackets([]); setNotice('New billing run started. Saved outlines and previous approvals are retained.'); setError('') } }}>New billing run</button><button onClick={onClose} disabled={!!busy}>Close</button></div></div>
+      <nav className="apb-steps" aria-label="Appointed billing steps">{steps.map((label, i) => <button key={label} aria-current={step === i + 1 ? 'step' : undefined} disabled={!!busy || (i > 0 && (!selected.length || missing)) || (i === 3 && approved.length !== selected.length)} onClick={() => setBatch({ step: i + 1 })}><span>{i + 1}</span>{label}</button>)}</nav>
       <div className="apb-filters" aria-label="Appointed matter filters">
         {[['case_status', 'Case status'], ['matter_type', 'Case type'], ['matter_status', 'Matter status']].map(([key, label]) => <MatterFilter key={key} label={label} choices={choices[key]} selected={effectiveFilters[key] || APPOINTED_FILTER_DEFAULTS[key]} caseStatus={key === 'case_status'} disabled={!!busy} onChange={selected => setFilters({ ...effectiveFilters, [key]: selected })} />)}
         <button disabled={!!busy} onClick={() => setFilters(APPOINTED_FILTER_DEFAULTS)}>Reset filters</button>
@@ -189,6 +229,10 @@ export default function MioAppointedBilling({ matters, invoices, firmProfile, cl
       {allSelected.length > selected.length && <div className="apb-message">{allSelected.length - selected.length} selected invoice(s) hidden by filters. Continue, approval and download actions apply only to the invoices shown.</div>}
       {settings && !visibleMatters.length && <div className="apb-empty">No appointed matters match these filters. Change or reset the filters to see more matters.</div>}
       {step === 1 && settings && <>
+        {previouslyApproved.length > 0 && <section className="apb-card"><div className="apb-section-title"><div><h3>Approved vouchers ready to combine</h3><p>{needsCombinedDownload.length} need a combined download. Use your saved approvals and existing invoices without repeating billing.</p></div><button className="apb-primary" disabled={!!busy} onClick={() => resumeApproved(needsCombinedDownload.length ? needsCombinedDownload : previouslyApproved)}>Combine previously approved vouchers</button></div>
+          <details><summary>Show {previouslyApproved.length} approved vouchers</summary>{previouslyApproved.map(invoice => { const previous = value.packet_downloads?.[invoice.id]; return <div className="apb-row" key={invoice.id}><span><strong>{invoice.client_name || clientName(invoiceMatter(invoice))}</strong><small>{getOutline(invoiceMatter(invoice)).cause_number} · {invoice.invoice_number} · {previous?.approved_at === reviews[invoice.id]?.approved_at ? `Download started ${new Date(previous.download_started_at).toLocaleString()}` : 'Needs combined download'}</small></span><button disabled={!!busy} onClick={() => resumeApproved([invoice])}>Open combined download</button></div> })}</details>
+          {needsCombinedDownload.length !== previouslyApproved.length && <div className="apb-actions"><button disabled={!!busy} onClick={() => resumeApproved(previouslyApproved)}>Include vouchers with earlier downloads</button></div>}
+        </section>}
         <section className="apb-card"><div className="apb-section-title"><div><h3>Create new invoices from WIP</h3><p>Select unbilled work to turn into new invoices. The invoices you create are selected for vouchers automatically.</p></div><button disabled={!!busy} onClick={() => setBatch({ matter_ids: visibleMatters.filter(m => num(financeFor(m).wip) > .005).map(m => String(m.id)) })}>Select all with WIP</button></div>
           {!eligible.length && <div className="apb-empty">No appointed matters found. Mark the matter Appointed in Billing Settings to include it.</div>}
           {visibleMatters.map(matter => { const id = String(matter.id), wip = num(financeFor(matter).wip); return <label className="apb-row" key={id}>
@@ -231,7 +275,7 @@ export default function MioAppointedBilling({ matters, invoices, firmProfile, cl
       {step === 3 && <>
         <div className="apb-review-bar"><div><strong>{approved.length} of {selected.length} approved</strong><small>{usd(selected.reduce((sum, invoice) => sum + num(invoice.total), 0))} · all invoices below</small></div><button className="apb-primary" disabled={!!busy || !selected.length || missing} onClick={() => run('Approving and filling vouchers', () => approveAndFill(selected))}>Approve all & create vouchers</button></div>
         <div className="apb-actions apb-export"><label className="apb-check"><input type="checkbox" disabled={!!busy} checked={sign} onChange={e => setSign(e.target.checked)} />Add my typed attorney signature: /s/ {profile.attorney_name || 'Attorney name'}</label>
-          {currentVouchers.length > 0 && <button disabled={!!busy} onClick={() => run('Preparing all completed vouchers', async () => { const { default: JSZip } = await import('jszip'); const zip = new JSZip(); for (const voucher of currentVouchers) zip.file(voucher.name, voucher.bytes); const bytes = await zip.generateAsync({ type: 'uint8array' }); const url = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' })); urls.current.add(url); download(url, 'Appointed_Fee_Vouchers.zip') })}>Download {currentVouchers.length} completed vouchers</button>}
+          {currentVouchers.length > 0 && <button disabled={!!busy} onClick={() => run('Preparing all completed vouchers', async () => { const { default: JSZip } = await import('jszip'); const zip = new JSZip(); for (const voucher of currentVouchers) zip.file(filename(selected.find(invoice => invoice.id === voucher.id)), voucher.bytes); const bytes = await zip.generateAsync({ type: 'uint8array' }); const url = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' })); urls.current.add(url); download(url, `Fee Vouchers ${voucherDownloadDate()}.zip`) })}>Download {currentVouchers.length} completed vouchers</button>}
         </div>
         {selected.map((invoice, index) => { const review = currentReview(invoice, reviews[invoice.id]), summary = summarize(invoice, review), matter = invoiceMatter(invoice), outline = getOutline(matter), errors = canApprove(invoice, review, outline, profile, matter), isApproved = approvedCurrent(invoice, review, outline, profile, matter), voucher = currentVouchers.find(item => item.id === invoice.id); return <section className={`apb-card apb-invoice ${isApproved ? 'apb-card-approved' : ''}`} key={invoice.id}>
           <div className="apb-section-title"><div><small>INVOICE {index + 1} OF {selected.length}</small><h3>{invoice.client_name || clientName(matter) || invoice.matter_name}</h3><p>{invoice.invoice_number} · {outline.cause_number} · {invoice.issue_date}</p></div><div className="apb-amount"><strong>{usd(invoice.total)}</strong><span className={`apb-badge ${isApproved ? 'apb-approved' : ''}`}>{isApproved ? 'Approved' : 'Review categories'}</span></div></div>
@@ -245,9 +289,22 @@ export default function MioAppointedBilling({ matters, invoices, firmProfile, cl
           {summary.errors.length > 0 && <div className="apb-message apb-error">{summary.errors.map(message => <p key={message}>{message}</p>)}</div>}
           {summary.warnings.length > 0 && <div className="apb-message apb-warning"><strong>Review before approval</strong><ul>{summary.warnings.map(message => <li key={message}>{message}</li>)}</ul><label className="apb-check"><input type="checkbox" disabled={!!busy} checked={!!review.acknowledged} onChange={e => change({ ...value, reviews: { ...reviews, [invoice.id]: { ...review, acknowledged: e.target.checked, approved_at: '' } } })} />I reviewed the voucher notes and amounts to be submitted.</label></div>}
           <div className="apb-actions"><span>{isApproved ? `Approval saved ${new Date(review.approved_at).toLocaleString()}` : 'Category changes clear this invoice’s approval.'}</span>
-            {voucher && <a className="apb-download" href={voucher.url} download={voucher.name}>Download completed voucher</a>}
+            {voucher && <a className="apb-download" href={voucher.url} download={filename(invoice)} onClick={event => { event.currentTarget.download = filename(invoice) }}>Download completed voucher</a>}
             <button className="apb-primary" disabled={!!busy || !!errors.length || missing} onClick={() => run('Approving and filling voucher', () => approveAndFill([invoice]))}>{isApproved ? 'Rebuild voucher' : 'Approve & create voucher'}</button>
           </div>
+        </section> })}
+        <div className="apb-actions"><button className="apb-primary" disabled={!!busy || !selected.length || missing || approved.length !== selected.length} onClick={() => run('Combining vouchers and invoices', async () => { await commit({ ...value, batch: { ...batch, step: 4 } }); await preparePackets(selected) })}>Continue to combine & download</button></div>
+      </>}
+      {step === 4 && <>
+        <section className="apb-card"><h3>Combine fee vouchers and invoices</h3><p>Each PDF starts with the approved fee voucher, followed by its supporting invoice. Any voucher date-detail pages stay with the voucher. Existing approvals can be used here without approving again.</p>
+          <div className="apb-actions"><span>{currentPackets.length} of {selected.length} combined PDFs ready</span><button className="apb-primary" disabled={!!busy || !selected.length || missing || approved.length !== selected.length} onClick={() => run('Combining vouchers and invoices', () => preparePackets(selected))}>Combine all & prepare downloads</button>
+            {currentPackets.length > 0 && <button disabled={!!busy} onClick={() => run('Preparing combined PDF downloads', async () => { const { default: JSZip } = await import('jszip'); const zip = new JSZip(); const names = downloadNames(); for (const packet of currentPackets) zip.file(names[packet.id], packet.bytes); const bytes = await zip.generateAsync({ type: 'uint8array' }); await recordPacketDownloads(selected.filter(invoice => currentPackets.some(packet => packet.id === invoice.id)), names); const url = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' })); urls.current.add(url); download(url, `Fee Vouchers ${voucherDownloadDate()}.zip`) })}>Download {currentPackets.length} combined PDFs</button>}
+          </div>
+        </section>
+        {selected.map(invoice => { const matter = invoiceMatter(invoice), packet = currentPackets.find(item => item.id === invoice.id), isApproved = approved.some(item => item.id === invoice.id); return <section className="apb-card apb-packet-row" key={invoice.id}>
+          <div><h3>{invoice.client_name || clientName(matter)}</h3><p>{getOutline(matter).cause_number} · {invoice.invoice_number} · {usd(invoice.total)}</p><p className="apb-packet-name">{String(lastNameFor(invoice) || '').trim() ? filename(invoice) : 'Enter the client last name to name this PDF.'}</p><small>{isApproved ? (value.packet_downloads?.[invoice.id]?.approved_at === reviews[invoice.id]?.approved_at ? `Download started ${new Date(value.packet_downloads[invoice.id].download_started_at).toLocaleString()}` : 'Needs combined download · voucher approved') : 'Return to step 3 to approve this voucher.'}</small></div>
+          <Field label={`Client last name for filename ${invoice.invoice_number}`}><input disabled={!!busy} value={lastNameFor(invoice)} onChange={event => change({ ...value, download_names: { ...value.download_names, [invoice.matter_id]: event.target.value } })} /></Field>
+          <div className="apb-actions"><button disabled={!!busy || !isApproved || missing} onClick={() => run('Combining voucher and invoice', () => preparePackets([invoice]))}>Combine voucher & invoice</button>{packet && String(lastNameFor(invoice) || '').trim() && <a className="apb-download" href={packet.url} download={filename(invoice)} onClick={event => { event.preventDefault(); run('Saving download status', async () => { const names = downloadNames(); await recordPacketDownloads([invoice], names); download(packet.url, names[invoice.id]) }) }}>Download combined PDF</a>}</div>
         </section> })}
       </>}
     </div>

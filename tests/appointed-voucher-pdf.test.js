@@ -28,7 +28,7 @@ test('the reusable outline has case/profile fields and no prior billing amounts'
 test('fills exact named fields, keeps the form editable and emits only the voucher', async () => {
   const bytes = await buildVoucherPdf({ invoice, review: approved(), outline, profile, matter, templateBytes, fontBytes })
   const pdf = await PDFDocument.load(bytes), form = pdf.getForm()
-  assert.equal(pdf.getPageCount(), 1, 'An invoice is not appended in this release')
+  assert.equal(pdf.getPageCount(), 1, 'Standalone voucher stays separate from the combined packet step')
   for (const [name, expected] of Object.entries({ Total: '300.00', 'Amount 2': '225.00', 'Amount 8': '75.00', 'Court Date 2': '11/14/26', '# Days/Hrs 2': '1 / 1.5' })) assert.equal(form.getTextField(name).getText(), expected, name)
   assert.equal(form.getRadioGroup('Appeal').getSelected(), 'No'); assert.ok(form.getCheckBox('Alleged Father').isChecked())
   assert.ok(form.getTextField('Total').acroField.getWidgets()[0].dict.has((await import('pdf-lib')).PDFName.of('AP')))

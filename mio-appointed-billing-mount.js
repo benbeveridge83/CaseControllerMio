@@ -49,7 +49,8 @@ ${batch}`, 'verified batch handoff')
   replacePanel(payButtons, "{bulkWipReview.workflow !== 'appointed' && <>" + payButtons + '</>}', 'appointed WIP controls')
   replacePanel('      {renderBulkInvoiceLedger()}', `      {renderBulkInvoiceLedger()}
       {appointedBillingOpen && <MioAppointedBilling matters={matters} invoices={mioInvoices || []} firmProfile={lawFirmProfile} filterOptions={{caseStatuses:options('case_status').map(option=>option.name),matterStatuses:options('matter_status').map(option=>option.name),caseTypes:options('matter_type').map(option=>option.name)}}
-        clientName={matterClientName} courtName={matter => { const name = courts.find(court => String(court.id) === String(matter.court_id))?.name || ''; return name.match(/\\b\\d+(?:st|nd|rd|th)\\b/i)?.[0] || name }}
+        clientName={matterClientName} clientLastName={matter => (matter?.clients || clients.find(client => String(client.id) === String(matter?.client_id)))?.last_name || ''}
+        invoicePdf={async invoice => { if (!window.PDFLib) window.PDFLib = await import('pdf-lib'); return buildInvoicePdfBytes(invoice) }} courtName={matter => { const name = courts.find(court => String(court.id) === String(matter.court_id))?.name || ''; return name.match(/\\b\\d+(?:st|nd|rd|th)\\b/i)?.[0] || name }}
         financeFor={matter => bulkFinanceByMatterId.get(String(matter.id)) || clientFinanceNumbers(matter)}
         onCreateWip={ids => openBulkWipReview(ids, { workflow: 'appointed' })} createdInvoices={appointedCreatedInvoices}
         supabase={supabase} session={session} onClose={() => setAppointedBillingOpen(false)} />}`, 'workspace mount')
