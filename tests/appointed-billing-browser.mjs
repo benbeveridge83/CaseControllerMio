@@ -106,6 +106,8 @@ try {
   await typeFilter.locator('summary').click()
   assert.equal(await modal.getByText('Alpha Example', {exact:true}).count(),0)
   await modal.getByText('Charlie Example', {exact:true}).first().waitFor()
+  for (let attempt = 0; attempt < 100 && JSON.parse(states.get('caseMioStickyFilter:appointedBillingFilters')?.raw_value || '{}').value?.matter_type?.[0] !== 'Other'; attempt++) await new Promise(resolve => setTimeout(resolve, 50))
+  assert.deepEqual(JSON.parse(states.get('caseMioStickyFilter:appointedBillingFilters').raw_value).value.matter_type, ['Other'])
   await page.reload({waitUntil:'domcontentloaded'}); await open()
   await modal.locator('summary', {hasText:'Case type: 1 selected'}).waitFor()
   assert.equal(await modal.getByText('Alpha Example', {exact:true}).count(),0)
