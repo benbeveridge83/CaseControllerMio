@@ -42,6 +42,12 @@ function normalize(value = '') {
   return String(value == null ? '' : value).replace(/\r/g, ' ').replace(/\s+/g, ' ').trim()
 }
 
+// Texas pleadings often interleave the vertical "§" column marker and "¶"
+// symbols into extracted text; strip them so they don't corrupt name parsing.
+function sanitizeText(value = '') {
+  return String(value == null ? '' : value).replace(/[§¶]/g, ' ')
+}
+
 export function normalizeName(value = '') {
   return normalize(value).replace(/^[,;:\s]+|[,;:\s]+$/g, '').trim()
 }
@@ -140,7 +146,7 @@ function counselRoleTier(role = '') {
 function extractMarriageParties(text) {
   const match = String(text || '').match(/marriage\s+of\s+([^\n]+)/i)
   if (!match) return []
-  const segment = match[1].replace(/\s+and\s+in\s+the\s+interest\s+of.*$/i, '')
+  const segment = match[1].replace(/\s+and\s+in\s+the\s+(?:interest|matter)\s+of.*$/i, '').replace(/\s+in\s+the\s+(?:interest|matter)\s+of.*$/i, '')
   const parts = segment.split(/\s+and\s+|\s+&\s+/i).map(normalizeName).filter((name) => name && name.length > 1)
   const out = []
   if (parts[0]) out.push({ name: parts[0], role: 'Petitioner', method: 'marriage-caption' })
@@ -149,7 +155,8 @@ function extractMarriageParties(text) {
 }
 
 function extractChildrenParties(text) {
-  const match = String(text || '').match(/in\s+the\s+interest\s+of\s+([^\n]+?),\s*(?:a\s+)?(?:minor\s+)?(?:child|children)/i)
+  const flat = normalize(text)
+  const match = flat.match(/in\s+the\s+(?:best\s+)?interest\s+of\s+(.+?)\s*,?\s*(?:a\s+|the\s+)?(?:minor\s+)?(?:child|children)\b/i)
   if (!match) return []
   return match[1].split(/\s+and\s+|\s*,\s*|\s+&\s+/i)
     .map((name) => normalizeName(name))
@@ -185,6 +192,9 @@ function extractLabeledParties(text) {
     // "Petitioner is JANE DOE" / "Petitioner, JANE DOE"
     m = line.match(/^(petitioner|respondent)\s+(?:is|,)\s+(.{2,80})$/i)
     if (m) out.push({ name: normalizeName(m[2]), role: normalizeRole(m[1]), method: 'labeled-is' })
+    // "JANE DOE is the Respondent"
+    m = line.match(new RegExp('^(.{2,80}?)\\s+(?:is|was|are)\\s+(?:a|an|the)\\s+(' + ROLE_WORD + ')\\s*[,.;]?\\s*$', 'i'))
+    if (m) out.push({ name: normalizeName(m[1]), role: normalizeRole(m[2]), method: 'labeled-is-role' })
   }
   return out
 }
@@ -206,7 +216,7 @@ function extractPartiesList(text) {
   const out = []
   const roleWord = '(?:petitioner|respondent|counter-petitioner|cross-petitioner|counter-respondent|cross-respondent)'
   for (let i = 0; i < lines.length; i += 1) {
-    if (!/^parties\s*:?\s*$/i.test(lines[i])) continue
+    if (!/^parties(?:\s+to\s+the\s+suit)?\s*:?\s*$/i.test(lines[i])) continue
     for (let j = i + 1; j < Math.min(lines.length, i + 12); j += 1) {
       const clean = normalize(lines[j]).replace(/^\s*(?:\d+[.)]\s*|[-–—•]\s*)+/, '')
       if (!clean) continue
@@ -309,17 +319,18 @@ function dedupeByName(parties) {
 }
 
 export function extractDocumentParties(text = '', { fileName = '' } = {}) {
+  const clean = sanitizeText(text)
   const parties = dedupeByName([
-    ...extractMarriageParties(text),
-    ...extractChildrenParties(text),
-    ...extractStandaloneChildren(text),
-    ...extractVsParties(text),
-    ...extractLabeledParties(text),
-    ...extractPartiesList(text),
-    ...extractMultilineLabeledParties(text)
+    ...extractMarriageParties(clean),
+    ...extractChildrenParties(clean),
+    ...extractStandaloneChildren(clean),
+    ...extractVsParties(clean),
+    ...extractLabeledParties(clean),
+    ...extractPartiesList(clean),
+    ...extractMultilineLabeledParties(clean)
   ])
 
-  const counselBlocks = extractCounselBlocks(text)
+  const counselBlocks = extractCounselBlocks(clean)
   for (const counsel of counselBlocks) {
     if (!counsel.name && !counsel.email) continue
     const target = parties.find((party) => {

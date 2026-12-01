@@ -209,3 +209,56 @@ test('extractDocumentParties handles name and role on separate lines', () => {
   assert.equal(andrea.attorney?.name, 'Ben Beveridge')
 })
 
+test('extractDocumentParties handles § column markers, multi-line caption, and prose "is the Role"', () => {
+  const text = [
+    'NO. 2024-12345',
+    'IN THE INTEREST OF                §',
+    'CHANDLER JORDYN,                  §',
+    'A CHILD                           §',
+    '',
+    'ANDREA TUCKER,                    §',
+    'Respondent                        §',
+    '',
+    'OFFICE OF THE ATTORNEY GENERAL,   §',
+    'Petitioner                        §',
+    '',
+    'ORIGINAL ANSWER',
+    '',
+    'Parties to the suit:',
+    'Andrea Tucker',
+    'Office of the Attorney General',
+    '',
+    'Andrea Tucker is the Respondent and the Office of the Attorney General is the Petitioner.',
+    '',
+    'Respectfully submitted,',
+    'Beveridge Law Firm, PLLC',
+    'Ben Beveridge — Attorney for Andrea Tucker'
+  ].join('\n')
+  const parties = extractDocumentParties(text)
+  const chandler = parties.find((p) => nameKey(p.name) === 'chandler jordyn')
+  const andrea = parties.find((p) => nameKey(p.name) === 'andrea tucker')
+  const oag = parties.find((p) => nameKey(p.name) === 'office of the attorney general')
+  assert.ok(chandler, 'extracts child from multi-line caption with § markers')
+  assert.equal(chandler.role, 'Children')
+  assert.ok(andrea, 'extracts Andrea Tucker despite § marker')
+  assert.equal(andrea.role, 'Respondent')
+  assert.ok(oag, 'extracts Office of the Attorney General despite § marker')
+  assert.equal(oag.role, 'Petitioner')
+  assert.equal(andrea.attorney?.name, 'Ben Beveridge')
+})
+
+test('extractDocumentParties handles a caption with no comma before "a child"', () => {
+  const text = [
+    'IN THE INTEREST OF',
+    'CHANDLER JORDYN',
+    'A CHILD',
+    '',
+    'ORIGINAL ANSWER'
+  ].join('\n')
+  const parties = extractDocumentParties(text)
+  const chandler = parties.find((p) => nameKey(p.name) === 'chandler jordyn')
+  assert.ok(chandler, 'extracts child from no-comma multi-line caption')
+  assert.equal(chandler.role, 'Children')
+})
+
+
