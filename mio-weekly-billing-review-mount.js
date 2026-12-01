@@ -9,6 +9,24 @@ export default function weeklyBillingReviewMount(){
     let code="import MioWeeklyBilling from './MioWeeklyBilling.jsx'\n"+source
     code=replaceOnce(code,'  const [bulkInvoiceLedgerOpen, setBulkInvoiceLedgerOpen] = useState(false)',
       '  const weeklyBillingSettingsPopup=new URLSearchParams(window.location.search).has(\'mioWeeklyBillingSettings\')\n  const [weeklyBillingReviewOpen,setWeeklyBillingReviewOpen]=useState(weeklyBillingSettingsPopup)\n  const [weeklyBillingInitialStep,setWeeklyBillingInitialStep]=useState(weeklyBillingSettingsPopup?\'settings\':\'wip\')\n  const [weeklyBillingInvoiceHandoff,setWeeklyBillingInvoiceHandoff]=useState(false)\n  const [bulkInvoiceLedgerOpen, setBulkInvoiceLedgerOpen] = useState(false)','state')
+    code=replaceOnce(code, '  async function paySelectedOutstandingFromTrust(matterIds) {', `  async function refreshBillingTrustLedger() {
+    if (mioCloudStore.status().owner !== session?.user?.id) return
+    const value = await mioCloudStore.refreshKey('caseMioTrustTransactions')
+    if (value === undefined) return
+    const rows = JSON.parse(value)
+    if (!Array.isArray(rows)) throw new Error('Mio could not read the saved trust ledger.')
+    setMioTrustTransactions(current => JSON.stringify(current) === value ? current : rows)
+  }
+
+  useEffect(() => {
+    if (page !== 'billing' || billingTab !== 'bulk_billing' || !mioCloudHydrationDone || !session?.user?.id) return
+    const refresh = () => { refreshBillingTrustLedger().catch(error => console.warn('Bulk Billing trust refresh failed:', error)) }
+    refresh()
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
+  }, [page, billingTab, mioCloudHydrationDone, session?.user?.id])
+
+  async function paySelectedOutstandingFromTrust(matterIds) {`, 'refresh Bulk Billing trust from cloud')
     code=replaceOnce(code,'      if (!failures.length) window.setTimeout(closeBulkWipReview, 600)',
       `      if (!failures.length) window.setTimeout(()=>{
         closeBulkWipReview()
@@ -48,7 +66,7 @@ export default function weeklyBillingReviewMount(){
           <button type="button" style={tabButtonStyle('historical_migration')} onClick={() => setBillingTab('historical_migration')}>`, 'billing navigation')
     code=replaceOnce(code,'        {renderDailyBillingModal()}',
       `        {renderDailyBillingModal()}
-        {(page==='billing'||weeklyBillingSettingsPopup) && weeklyBillingReviewOpen && <MioWeeklyBilling initialStep={weeklyBillingInitialStep} onOpenExistingWipReview={weeklyBillingSettingsPopup?null:(ids=>{setWeeklyBillingInvoiceHandoff(true);setBillingTab('bulk_billing');openBulkWipReview(ids);setWeeklyBillingReviewOpen(false)})} onPayOwnMatterTrust={weeklyBillingSettingsPopup?null:(async()=>{const {data,error}=await supabase.from('case_mio_user_state').select('json_value').eq('user_id',session.user.id).eq('key','caseMioTrustTransactions').maybeSingle();if(error)throw error;if(Array.isArray(data?.json_value))setMioTrustTransactions(data.json_value);await loadMioInvoicesFromDatabase({force:true})})} onMarkWithdrawals={weeklyBillingSettingsPopup?null:weeklyBillingMarkForWithdrawal} onOpenReplenishmentReview={weeklyBillingSettingsPopup?null:(async()=>{await replenishSelectedMatters(matters.map(m=>m.id),{afterWeekly:true});setWeeklyBillingReviewOpen(false)})} matters={matters} clients={clients} withdrawalStatusFor={matterWithdrawalStatus} filterOptions={{caseStatuses:options('case_status').map(option=>option.name),matterStatuses:options('matter_status').map(option=>option.name),caseTypes:options('matter_type').map(option=>option.name)}} supabase={supabase} userId={session?.user?.id||''} financeFor={matter=>{
+        {(page==='billing'||weeklyBillingSettingsPopup) && weeklyBillingReviewOpen && <MioWeeklyBilling initialStep={weeklyBillingInitialStep} onOpenExistingWipReview={weeklyBillingSettingsPopup?null:(ids=>{setWeeklyBillingInvoiceHandoff(true);setBillingTab('bulk_billing');openBulkWipReview(ids);setWeeklyBillingReviewOpen(false)})} onPayOwnMatterTrust={weeklyBillingSettingsPopup?null:(async()=>{await Promise.all([refreshBillingTrustLedger(),loadMioInvoicesFromDatabase({force:true})])})} onMarkWithdrawals={weeklyBillingSettingsPopup?null:weeklyBillingMarkForWithdrawal} onOpenReplenishmentReview={weeklyBillingSettingsPopup?null:(async()=>{await replenishSelectedMatters(matters.map(m=>m.id),{afterWeekly:true});setWeeklyBillingReviewOpen(false)})} matters={matters} clients={clients} withdrawalStatusFor={matterWithdrawalStatus} filterOptions={{caseStatuses:options('case_status').map(option=>option.name),matterStatuses:options('matter_status').map(option=>option.name),caseTypes:options('matter_type').map(option=>option.name)}} supabase={supabase} userId={session?.user?.id||''} financeFor={matter=>{
           const f=bulkFinanceByMatterId.get(String(matter.id))||clientFinanceNumbers(matter)||{}
           return {wip:f.wip,workOB:f.outstanding,
             // Available trust is intentionally unverified: never submit speculative funds.

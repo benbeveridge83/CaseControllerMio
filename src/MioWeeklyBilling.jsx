@@ -292,7 +292,7 @@ export default function MioWeeklyBilling({matters=[],clients=[],filterOptions={}
       const failed=results.filter(r=>r.status==='failed'||!['ledger_posted','already_posted'].includes(r.status)).length
       setAtomicNotice(`${posted} posted${failed?', posting stopped after an error; inspect the ledger before retrying':''}.`)
       await refreshFinancialSnapshot()
-      if(posted&&onPayOwnMatterTrust)await onPayOwnMatterTrust()
+      if(onPayOwnMatterTrust)await onPayOwnMatterTrust()
       if(posted&&!failed)setStep('unpaid')
       return {posted,failed}
     }finally{setAtomicBusy(false)}
@@ -362,7 +362,7 @@ export default function MioWeeklyBilling({matters=[],clients=[],filterOptions={}
         posted++
       }
       await refreshFinancialSnapshot()
-      if(posted&&onPayOwnMatterTrust)await onPayOwnMatterTrust()
+      if(onPayOwnMatterTrust)await onPayOwnMatterTrust()
       setNotice(failed?`${posted} invoice payment(s) posted. The remaining payments stopped: ${failed} Review current balances before trying again.`:`${posted} invoice payment(s) posted and verified by Mio. Refresh bank transfer records separately.`)
       if(posted&&!failed)setStep('unpaid')
     }catch(error){setNotice(`${posted?`${posted} invoice payment(s) were posted. `:'No payment was confirmed. '}Refresh current invoices before taking another action: ${error?.message||error}`)}

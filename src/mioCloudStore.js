@@ -72,6 +72,23 @@ export function createMioCloudStore({client, nativeStorage, origin='', delay=350
     }
   }
   const enqueue=(s,fn)=>{const p=s.tail.catch(()=>{}).then(fn);s.tail=p.catch(()=>{});return p}
+  async function refreshKey(key) {
+    const s=ready()
+    return enqueue(s,async()=>{
+      check(s)
+      if(s.pending.has(key)||s.resolvedKeys?.has(key))return undefined
+      const remote=await readKey(s,key)
+      if(s.phase!=='ready'||s.pending.has(key)||s.resolvedKeys?.has(key))return undefined
+      if(!remote)return undefined
+      let rawValue=remote.raw_value
+      try{rawValue=JSON.stringify(JSON.parse(rawValue))}catch{}
+      s.baseline.set(key,{...remote,raw_value:rawValue})
+      s.values.set(key,rawValue)
+      s.savedRevision=(s.savedRevision||0)+1
+      notify()
+      return rawValue
+    })
+  }
   const schedule=s=>{clearTimeout(s.timer);s.timer=setTimeout(()=>{if(current===s&&s.phase==='ready')void flushAll()},delay);s.timer.unref?.()}
   function stage(key,value,deleting=false) {
     const s=current
@@ -225,7 +242,7 @@ export function createMioCloudStore({client, nativeStorage, origin='', delay=350
   }
   return {storage:new Proxy(storage,{ownKeys:()=>Array.from({length:storage.length},(_,i)=>storage.key(i)),getOwnPropertyDescriptor(target,key){if(storage.getItem(key)!=null)return{enumerable:true,configurable:true,value:storage.getItem(key)};return Object.getOwnPropertyDescriptor(target,key)}}),
     prepare,activate(){if(current?.phase==='prepared'){current.phase='ready';notify();if(current.pending.size)schedule(current)}},
-    stage,saveNow,flushAll,archive,migrateLegacy,legacyEntries,preservePending,status,checkRemoteChanges,useCloudVersion,
+    stage,saveNow,flushAll,archive,migrateLegacy,legacyEntries,preservePending,status,checkRemoteChanges,useCloudVersion,refreshKey,
     subscribeSaved(fn){savedListeners.add(fn);return()=>savedListeners.delete(fn)},
     // Deliberately excludes pending edits and credentials. Do not use records()
     // for tab handoff: that method includes unsaved working values.
