@@ -62,7 +62,7 @@ export default function stickyFilters(){return{name:'mio-v312-sticky-filters',en
  }
  legacyKeys.add('matterPageSearch');['matterPageFilterCaseStatus','matterPageFilterMatterStatus','matterPageFilterCaseType'].forEach(k=>legacyKeys.add(k))
  code='const mioLegacyFilterKeysV312=new Set('+JSON.stringify([...legacyKeys])+')\n'+code
- code=once(code,'  function applyMioCloudStateRecord(record) {',"  function applyMioCloudStateRecord(record) {\n    if(mioLegacyFilterKeysV312.has(record.key))return",'no rehydration over explicit preferences')
+ code=once(code,'  function applyMioCloudStateRecord(record, bindings = getMioCloudStateBindings()) {',"  function applyMioCloudStateRecord(record, bindings = getMioCloudStateBindings()) {\n    if(mioLegacyFilterKeysV312.has(record.key))return",'no rehydration over explicit preferences')
  code=once(code,'  function saveMioStateKey(key, value) {',"  function saveMioStateKey(key, value) {\n    if(mioLegacyFilterKeysV312.has(key))return",'no mount-time preference overwrite')
  for(const key of legacyKeys)for(const fn of ['safeSetLocalStorage','localStorage.setItem','localStorage.removeItem'])code=code.replaceAll(fn+"('"+key+"'","ignoreLegacyFilterWrite('"+key+"'")
  return{code,map:null}

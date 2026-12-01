@@ -34,3 +34,17 @@ test('a stalled startup lock falls back, and an aborted account load stays cance
  await assert.rejects(cancelled,{name:'AbortError'})
  assert.equal(loads,1)
 })
+
+test('an offered workspace has its own deadline for receiving the records',async()=>{
+ class DelayedSnapshotChannel extends BroadcastChannel {
+  postMessage(message){
+   if(message.type==='snapshot')setTimeout(()=>super.postMessage(message),100)
+   else super.postMessage(message)
+  }
+ }
+ const channelName='mio-test-'+crypto.randomUUID(),rows=[{key:'caseMioSaved',raw_value:'saved'}]
+ const source=createCloudPeer({channelName,Channel:DelayedSnapshotChannel,getSnapshot:()=>({owner:'A',ready:true,rows:()=>rows})})
+ const target=createCloudPeer({channelName,getSnapshot:()=>({owner:'A',ready:false})})
+ try{assert.deepEqual(await target.request('A',{timeoutMs:70,transferTimeoutMs:500}),rows)}
+ finally{source.close();target.close()}
+})

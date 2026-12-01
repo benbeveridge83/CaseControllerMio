@@ -19,14 +19,15 @@ function fixture(initial=[],settings={}) {
       }).then(resolve,reject)}
     }
   },rpc(name,p){
-    if(name!=='mio_cloud_state_read_chunks_v297'){writes.push(p);return Promise.resolve({error:{message:'Unexpected write'}})}
+    const fast=name==='mio_cloud_state_read_startup_chunks_v1'
+    if(!fast&&name!=='mio_cloud_state_read_chunks_v297'){writes.push(p);return Promise.resolve({error:{message:'Unexpected write'}})}
     const state={rpc:name,...p}
     return {abortSignal(s){state.signal=s;return this},then(resolve,reject){return Promise.resolve().then(async()=>{
       calls.push(state)
       if(settings.fail)return {data:null,error:{message:'read denied'},status:settings.fail}
       if(settings.hook){const result=await settings.hook(state);if(result)return result}
-      if(p.p_keys.length>(settings.maxBatch||4))return {data:null,error:{message:'gateway timeout'},status:504}
-      let data=chunkRows(rows,p)
+      if(p.p_keys.length>(settings.maxBatch||(fast?32:4)))return {data:null,error:{message:'gateway timeout'},status:504}
+      let data=chunkRows(rows,p,fast?524288:262144)
       if(settings.omit)data=data.filter(r=>r.key!==settings.omit)
       if(settings.corrupt)data=settings.corrupt(data)
       return {status:200,data,error:null}
@@ -37,7 +38,7 @@ function fixture(initial=[],settings={}) {
   return {rows,client,calls,writes,disk,settings,store}
 }
 const row=(key,raw_value)=>({key,raw_value})
-const load=f=>readMioCloudRows(f.client,'account-a',{isAppKey,timeoutMs:3000,retryDelayMs:0})
+const load=(f,options)=>readMioCloudRows(f.client,'account-a',{isAppKey,timeoutMs:3000,retryDelayMs:0,...options})
 
 test('loads 501 keys and a 3.5MB record without any large-record REST request',async()=>{
   const f=fixture([...Array.from({length:501},(_,i)=>row('caseMioFixture'+String(i).padStart(4,'0'),String(i))),
@@ -140,4 +141,27 @@ test('confirmed handoff records never include pending edits, pending inserts, de
  assert.equal(records.find(r=>r.key==='caseMioB').raw_value,'delete later')
  assert.ok(!records.some(r=>r.key==='caseMioNew'))
  await f.store.prepare(null);assert.deepEqual(f.store.confirmedRecords(),[])
+})
+
+
+test('faster cold start reassembles a production-sized workspace in fewer requests',async()=>{
+  const rows=Array.from({length:244},(_,i)=>row('caseMioFixture'+String(i).padStart(3,'0'),'small'))
+  const largeSizes=[4_900_000,4_100_000,3_200_000,2_700_000,2_000_000,1_900_000]
+  for(const [index,length] of largeSizes.entries())rows.push(row('caseMioLarge'+index,String(index).repeat(length)))
+  const before=fixture(rows),after=fixture(rows)
+  const result=await load(after,{fastStartup:true})
+  const baseline=await load(before)
+  assert.deepEqual(result.sort((a,b)=>a.key.localeCompare(b.key)),baseline.sort((a,b)=>a.key.localeCompare(b.key)))
+  const reads=f=>f.calls.filter(c=>c.rpc)
+  assert.ok(reads(after).length<reads(before).length/2)
+  assert.ok(reads(after).every(c=>c.p_keys.length<=32&&c.p_chunk_chars*c.p_keys.length<=524288))
+  assert.equal(after.writes.length,0)
+})
+
+test('startup endpoint can roll out after the frontend',async()=>{
+  const f=fixture([row('caseMioSaved','confirmed')],{hook:c=>c.rpc.endsWith('startup_chunks_v1')?
+    {data:null,error:{code:'PGRST202'},status:404}:null})
+  assert.equal((await load(f,{fastStartup:true}))[0].raw_value,'confirmed')
+  assert.deepEqual(f.calls.filter(c=>c.rpc).map(c=>c.rpc),[
+    'mio_cloud_state_read_startup_chunks_v1','mio_cloud_state_read_chunks_v297'])
 })
