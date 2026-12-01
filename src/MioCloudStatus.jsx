@@ -1,4 +1,5 @@
 import React from 'react'
+import {isDisplayPreferenceKey} from './mioCloudStore.js'
 const label=key=>key.replace(/^caseMioStickyFilter:/,'').replace(/^(caseMio|caseController)/,'').replace(/V\d+$/,'').replace(/([a-z])([A-Z])/g,'$1 $2').replace(/^./,c=>c.toUpperCase())
 // Bottom-right notice. Saved work has no notice at all; a finished save only shows a
 // small "Saving changes" pill, and the detailed card is reserved for a save that did
@@ -9,7 +10,8 @@ const card={...base,background:'#fff',border:'1px solid #cbd5e1',borderRadius:10
 const button={border:'1px solid #cbd5e1',background:'#fff',color:'#1e293b',borderRadius:7,padding:'5px 10px',fontFamily:'inherit',fontSize:12,cursor:'pointer',whiteSpace:'nowrap'}
 const pillButton={...button,background:'transparent',borderColor:'#64748b',color:'#f8fafc'}
 export default function MioCloudStatus({status,busy,onRetry,onPreserve,onUseCloud,onReload}){
-  if(!status.pending&&!status.remoteChanged)return null
+  const newerRecords=status.reloadRequired||(status.remoteChanged&&(!Array.isArray(status.changedKeys)||status.changedKeys.some(key=>!isDisplayPreferenceKey(key))))
+  if(!status.pending&&!newerRecords)return null
   const conflicts=status.conflictKeys||[],problem=!!status.pending&&!!status.error
   if(!problem)return <aside aria-live="polite" aria-label="Cloud save status" style={pill}>{status.pending?<span>Saving changes…</span>:<><span>Newer saved data is available.</span><button type="button" disabled={busy} onClick={onReload} style={pillButton}>Refresh saved data</button></>}</aside>
   const items=status.pendingKeys||[]

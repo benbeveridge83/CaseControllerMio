@@ -1,4 +1,5 @@
 // Read-only, bounded cloud startup. Partial records are never exposed to App.
+export const MIO_CLOUD_MANIFEST_PAGE_SIZE = 500
 const TABLE = 'case_mio_user_state'
 const RPC = 'mio_cloud_state_read_chunks_v297'
 const LEGACY_SNAPSHOT = '__mio_live_state_snapshot__'
@@ -53,16 +54,16 @@ export async function readMioCloudRows(client, userId, {
   }
   // Only names are listed here; document values never enter the manifest response.
   const keys = [], seen = new Set(), manifest = new Map()
-  for (let start = 0; ; start += 100) {
+  for (let start = 0; ; start += MIO_CLOUD_MANIFEST_PAGE_SIZE) {
     onProgress({ phase: 'listing', loaded: 0, total: keys.length, characters: 0 })
     const page = await retry(() => client.from(TABLE).select('key,updated_at').eq('user_id', userId)
-      .neq('key', LEGACY_SNAPSHOT).order('key').range(start, start + 99))
+      .neq('key', LEGACY_SNAPSHOT).order('key').range(start, start + MIO_CLOUD_MANIFEST_PAGE_SIZE - 1))
     for (const row of page) {
       if (typeof row.key !== 'string' || seen.has(row.key)) throw new Error('The cloud record list changed while loading. Please retry.')
       seen.add(row.key)
       if (isAppKey(row.key)) { keys.push(row.key); manifest.set(row.key, row.updated_at) }
     }
-    if (page.length < 100) break
+    if (page.length < MIO_CLOUD_MANIFEST_PAGE_SIZE) break
   }
   // Only Supabase-confirmed baseline values may be supplied here. Every reused
   // version is checked against the current, account-scoped cloud manifest.

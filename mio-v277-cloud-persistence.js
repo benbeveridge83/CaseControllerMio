@@ -22,6 +22,29 @@ export function transformMioCloudPersistence(source){
     // Account-confirmed migration now occurs in the root boundary before App mounts.
     return mioCloudStore.status().owner === userId
   }`)
+ once(`  async function fetchInitialData() {
+    // Keep initial Supabase reads sequential and stop the batch after an upstream
+    // transport failure. One unavailable endpoint must not fan out into dozens of
+    // duplicate CORS/522 requests across every open Mio tab.
+    const steps = [fetchTeam, fetchClients, fetchMatters, fetchCourts, fetchSettings, fetchAiDocumentSettings, fetchEvents, fetchTasks]
+    for (const step of steps) {
+      if (supabaseBackgroundRequestPaused(false)) break
+      await step()
+    }
+  }`,`  async function fetchInitialData() {
+    // Start the independent workspace reads in small batches. Stop launching
+    // new work if a batch detects a transport failure.
+    const batches = [
+      [fetchMatters, fetchClients, fetchTeam],
+      [fetchCourts, fetchSettings],
+      [fetchAiDocumentSettings],
+      [fetchEvents, fetchTasks]
+    ]
+    for (const batch of batches) {
+      if (supabaseBackgroundRequestPaused(false)) break
+      await Promise.all(batch.map(load => load()))
+    }
+  }`)
  region('  async function loadMioCloudStateFromSupabase(userId) {','  async function saveMioStateKeyNow(key, value, options = {}) {',`  async function loadMioCloudStateFromSupabase(userId) {
     if (!userId || mioCloudStore.status().owner !== userId || mioCloudStateLoadingRef.current) return false
     mioCloudStateLoadingRef.current = true

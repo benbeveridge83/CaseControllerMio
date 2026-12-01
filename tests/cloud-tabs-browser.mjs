@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import {chunkRows} from './cloud-chunk-fixture.js'
 fs.mkdirSync('test-results',{recursive:true})
-const browser=await chromium.launch({headless:true})
+const browser=await chromium.launch({headless:true,executablePath:process.env.MIO_CHROMIUM_PATH})
 const id='00000000-0000-4000-8000-000000000297',email='startup-test@example.invalid'
 const user={id,email,aud:'authenticated',role:'authenticated',app_metadata:{provider:'email'},user_metadata:{},identities:[],created_at:new Date().toISOString()}
 const b64=x=>Buffer.from(JSON.stringify(x)).toString('base64url'),exp=Math.floor(Date.now()/1000)+3600
@@ -77,6 +77,17 @@ async function open({loggedIn=false,legacy=false,failRead=false,large=false}={})
  return{context,page,errors,reads,writes,archives,states,settings}
 }
 try{
+ if(process.env.MIO_TEST_SIMULTANEOUS_TABS==='1'){
+  const start=Date.now(),f=await open({loggedIn:true,large:true})
+  const extras=await Promise.all(Array.from({length:5},()=>f.context.newPage()))
+  await Promise.all(extras.map(page=>page.goto('http://127.0.0.1:4173/#matters',{waitUntil:'domcontentloaded'})))
+  const tabs=[f.page,...extras]
+  await Promise.all(tabs.map(page=>page.locator('[data-mio-cloud-phase="ready"]').waitFor({timeout:90000})))
+  assert.ok(f.reads.length<100,'simultaneous tabs should reuse the first tab’s confirmed records')
+  console.log(JSON.stringify({test:'six simultaneous tabs',readyMs:Date.now()-start,recordReadRequests:f.reads.length}))
+  assert.deepEqual(f.errors,[])
+  await f.context.close()
+ }else{
  const started=Date.now(),f=await open({loggedIn:true,large:true})
  await f.page.locator('[data-mio-cloud-phase="ready"][data-mio-cloud-pending="0"]').waitFor({timeout:90000})
  await f.page.waitForTimeout(600)
@@ -105,9 +116,12 @@ try{
  await second.bringToFront()
  assert.equal(await second.getByLabel('Cloud save status').count(),0,'saved state must not obscure the page')
  f.states.set('caseMioFixtureNew',{key:'caseMioFixtureNew',raw_value:'"cross-tab update"',updated_at:'2026-09-07T12:00:00Z'})
- const reloaded=second.waitForEvent('load',{timeout:45000})
+ let reloads=0
+ second.on('load',()=>reloads++)
  await f.page.evaluate(owner=>{const c=new BroadcastChannel('mio-cloud-saved-v320');c.postMessage({type:'saved',owner});c.close()},id)
- await reloaded
+ await second.getByRole('button',{name:'Refresh saved data',exact:true}).waitFor({timeout:10000})
+ second.once('dialog',dialog=>dialog.accept())
+ await second.getByRole('button',{name:'Refresh saved data',exact:true}).click()
  await second.locator('[data-mio-cloud-phase="ready"][data-mio-cloud-pending="0"]').waitFor({timeout:45000})
  await second.evaluate(()=>{const field=document.createElement('textarea');field.id='draft-regression';document.body.append(field)})
  await second.locator('#draft-regression').fill('Important unsaved draft')
@@ -116,7 +130,9 @@ try{
  await f.page.evaluate(owner=>{const c=new BroadcastChannel('mio-cloud-saved-v320');c.postMessage({type:'saved',owner});c.close()},id)
  await second.getByRole('button',{name:'Refresh saved data',exact:true}).waitFor({timeout:10000})
  assert.equal(await second.locator('#draft-regression').inputValue(),'Important unsaved draft')
+ assert.equal(reloads,1,'only the confirmed user refresh may reload the page')
  assert.deepEqual(f.errors,[])
- console.log('PASS: clean-tab refresh, no saved banner, and typed-draft protection in the bundled app')
+ console.log('PASS: manual refresh, no saved banner, and typed-draft protection in the bundled app')
  await f.context.close()
+ }
 }finally{await browser.close()}

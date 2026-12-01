@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import {chunkRows} from './cloud-chunk-fixture.js'
 fs.mkdirSync('test-results',{recursive:true})
-const browser=await chromium.launch({headless:true})
+const browser=await chromium.launch({headless:true,executablePath:process.env.MIO_CHROMIUM_PATH})
 const id='00000000-0000-4000-8000-000000000297',email='startup-test@example.invalid'
 const user={id,email,aud:'authenticated',role:'authenticated',app_metadata:{provider:'email'},user_metadata:{},identities:[],created_at:new Date().toISOString()}
 const b64=x=>Buffer.from(JSON.stringify(x)).toString('base64url'),exp=Math.floor(Date.now()/1000)+3600

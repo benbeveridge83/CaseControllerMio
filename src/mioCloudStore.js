@@ -1,4 +1,4 @@
-import {readMioCloudRows,cloudReadRequest} from './mioCloudRead.js'
+import {readMioCloudRows,cloudReadRequest,MIO_CLOUD_MANIFEST_PAGE_SIZE} from './mioCloudRead.js'
 import {rebaseFilterValue} from './mioStickyFilterValues.js'
 import {repairMioCloudConflict,sameMioJsonValue} from './mioCloudConflictRepair.js'
 // Explicit allowlist: never infer that a business record is safe to overwrite.
@@ -13,7 +13,7 @@ const otherKeys = new Set(['matterColumnWidths','matterExternalEfileUrl','matter
 export const isNativeKey = key => /^(sb-|msal\.|murski-auth-token$|caseMioSupabaseSessionV1$|caseMioBackgroundLeaseV258:)/i.test(key) || /supabase\.auth\.token|login\.windows\.net|microsoftonline|msal/i.test(key)
 export const isAppKey = key => typeof key === 'string' && !isNativeKey(key) && (/^(caseMio|caseController)/.test(key) || otherKeys.has(key) || /^(taskTemplateSubparts|taskMarkReviewWhen|taskPriority):/.test(key))
 const raw = row => row.raw_value != null ? String(row.raw_value) : typeof row.json_value === 'string' ? row.json_value : JSON.stringify(row.json_value ?? null)
-export function createMioCloudStore({client, nativeStorage, origin='', delay=350, getCachedRows=async()=>[]}) {
+export function createMioCloudStore({client, nativeStorage, origin='', delay=350, getCachedRows=async()=>[],coordinateLoad=(_id,load)=>load()}) {
   const listeners=new Set(), savedListeners=new Set(), accounts=new Map()
   let current=null, generation=0, version=0, notifying=false, loadController=null
   const notify=()=>{version++;if(!notifying){notifying=true;queueMicrotask(()=>{notifying=false;listeners.forEach(fn=>fn())})}}
@@ -24,20 +24,23 @@ export function createMioCloudStore({client, nativeStorage, origin='', delay=350
   async function checkRemoteChanges(){
     if(current?.phase!=='ready')return false
     const s=current,revision=s.savedRevision||0,remote=new Map()
-    for(let offset=0;;offset+=100){
-      const rows=await cloudReadRequest(()=>client.from('case_mio_user_state').select('key,updated_at').eq('user_id',s.id).order('key').range(offset,offset+99))
+    for(let offset=0;;offset+=MIO_CLOUD_MANIFEST_PAGE_SIZE){
+      const rows=await cloudReadRequest(()=>client.from('case_mio_user_state').select('key,updated_at').eq('user_id',s.id).order('key').range(offset,offset+MIO_CLOUD_MANIFEST_PAGE_SIZE-1))
       check(s)
       for(const row of rows)if(isAppKey(row.key))remote.set(row.key,row.updated_at)
-      if(rows.length<100)break
+      if(rows.length<MIO_CLOUD_MANIFEST_PAGE_SIZE)break
     }
     if(s.phase!=='ready'||revision!==(s.savedRevision||0))return false
     const changed=[]
     for(const [key,at] of remote)if(s.baseline.get(key)?.updated_at!==at)changed.push(key)
     for(const key of s.baseline.keys())if(!remote.has(key))changed.push(key)
-    // Names only: another tab decides whether these records need a reload.
-    s.changedKeys=[...new Set([...changed,...(s.resolvedKeys||[])])]
-    s.remoteChanged=!!s.resolvedKeys?.size||remote.size!==s.baseline.size||changed.length>0
-    notify();return s.remoteChanged
+    // Names only: the status notice can distinguish records from preferences.
+    const changedKeys=[...new Set([...changed,...(s.resolvedKeys||[])])]
+    const remoteChanged=changedKeys.length>0
+    if(remoteChanged!==!!s.remoteChanged||changedKeys.length!==(s.changedKeys?.length||0)||changedKeys.some((key,i)=>key!==s.changedKeys[i])){
+      s.changedKeys=changedKeys;s.remoteChanged=remoteChanged;notify()
+    }
+    return remoteChanged
   }
   async function readKey(s,key){
     const rows=await readMioCloudRows(client,s.id,{isAppKey:k=>k===key})
@@ -57,15 +60,17 @@ export function createMioCloudStore({client, nativeStorage, origin='', delay=350
     const s=accounts.get(id)||{id,values:new Map(),baseline:new Map(),pending:new Map(),conflicts:new Set(),tail:Promise.resolve(),error:'',phase:'loading'}
     accounts.set(id,s);current=s;s.phase='loading';s.loadProgress={phase:'listing',loaded:0,total:0};notify()
     try {
-      const cachedRows=Promise.resolve().then(()=>getCachedRows(id,{signal:controller.signal})).catch(()=>[])
-      const rows=await read(id,{cachedRows,signal:controller.signal,onProgress:progress=>{
-        if(ticket===generation&&current===s){s.loadProgress=progress;notify()}
-      }})
-      if(ticket!==generation||current!==s)return
-      // Only commit a complete read. Timeouts must not enable empty defaults.
-      for(const key of s.values.keys())if(!s.pending.has(key)){s.values.delete(key);s.baseline.delete(key)}
-      for(const row of rows)if(!s.pending.has(row.key)){s.values.set(row.key,row.raw_value);s.baseline.set(row.key,row)}
-      s.phase='prepared';s.loadProgress=null;if(!s.pending.size)s.error='';notify()
+      await coordinateLoad(id,async()=>{
+        const cachedRows=Promise.resolve().then(()=>getCachedRows(id,{signal:controller.signal})).catch(()=>[])
+        const rows=await read(id,{cachedRows,signal:controller.signal,onProgress:progress=>{
+          if(ticket===generation&&current===s){s.loadProgress=progress;notify()}
+        }})
+        if(ticket!==generation||current!==s)return
+        // Only commit a complete read. Timeouts must not enable empty defaults.
+        for(const key of s.values.keys())if(!s.pending.has(key)){s.values.delete(key);s.baseline.delete(key)}
+        for(const row of rows)if(!s.pending.has(row.key)){s.values.set(row.key,row.raw_value);s.baseline.set(row.key,row)}
+        s.phase='prepared';s.loadProgress=null;if(!s.pending.size)s.error='';notify()
+      },{signal:controller.signal})
     } catch(error) {
       if(ticket!==generation||current!==s)return
       s.phase='error';s.error=error.message||String(error);notify();throw error

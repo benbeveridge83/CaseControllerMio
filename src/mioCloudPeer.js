@@ -37,3 +37,25 @@ export function createCloudPeer({getSnapshot, channelName='case-mio-cloud-handof
     close(){for(const p of pending.values())p.finish([]);channel.close()}
   }
 }
+
+// Only one tab at a time needs a cold read. A tab can still read directly if
+// another tab is suspended or the browser cannot coordinate startup.
+export async function coordinateMioCloudLoad(owner, load, { locks, signal, maxWaitMs=10000 }) {
+  if (!locks || typeof AbortSignal.any !== 'function') return load()
+  const wait = new AbortController()
+  const timeout = setTimeout(() => wait.abort(), maxWaitMs)
+  const requestSignal = AbortSignal.any([signal, wait.signal])
+  let started = false
+  try {
+    return await locks.request('mio-cloud-startup:' + owner, { signal: requestSignal }, () => {
+      started = true
+      clearTimeout(timeout)
+      return load()
+    })
+  } catch (error) {
+    if (started || signal.aborted) throw error
+    return load()
+  } finally {
+    clearTimeout(timeout)
+  }
+}

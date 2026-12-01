@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createCloudPeer} from '../src/mioCloudPeer.js'
+import {createCloudPeer,coordinateMioCloudLoad} from '../src/mioCloudPeer.js'
 test('same-account RAM handoff, different-account isolation, cancellation and fallback',async()=>{
  const channelName='mio-test-'+crypto.randomUUID()
  const owner={id:'A'},rows=[{key:'caseMioExample',raw_value:'saved-only',updated_at:'version'}]
@@ -19,4 +19,18 @@ test('same-account RAM handoff, different-account isolation, cancellation and fa
 test('unsupported browser falls back without persistent storage',async()=>{
  const peer=createCloudPeer({Channel:null,getSnapshot:()=>({owner:'A'})})
  assert.deepEqual(await peer.request('A'),[]);peer.close()
+})
+
+test('a stalled startup lock falls back, and an aborted account load stays cancelled',async()=>{
+ const locks={request(_name,{signal}){
+  return new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}))
+ }}
+ const controller=new AbortController()
+ let loads=0
+ const load=()=>++loads
+ assert.equal(await coordinateMioCloudLoad('A',load,{locks,signal:controller.signal,maxWaitMs:5}),1)
+ const cancelled=coordinateMioCloudLoad('B',load,{locks,signal:controller.signal})
+ controller.abort()
+ await assert.rejects(cancelled,{name:'AbortError'})
+ assert.equal(loads,1)
 })
