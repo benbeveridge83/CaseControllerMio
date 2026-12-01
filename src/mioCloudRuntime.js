@@ -5,6 +5,7 @@ import { createMioCloudSync } from './mioCloudSync.js'
 let peer
 export const mioCloudStore=createMioCloudStore({
   client:supabase,nativeStorage:window.localStorage,origin:window.location.origin,
+  fastStartup:true,
   getCachedRows:(id,options)=>peer.request(id,options),
   coordinateLoad:(id,load,{signal})=>coordinateMioCloudLoad(id,load,{locks:window.navigator.locks,signal}),
 })

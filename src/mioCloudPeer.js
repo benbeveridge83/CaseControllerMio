@@ -16,19 +16,24 @@ export function createCloudPeer({getSnapshot, channelName='case-mio-cloud-handof
     }else if(m.to===id){
       const p=pending.get(m.requestId)
       if(!p || p.owner!==m.owner)return
-      if(m.type==='offer' && !p.peer){p.peer=m.sender;send({type:'take',owner:p.owner,requestId:m.requestId,to:m.sender})}
+      if(m.type==='offer' && !p.peer){p.accept(m.sender);send({type:'take',owner:p.owner,requestId:m.requestId,to:m.sender})}
       else if(m.type==='snapshot' && p.peer===m.sender && Array.isArray(m.rows))p.finish(m.rows)
     }
   }
   return {
-    request(owner,{signal,timeoutMs=1200}={}){
+    request(owner,{signal,timeoutMs=1200,transferTimeoutMs=6000}={}){
       if(signal?.aborted || getSnapshot()?.owner!==owner)return Promise.resolve([])
       return new Promise(resolve=>{
         const requestId=globalThis.crypto.randomUUID()
         let timer
         const abort=()=>finish([])
         const finish=rows=>{clearTimeout(timer);signal?.removeEventListener('abort',abort);pending.delete(requestId);resolve(getSnapshot()?.owner===owner?rows:[])}
-        pending.set(requestId,{owner,finish,peer:''})
+        const request={owner,finish,peer:'',accept(peer){
+          request.peer=peer
+          clearTimeout(timer)
+          timer=setTimeout(abort,transferTimeoutMs)
+        }}
+        pending.set(requestId,request)
         signal?.addEventListener('abort',abort,{once:true})
         timer=setTimeout(abort,timeoutMs)
         send({type:'request',owner,requestId})

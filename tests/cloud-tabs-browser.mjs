@@ -12,7 +12,11 @@ const session={access_token:`${b64({alg:'HS256',typ:'JWT'})}.${b64({sub:id,email
 async function open({loggedIn=false,legacy=false,failRead=false,large=false}={}){
  const context=await browser.newContext({viewport:{width:1440,height:960}}),page=await context.newPage()
  const errors=[],reads=[],writes=[],archives=[],settings={failRead},states=new Map([['caseMioSnapshotGraphShowInvoicesV259',{key:'caseMioSnapshotGraphShowInvoicesV259',raw_value:'true',updated_at:'2026-09-05T00:00:00Z'}]])
- if(large)for(let i=0;i<215;i++)states.set('caseMioFixture'+i,{key:'caseMioFixture'+i,raw_value:JSON.stringify(i===0?'x'.repeat(3500000):'fixture '+i),updated_at:'2026-09-05T00:00:00Z'})
+ if(large){
+  const sizes=process.env.MIO_TEST_PRODUCTION_SIZE==='1'?[4_900_000,4_100_000,3_200_000,2_700_000,2_000_000,1_900_000]:[3_500_000]
+  const count=sizes.length>1?249:215
+  for(let i=0;i<count;i++)states.set('caseMioFixture'+i,{key:'caseMioFixture'+i,raw_value:JSON.stringify(sizes[i]?'x'.repeat(sizes[i]):'fixture '+i),updated_at:'2026-09-05T00:00:00Z'})
+ }
  page.on('pageerror',error=>errors.push(error.message))
  context.on('page',p=>p.on('pageerror',error=>errors.push(error.message)))
  await context.route('**/*',async route=>{
@@ -22,14 +26,16 @@ async function open({loggedIn=false,legacy=false,failRead=false,large=false}={})
   if(!url.hostname.endsWith('.supabase.co'))return respond({})
   if(url.pathname.includes('/auth/v1/'))return respond(url.pathname.endsWith('/user')?user:session)
   const table=url.pathname.split('/').pop()
-  if(table==='mio_cloud_state_read_chunks_v297'){
+  const fastRead=table==='mio_cloud_state_read_startup_chunks_v1'
+  if(fastRead||table==='mio_cloud_state_read_chunks_v297'){
+    const limit=fastRead?524288:262144
     const p=request.postDataJSON();reads.push(p)
-    assert.equal(p.p_user_id,id);assert.ok(p.p_keys.length<=4&&p.p_chunk_chars*p.p_keys.length<=262144)
+    assert.equal(p.p_user_id,id);assert.ok(p.p_keys.length<=(fastRead?32:4)&&p.p_chunk_chars*p.p_keys.length<=limit)
     if(settings.failRead)return respond({message:'Synthetic gateway timeout'},504)
-    if(large&&p.p_keys.includes('caseMioFixture0')&&p.p_keys.length>1)return respond({message:'Synthetic grouped-read timeout'},504)
-    const data=chunkRows([...states.values()].map(row=>({...row,user_id:id})),p)
-    assert.ok(data.reduce((n,row)=>n+Array.from(row.raw_value).length,0)<=262144)
-    await new Promise(resolve=>setTimeout(resolve,large?12:0))
+    if(!fastRead&&large&&process.env.MIO_TEST_PRODUCTION_SIZE!=='1'&&p.p_keys.includes('caseMioFixture0')&&p.p_keys.length>1)return respond({message:'Synthetic grouped-read timeout'},504)
+    const data=chunkRows([...states.values()].map(row=>({...row,user_id:id})),p,limit)
+    assert.ok(data.reduce((n,row)=>n+Array.from(row.raw_value).length,0)<=limit)
+    await new Promise(resolve=>setTimeout(resolve,large?Number(process.env.MIO_TEST_RECORD_DELAY_MS||12):0))
     return respond(data)
   }
   if(table==='mio_cloud_state_write_v277'){
@@ -97,13 +103,22 @@ try{
  f.states.set('caseMioFixture2',{key:'caseMioFixture2',raw_value:'"changed record"',updated_at:'2026-09-06T12:00:01Z'})
  f.states.delete('caseMioFixture1')
  const before=f.reads.length,warmStart=Date.now(),second=await f.context.newPage()
- await second.goto('http://127.0.0.1:4173/#withdrawals',{waitUntil:'domcontentloaded'})
+ await second.goto('http://127.0.0.1:4173/#service_inbox',{waitUntil:'domcontentloaded'})
  await second.locator('[data-mio-cloud-phase="ready"][data-mio-cloud-pending="0"]').waitFor({timeout:45000})
  const warmMs=Date.now()-warmStart,reads=f.reads.slice(before)
  assert.ok(reads.length<=4,`Warm tab reloaded too many groups: ${reads.length}`)
  assert.ok(!reads.some(p=>p.p_keys.includes('caseMioFixture0')),'Large unchanged record was downloaded again')
  assert.ok(reads.some(p=>p.p_keys.includes('caseMioFixture2')),'Changed server record was not refreshed')
  assert.ok(reads.some(p=>p.p_keys.includes('caseMioFixtureNew')),'New server record was not fetched')
+ const workflowStart=Date.now(),beforeWorkflow=f.reads.length
+ const [workflowPage]=await Promise.all([
+  f.context.waitForEvent('page'),
+  f.page.evaluate(()=>{window.open(location.origin+'/#workflow','_blank','noopener,noreferrer')}),
+ ])
+ await workflowPage.locator('[data-mio-cloud-phase="ready"][data-mio-cloud-pending="0"]').waitFor({timeout:45000})
+ const workflowMs=Date.now()-workflowStart,workflowReads=f.reads.length-beforeWorkflow
+ assert.ok(workflowReads<=4,'Opening Workflow must reuse records from existing tabs')
+ await workflowPage.close()
  const beforeNavigation=f.reads.length
  await second.evaluate(()=>{location.hash='documents'})
  await second.waitForTimeout(500)
@@ -111,7 +126,7 @@ try{
  assert.deepEqual(f.errors,[])
  assert.deepEqual(await second.evaluate(()=>window.__nativeAppWrites),[])
  await second.screenshot({path:'test-results/cloud-warm-tab.png'})
- console.log(JSON.stringify({test:'cold and warm new-window startup',coldMs,warmMs,coldReadRequests:coldReads,warmReadRequests:reads.length,largeRecordReused:true,serverChangesValidated:true,caseDataDiskWrites:0}))
+ console.log(JSON.stringify({test:'cold and warm new-window startup',coldMs,warmMs,workflowMs,workflowReads,coldReadRequests:coldReads,warmReadRequests:reads.length,largeRecordReused:true,serverChangesValidated:true,caseDataDiskWrites:0}))
  // Verify the real bundled runtime, not an imported substitute.
  await second.bringToFront()
  assert.equal(await second.getByLabel('Cloud save status').count(),0,'saved state must not obscure the page')

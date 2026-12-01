@@ -13,7 +13,7 @@ const otherKeys = new Set(['matterColumnWidths','matterExternalEfileUrl','matter
 export const isNativeKey = key => /^(sb-|msal\.|murski-auth-token$|caseMioSupabaseSessionV1$|caseMioBackgroundLeaseV258:)/i.test(key) || /supabase\.auth\.token|login\.windows\.net|microsoftonline|msal/i.test(key)
 export const isAppKey = key => typeof key === 'string' && !isNativeKey(key) && (/^(caseMio|caseController)/.test(key) || otherKeys.has(key) || /^(taskTemplateSubparts|taskMarkReviewWhen|taskPriority):/.test(key))
 const raw = row => row.raw_value != null ? String(row.raw_value) : typeof row.json_value === 'string' ? row.json_value : JSON.stringify(row.json_value ?? null)
-export function createMioCloudStore({client, nativeStorage, origin='', delay=350, getCachedRows=async()=>[],coordinateLoad=(_id,load)=>load()}) {
+export function createMioCloudStore({client, nativeStorage, origin='', delay=350, getCachedRows=async()=>[],coordinateLoad=(_id,load)=>load(),fastStartup=false}) {
   const listeners=new Set(), savedListeners=new Set(), accounts=new Map()
   let current=null, generation=0, version=0, notifying=false, loadController=null
   const notify=()=>{version++;if(!notifying){notifying=true;queueMicrotask(()=>{notifying=false;listeners.forEach(fn=>fn())})}}
@@ -62,7 +62,7 @@ export function createMioCloudStore({client, nativeStorage, origin='', delay=350
     try {
       await coordinateLoad(id,async()=>{
         const cachedRows=Promise.resolve().then(()=>getCachedRows(id,{signal:controller.signal})).catch(()=>[])
-        const rows=await read(id,{cachedRows,signal:controller.signal,onProgress:progress=>{
+        const rows=await read(id,{cachedRows,fastStartup,signal:controller.signal,onProgress:progress=>{
           if(ticket===generation&&current===s){s.loadProgress=progress;notify()}
         }})
         if(ticket!==generation||current!==s)return

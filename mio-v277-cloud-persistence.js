@@ -13,8 +13,8 @@ export function transformMioCloudPersistence(source){
     mioCloudStateSkipSaveRef.current = false
     mioCloudStore.activate()
   }, [mioCloudHydrationDone])`)
- region('  function applyMioCloudStateRecord(record) {','  async function migrateExistingLocalStateToSupabase(userId) {',`  function applyMioCloudStateRecord(record) {
-    const binding = getMioCloudStateBindings()[record.key]
+ region('  function applyMioCloudStateRecord(record) {','  async function migrateExistingLocalStateToSupabase(userId) {',`  function applyMioCloudStateRecord(record, bindings = getMioCloudStateBindings()) {
+    const binding = bindings[record.key]
     if (!binding) return
     binding.setter(coerceMioStoredValue(parseMioStoredValue(record, binding.fallback), binding.kind, binding.fallback), record)
   }`)
@@ -50,7 +50,8 @@ export function transformMioCloudPersistence(source){
     mioCloudStateLoadingRef.current = true
     mioCloudStateSkipSaveRef.current = true
     try {
-      mioCloudStore.records().forEach(applyMioCloudStateRecord)
+      const bindings = getMioCloudStateBindings()
+      mioCloudStore.records().forEach(record => applyMioCloudStateRecord(record, bindings))
       setMioCloudHydrationDone(true)
       return true
     } finally { mioCloudStateLoadingRef.current = false }
