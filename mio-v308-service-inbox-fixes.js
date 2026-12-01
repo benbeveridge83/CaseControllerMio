@@ -13,6 +13,16 @@ export default function mioV308ServiceInboxFixes() {
       if (!path.endsWith('/src/App.jsx')) return null
       let code = source
 
+      // Starting an interactive Microsoft sign-in would navigate away from Mio.
+      // Keep the inbox open until the user chooses Connect / Reconnect Microsoft.
+      code = once(
+        code,
+        `          setServiceEmailScanNote('Connecting to Microsoft automatically before scanning Service Inbox...')
+          await connectMicrosoftGraph()`,
+        `          setServiceEmailScanNote('Connect Microsoft to scan Outlook folders.')`,
+        'automatic Service Inbox sign-in'
+      )
+
       // Tyler's ViewServiceDocuments.aspx endpoint is a link endpoint, not a PDF filename.
       // Reject it before it can be persisted as ViewServiceDocuments.aspx.pdf.
       code = once(

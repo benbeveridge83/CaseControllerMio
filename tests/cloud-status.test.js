@@ -14,6 +14,8 @@ test('save status is hidden when saved and identifies unresolved records',async(
   assert.match(conflict,/Billing Entries/);assert.match(conflict,/Use newer cloud version/)
   assert.doesNotMatch(conflict,/Retry save/)
   assert.match(render({pending:1,error:'Offline',pendingKeys:['caseMioTest'],conflictKeys:[]}),/Retry save/)
-  assert.match(render({pending:0,remoteChanged:true}),/Refresh saved data/)
+  assert.match(render({pending:0,remoteChanged:true,changedKeys:['caseMioBillingEntries']}),/Refresh saved data/)
+  assert.equal(render({pending:0,remoteChanged:true,changedKeys:['matterColumnWidths']}),'')
+  assert.match(render({pending:0,remoteChanged:true,reloadRequired:true,changedKeys:['matterColumnWidths']}),/Refresh saved data/)
  }finally{await server.close()}
 })
