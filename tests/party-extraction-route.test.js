@@ -2,6 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { extractOutputText, extractPartiesWithAi, normalizeParties, parsePartiesJson, sanitizeDocuments } from '../lib/party-extraction.js'
+import handler from '../api/marketing-audit.js'
 
 test('parsePartiesJson reads {parties:[...]} and bare arrays, tolerating fences', () => {
   assert.equal(parsePartiesJson('```json\n{"parties":[{"name":"Jane Doe"}]}\n```').length, 1)
@@ -73,5 +74,38 @@ test('extractPartiesWithAi returns parties from valid JSON', async () => {
   assert.equal(result.parties[0].name, 'Andrea Tucker')
   assert.equal(result.rawLen > 0, true)
   assert.equal(result.rawCount, 1)
+})
+
+test('party route rejects an empty provider response and returns safe diagnostics', async () => {
+  const originalFetch = globalThis.fetch
+  const originalUrl = process.env.SUPABASE_URL
+  const originalAnon = process.env.SUPABASE_ANON_KEY
+  const originalKey = process.env.OPENAI_API_KEY
+  process.env.SUPABASE_URL = 'https://example.test'
+  process.env.SUPABASE_ANON_KEY = 'test-anon'
+  process.env.OPENAI_API_KEY = 'test-key'
+  globalThis.fetch = async (url) => {
+    if (String(url).endsWith('/auth/v1/user')) return { ok: true, json: async () => ({ email: 'test@beveridgelawfirm.com' }) }
+    if (String(url).endsWith('/v1/responses')) return { ok: true, status: 200, json: async () => ({ status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [] }) }
+    throw new Error('unexpected URL')
+  }
+  const res = { status(code) { this.code = code; return this }, setHeader() { return this }, end(body) { this.body = JSON.parse(body) } }
+  try {
+    await handler({ method: 'POST', headers: { authorization: 'Bearer test-session' }, body: { action: 'party_extraction', documents: [{ fileName: 'answer.pdf', text: 'Andrea Tucker, Respondent' }] } }, res)
+    assert.equal(res.code, 502)
+    assert.equal(res.body.ok, false)
+    assert.equal(res.body.extractorVersion, 'party-v2')
+    assert.equal(res.body.inputDocs, 1)
+    assert.equal(res.body.providerStatus, 'incomplete')
+    assert.equal(res.body.finishReason, 'max_output_tokens')
+    assert.equal(res.body.providerHttpStatus, 200)
+    assert.match(res.body.error, /returned no output/)
+  } finally {
+    globalThis.fetch = originalFetch
+    for (const [key, value] of [['SUPABASE_URL', originalUrl], ['SUPABASE_ANON_KEY', originalAnon], ['OPENAI_API_KEY', originalKey]]) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
 })
 

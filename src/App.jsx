@@ -31,6 +31,7 @@ import { DISCLOSURE_CATEGORIES } from './discoveryRelief/catalog.js'
 import { discoveryTypeLabel } from './discoveryRelief/types.js'
 import { generateDiscoveryDocx, buildDiscoveryRequestsData } from './discoveryRelief/generate.js'
 import { ATTORNEY_TYPES, PARTY_ROLES, buildScanProposals, classifyPleading, extractDocumentParties, nameKey, parseDocumentDate } from './partyScan/partyScanEngine.js'
+import { pdfTextItemsToLines } from './partyScan/pdfText.js'
 
 const MioFilerCorrectionControl = React.memo(function MioFilerCorrectionControl({ matterId, filerId, options, affectedCount, onApply }) {
   const [selected, setSelected] = useState('')
@@ -11332,7 +11333,7 @@ function App() {
     for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
       const page = await pdf.getPage(pageNumber)
       const textContent = await page.getTextContent()
-      const pageText = (textContent.items || []).map((item) => item.str || '').join(' ')
+      const pageText = pdfTextItemsToLines(textContent.items || [])
       pageTexts.push(pageText)
     }
 
@@ -19838,8 +19839,9 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
         signal: AbortSignal.timeout(60000)
       })
       const payload = await response.json().catch(() => ({}))
-      if (!response.ok || !payload.ok) return { parties: [], aiConfigured: false, error: payload.error || `Request failed (${response.status}).` }
-      return { parties: Array.isArray(payload.parties) ? payload.parties : [], aiConfigured: Boolean(payload.aiConfigured), error: payload.error || '', rawCount: payload.rawCount || 0, rawLen: payload.rawLen || 0, providerStatus: payload.providerStatus || '', finishReason: payload.finishReason || '' }
+      if (payload.extractorVersion !== 'party-v2') return { parties: [], aiConfigured: false, error: `Unexpected AI route response (${response.status}).` }
+      if (!response.ok || !payload.ok) return { parties: [], aiConfigured: Boolean(payload.aiConfigured), error: payload.error || `Request failed (${response.status}).`, rawCount: payload.rawCount || 0, rawLen: payload.rawLen || 0, providerStatus: payload.providerStatus || '', finishReason: payload.finishReason || '', inputDocs: payload.inputDocs || 0, inputChars: payload.inputChars || 0, providerHttpStatus: payload.providerHttpStatus || 0 }
+      return { parties: Array.isArray(payload.parties) ? payload.parties : [], aiConfigured: Boolean(payload.aiConfigured), error: payload.error || '', rawCount: payload.rawCount || 0, rawLen: payload.rawLen || 0, providerStatus: payload.providerStatus || '', finishReason: payload.finishReason || '', inputDocs: payload.inputDocs || 0, inputChars: payload.inputChars || 0, providerHttpStatus: payload.providerHttpStatus || 0 }
     } catch (error) {
       return { parties: [], aiConfigured: false, error: (error?.name === 'AbortError' || error?.name === 'TimeoutError') ? 'AI extraction timed out.' : (error?.message || 'AI request failed.') }
     }
@@ -19935,8 +19937,8 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
             if (useful < 60 || (useful > 0 && alnum / useful < 0.25)) {
               try {
                 const ocrText = await ocrPdfPages(dataUrl, 8)
-                if (usefulTextCharacterCount(ocrText) > useful) {
-                  text = ocrText
+                if (usefulTextCharacterCount(ocrText.text) > useful) {
+                  text = ocrText.text
                   doc.usedOcr = true
                 }
               } catch (ocrError) {
@@ -19998,7 +20000,7 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
           callPartyExtractionApi(readableDocs),
           new Promise((resolve) => setTimeout(() => resolve({ parties: [], aiConfigured: false, error: 'AI extraction timed out.' }), 55000))
         ])
-        console.log(`[party-scan] ai response parties=${Array.isArray(ai?.parties) ? ai.parties.length : 0} rawCount=${ai?.rawCount || 0} rawLen=${ai?.rawLen || 0} status=${ai?.providerStatus || ''} finish=${ai?.finishReason || ''} configured=${ai?.aiConfigured} error=${ai?.error || 'none'}`)
+        console.log(`[party-scan] ai response parties=${Array.isArray(ai?.parties) ? ai.parties.length : 0} inputDocs=${ai?.inputDocs || 0} inputChars=${ai?.inputChars || 0} http=${ai?.providerHttpStatus || 0} rawCount=${ai?.rawCount || 0} rawLen=${ai?.rawLen || 0} status=${ai?.providerStatus || ''} finish=${ai?.finishReason || ''} configured=${ai?.aiConfigured} error=${ai?.error || 'none'}`)
         if (Array.isArray(ai?.parties) && ai.parties.length) {
           result = buildScanProposals({ documents, existingParties, existingPeople, attorneyDirectory, filers, aiParties: ai.parties })
           aiStatus = 'done'

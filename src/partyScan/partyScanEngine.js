@@ -49,7 +49,7 @@ function sanitizeText(value = '') {
 }
 
 export function normalizeName(value = '') {
-  return normalize(value).replace(/^[,;:\s]+|[,;:\s]+$/g, '').trim()
+  return normalize(value).replace(/^[,;:\s]+|[,;:.\s]+$/g, '').trim()
 }
 
 export function nameKey(value = '') {
@@ -155,13 +155,26 @@ function extractMarriageParties(text) {
 }
 
 function extractChildrenParties(text) {
-  const flat = normalize(text)
+  // Texas captions often have a second court-information column after §.
+  // Exclude it before flattening the left caption column into a name.
+  const flat = normalize(String(text || '').split(/\r?\n/).map((line) => line.split('§')[0]).join('\n'))
   const match = flat.match(/in\s+the\s+(?:best\s+)?interest\s+of\s+(.+?)\s*,?\s*(?:a\s+|the\s+)?(?:minor\s+)?(?:child|children)\b/i)
   if (!match) return []
   return match[1].split(/\s+and\s+|\s*,\s*|\s+&\s+/i)
     .map((name) => normalizeName(name))
     .filter((name) => name && name.length > 1)
     .map((name) => ({ name, role: 'Children', method: 'interest-caption' }))
+}
+
+function extractProseParties(text) {
+  const out = []
+  // The answer often identifies its filer in the opening sentence rather than
+  // on a standalone "Name, Respondent" line.
+  const re = /\b([A-Z][A-Za-z]+(?:[ \t]+[A-Z][A-Za-z]+){1,3}),[ \t]*(petitioner|respondent),[ \t]*(?:files|filed|appears|answers)\b/gi
+  for (const match of String(text || '').matchAll(re)) {
+    out.push({ name: normalizeName(match[1]), role: normalizeRole(match[2]), method: 'prose-role' })
+  }
+  return out
 }
 
 function extractVsParties(text) {
@@ -212,25 +225,37 @@ function extractStandaloneChildren(text) {
 }
 
 function extractPartiesList(text) {
-  const lines = splitLines(text)
+  // Retain blank lines: they delimit the list in many pleadings.
+  const lines = String(text || '').split(/\r?\n/).map((line) => normalize(line))
   const out = []
   const roleWord = '(?:petitioner|respondent|counter-petitioner|cross-petitioner|counter-respondent|cross-respondent)'
   for (let i = 0; i < lines.length; i += 1) {
     if (!/^parties(?:\s+to\s+the\s+suit)?\s*:?\s*$/i.test(lines[i])) continue
-    for (let j = i + 1; j < Math.min(lines.length, i + 12); j += 1) {
-      const clean = normalize(lines[j]).replace(/^\s*(?:\d+[.)]\s*|[-–—•]\s*)+/, '')
-      if (!clean) continue
+    let numberedList = false
+    for (let j = i + 1; j < Math.min(lines.length, i + 14); j += 1) {
+      const raw = lines[j]
+      if (!raw) {
+        if (out.length) break
+        continue
+      }
+      const numbered = /^(?:\d+[.)]\s*|[-–—•]\s*)/.test(raw)
+      if (out.length && numberedList && !numbered) break
+      const clean = raw.replace(/^\s*(?:\d+[.)]\s*|[-–—•]\s*)+/, '')
       // Stop at the end of the parties list (signature block, headings, or prose).
       if (/respectfully|submitted|state bar|attorney for|counsel for|signed|by:|phone|email|fax|@|\bpllc\b|\bllc\b|\bllp\b|law firm|law office/i.test(clean)) break
       // "Name, Role" / "Name — Role"
       const withRole = clean.match(new RegExp('^(.{2,80}?)\\s*[,—–-]\\s*(' + roleWord + '(?:\\s*(?:\\/|and|&)\\s*' + roleWord + ')?)\\s*[,.;]?\\s*$', 'i'))
       if (withRole) {
         out.push({ name: normalizeName(withRole[1]), role: normalizeRole(withRole[2]), method: 'parties-list' })
+        numberedList ||= numbered
         continue
       }
       const name = normalizeName(clean)
-      if (name && name.length > 1 && /^[A-Z]/.test(name) && name.split(/\s+/).length >= 2) {
+      if (name && name.length > 1 && /^[A-Z]/.test(name) && name.split(/\s+/).length >= 2 && name.split(/\s+/).length <= 8 && !/[,:;]/.test(name)) {
         out.push({ name, role: '', method: 'parties-list' })
+        numberedList ||= numbered
+      } else if (out.length) {
+        break
       }
     }
     break
@@ -322,9 +347,10 @@ export function extractDocumentParties(text = '', { fileName = '' } = {}) {
   const clean = sanitizeText(text)
   const parties = dedupeByName([
     ...extractMarriageParties(clean),
-    ...extractChildrenParties(clean),
+    ...extractChildrenParties(text),
     ...extractStandaloneChildren(clean),
     ...extractVsParties(clean),
+    ...extractProseParties(clean),
     ...extractLabeledParties(clean),
     ...extractPartiesList(clean),
     ...extractMultilineLabeledParties(clean)
