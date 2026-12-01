@@ -32,19 +32,64 @@ export function transformMioCloudPersistence(source){
       await step()
     }
   }`,`  async function fetchInitialData() {
-    // Start the independent workspace reads in small batches. Stop launching
-    // new work if a batch detects a transport failure.
-    const batches = [
-      [fetchMatters, fetchClients, fetchTeam],
-      [fetchCourts, fetchSettings],
-      [fetchAiDocumentSettings],
-      [fetchEvents, fetchTasks]
-    ]
-    for (const batch of batches) {
-      if (supabaseBackgroundRequestPaused(false)) break
-      await Promise.all(batch.map(load => load()))
-    }
+    if (supabaseBackgroundRequestPaused(false)) return
+    const updates = []
+    const collect = update => updates.push(update)
+    await Promise.all([
+      fetchMatters(collect), fetchClients(collect), fetchTeam(collect), fetchCourts(collect),
+      fetchSettings(collect), fetchAiDocumentSettings(collect), fetchEvents(collect), fetchTasks(collect),
+    ])
+    if (mioCloudStore.status().owner !== session?.user?.id) return
+    // Commit the loaded settings and records together instead of re-rendering
+    // the hidden workspace after every response.
+    updates.forEach(update => update())
   }`)
+ for(const name of ['Team','Clients','Matters','Courts','Settings','AiDocumentSettings','Events','Tasks']){
+   once(`  async function fetch${name}() {`,`  async function fetch${name}(commit = update => update()) {`)
+ }
+ for(const [loader, setter] of [
+   ['Team','Team'],['Clients','Clients'],['Matters','Matters'],['Courts','Courts'],['Settings','Settings'],['Events','Events'],
+ ]){
+   const start = code.indexOf(`  async function fetch${loader}(commit`)
+   const end = code.indexOf('\n  }',start)
+   const section = code.slice(start,end)
+   const result = `else set${setter}(data || [])`
+   if(section.split(result).length!==2)throw new Error(`V277 startup setter changed: ${setter}`)
+   code=code.slice(0,start)+section.replace(result,`else commit(() => set${setter}(data || []))`)+code.slice(end)
+ }
+ for(const [setter, result] of [
+   ['AiTagRules','tagRulesResult'],['DocumentFieldDefinitions','fieldDefinitionsResult'],['DocumentFieldTagRules','fieldTagRulesResult'],
+ ]){
+   once(`else set${setter}(${result}.data || [])`,`else commit(() => set${setter}(${result}.data || []))`)
+ }
+ once(`    if (taskIds.length === 0) {
+      setTasks([])
+      setTaskAssignments([])
+      setTaskComments([])
+      setTaskFiles([])
+      setTaskViews([])
+      return
+    }`,`    if (taskIds.length === 0) {
+      commit(() => {
+        setTasks([])
+        setTaskAssignments([])
+        setTaskComments([])
+        setTaskFiles([])
+        setTaskViews([])
+      })
+      return
+    }`)
+ once(`    setTasks(taskData || [])
+    if (!assignmentsResult.error) setTaskAssignments(assignmentsResult.data || [])
+    if (!commentsResult.error) setTaskComments(commentsResult.data || [])
+    if (!filesResult.error) setTaskFiles(filesResult.data || [])
+    if (!viewsResult.error) setTaskViews(viewsResult.data || [])`,`    commit(() => {
+      setTasks(taskData || [])
+      if (!assignmentsResult.error) setTaskAssignments(assignmentsResult.data || [])
+      if (!commentsResult.error) setTaskComments(commentsResult.data || [])
+      if (!filesResult.error) setTaskFiles(filesResult.data || [])
+      if (!viewsResult.error) setTaskViews(viewsResult.data || [])
+    })`)
  region('  async function loadMioCloudStateFromSupabase(userId) {','  async function saveMioStateKeyNow(key, value, options = {}) {',`  async function loadMioCloudStateFromSupabase(userId) {
     if (!userId || mioCloudStore.status().owner !== userId || mioCloudStateLoadingRef.current) return false
     mioCloudStateLoadingRef.current = true

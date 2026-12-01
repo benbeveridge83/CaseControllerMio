@@ -43,26 +43,26 @@ export default function EmailDashboard({ userId }) {
   async function refresh() {
     setLoading(true)
     try {
-      const statusData = await emailClient.status()
-      setStatus(statusData)
-      if (!(statusData.accounts || []).length) setView('configuration')
-      const results = await Promise.allSettled([
+      const [access, ...results] = await Promise.allSettled([
+        emailClient.status(),
         emailClient.folders(), emailClient.getSettings(),
         emailClient.resolutions(), emailClient.messages(),
+        supabase.from('matters').select('*, clients(first_name, last_name, email)')
+          .order('created_at', { ascending: false }),
       ])
-      const [folderData, settingsData, resolutionData, messageData] = results.map((result) => result.status === 'fulfilled' ? result.value : {})
+      if (access.status === 'rejected') throw access.reason
+      const statusData = access.value
+      setStatus(statusData)
+      if (!(statusData.accounts || []).length) setView('configuration')
+      const [folderData, settingsData, resolutionData, messageData, matterData] = results.map((result) => result.status === 'fulfilled' ? result.value : {})
       setFolders(folderData.folders || [])
       setSettings(settingsData.settings || {})
       setResolutions(resolutionData.resolutions || {})
       setMessages(messageData.messages || [])
+      setMatters(matterData.data || [])
       setWarnings(messageData.warnings || [])
       const failures = results.filter((result) => result.status === 'rejected')
       if (failures.length) setError([...new Set(failures.map((result) => result.reason.message || 'Could not load email data.'))].join(' '))
-      const { data: matterRows } = await supabase
-        .from('matters')
-        .select('*, clients(first_name, last_name, email)')
-        .order('created_at', { ascending: false })
-      setMatters(matterRows || [])
     } catch (err) {
       setError(err.message || 'Could not load the email dashboard.')
     } finally {

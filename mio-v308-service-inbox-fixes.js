@@ -23,6 +23,67 @@ export default function mioV308ServiceInboxFixes() {
         'automatic Service Inbox sign-in'
       )
 
+      code = once(
+        code,
+        "    if (serviceInboxAutoScanRef.current || !(serviceGraphConfig.clientId || '').trim()) return",
+        "    if (!mioCloudHydrationDone || serviceInboxAutoScanRef.current || !(serviceGraphConfig.clientId || '').trim()) return",
+        'start Service Inbox auto-scan after workspace hydration'
+      )
+      code = once(
+        code,
+        '  }, [page, serviceGraphConfig.clientId])',
+        '  }, [page, serviceGraphConfig.clientId, mioCloudHydrationDone])',
+        'retry Service Inbox auto-scan when hydration completes'
+      )
+
+      code = "import ServiceInboxMatterSelect from './ServiceInboxMatterSelect.jsx'\n" + code
+      code = once(
+        code,
+        '  const [collapsedServiceInboxSections, setCollapsedServiceInboxSections] = useState({})',
+        '  const [collapsedServiceInboxSections, setCollapsedServiceInboxSections] = useState({})\n  const [serviceInboxSectionPages, setServiceInboxSectionPages] = useState({})',
+        'Service Inbox page state'
+      )
+      code = once(
+        code,
+        `            <select value={row.suggested_matter_id || ''} onChange={(e) => updateServiceEmailRowMatter(row.id, e.target.value)} style={{ width: '100%' }}>
+              <option value="">Needs matter match</option>
+              {matters.map((matter) => <option key={matter.id} value={matter.id}>{formatMatterOption(matter)}</option>)}
+            </select>`,
+        `            <ServiceInboxMatterSelect matters={matters} value={row.suggested_matter_id || ''} formatMatter={formatMatterOption} onChange={value => updateServiceEmailRowMatter(row.id, value)} />`,
+        'load matter options on focus'
+      )
+      code = once(
+        code,
+        '    const collapsed = collapsedServiceInboxSections[title]',
+        `    const collapsed = collapsedServiceInboxSections[title]
+    const pageSize = 25
+    const pageCount = Math.max(1, Math.ceil(rows.length / pageSize))
+    const pageIndex = Math.min(serviceInboxSectionPages[title] || 0, pageCount - 1)
+    const displayedRows = rows.slice(pageIndex * pageSize, (pageIndex + 1) * pageSize)
+    const changeSectionPage = index => setServiceInboxSectionPages(current => ({ ...current, [title]: index }))`,
+        'Service Inbox section paging'
+      )
+      code = once(
+        code,
+        '{rows.map((row) => renderServiceEmailRow(row))}',
+        '{displayedRows.map((row) => renderServiceEmailRow(row))}',
+        'render one page of the service queue'
+      )
+      code = once(
+        code,
+        `<span style={{ color: '#64748b' }}>{rows.length} email(s)</span>`,
+        `<div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#64748b' }}>
+            {!collapsed && pageCount > 1 && <>
+              <button type="button" disabled={pageIndex === 0} onClick={() => changeSectionPage(pageIndex - 1)} aria-label={title + ' previous page'}>Previous</button>
+              <span aria-live="polite">Page {pageIndex + 1} of {pageCount}</span>
+              <button type="button" disabled={pageIndex >= pageCount - 1} onClick={() => changeSectionPage(pageIndex + 1)} aria-label={title + ' next page'}>Next</button>
+            </>}
+            <span>{rows.length} email(s)</span>
+          </div>`,
+        'Service Inbox page controls'
+      )
+      code = code.replace('Check to mark all visible emails in this section as','Check to mark all emails in this section that match the current filters as')
+
       // Tyler's ViewServiceDocuments.aspx endpoint is a link endpoint, not a PDF filename.
       // Reject it before it can be persisted as ViewServiceDocuments.aspx.pdf.
       code = once(
