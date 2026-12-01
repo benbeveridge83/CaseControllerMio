@@ -5,7 +5,8 @@ import fs from 'node:fs'
 import {chunkRows} from './cloud-chunk-fixture.js'
 fs.mkdirSync('test-results',{recursive:true})
 const browser=await chromium.launch({headless:true,executablePath:process.env.MIO_CHROMIUM_PATH})
-const id='00000000-0000-4000-8000-000000000297',email='startup-test@example.invalid'
+const checkInteraction=process.env.MIO_TEST_INBOX_INTERACTION==='1'
+const id='00000000-0000-4000-8000-000000000297',email=checkInteraction?'startup-test@beveridgelawfirm.com':'startup-test@example.invalid'
 const user={id,email,aud:'authenticated',role:'authenticated',app_metadata:{provider:'email'},user_metadata:{},identities:[],created_at:new Date().toISOString()}
 const b64=x=>Buffer.from(JSON.stringify(x)).toString('base64url'),exp=Math.floor(Date.now()/1000)+3600
 const session={access_token:`${b64({alg:'HS256',typ:'JWT'})}.${b64({sub:id,email,role:'authenticated',exp,aud:'authenticated'})}.test-signature`,refresh_token:'synthetic-test-token',expires_at:exp,expires_in:3600,token_type:'bearer',user}
@@ -17,12 +18,31 @@ async function open({loggedIn=false,legacy=false,failRead=false,large=false}={})
   const count=sizes.length>1?249:215
   for(let i=0;i<count;i++)states.set('caseMioFixture'+i,{key:'caseMioFixture'+i,raw_value:JSON.stringify(sizes[i]?'x'.repeat(sizes[i]):'fixture '+i),updated_at:'2026-09-05T00:00:00Z'})
  }
+ const fakeMatters=checkInteraction?Array.from({length:400},(_,i)=>({id:'synthetic-matter-'+i,name:'Synthetic matter '+i,case_status:'Open',clients:{first_name:'Test',last_name:String(i)}})):[]
+ const restStarts=new Map(),emailStarts=new Map()
+ if(checkInteraction){
+  const stamp='2026-09-05T00:00:00Z'
+  states.set('caseMioServiceEmailRows',{key:'caseMioServiceEmailRows',updated_at:stamp,raw_value:JSON.stringify(Array.from({length:90},(_,i)=>({
+    id:'synthetic-inbox-'+i,subject:'Synthetic filing '+i,from_name:'Synthetic sender',from_email:'sender@example.invalid',
+    mailbox_email:'service@example.invalid',source_id:'synthetic-source',status:'needs_review',action_group:'no_response',
+    received_at:stamp,suggested_matter_id:'synthetic-matter-0',body_preview:'Test message',
+  })))})
+ }
  page.on('pageerror',error=>errors.push(error.message))
  context.on('page',p=>p.on('pageerror',error=>errors.push(error.message)))
  await context.route('**/*',async route=>{
   const request=route.request(),url=new URL(request.url())
   const respond=(body,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)})
-  if(['127.0.0.1','localhost'].includes(url.hostname))return url.pathname.startsWith('/api/')?respond({connected:false,data:[]}):route.continue()
+  if(['127.0.0.1','localhost'].includes(url.hostname)){
+   if(checkInteraction&&url.pathname==='/api/email/dashboard'){
+    const action=url.searchParams.get('action')
+    emailStarts.set(action,Date.now())
+    await new Promise(resolve=>setTimeout(resolve,400))
+    if(action==='status')return respond({accounts:[{accountEmail:'startup-test@beveridgelawfirm.com'}]})
+    return respond({messages:[],folders:[],settings:{},resolutions:{}})
+   }
+   return url.pathname.startsWith('/api/')?respond({connected:false,data:[]}):route.continue()
+  }
   if(!url.hostname.endsWith('.supabase.co'))return respond({})
   if(url.pathname.includes('/auth/v1/'))return respond(url.pathname.endsWith('/user')?user:session)
   const table=url.pathname.split('/').pop()
@@ -61,6 +81,11 @@ async function open({loggedIn=false,legacy=false,failRead=false,large=false}={})
     if(large&&fields.includes('raw_value'))return respond({message:'Bulk reads are too large'},504)
     return respond(fields.includes('*')?data:data.map(row=>Object.fromEntries(fields.map(field=>[field,row[field]]))))
   }
+  if(checkInteraction&&['matters','clients','courts','setting_options','document_ai_tag_rules','calendar_events','tasks'].includes(table)){
+   if(!restStarts.has(table))restStarts.set(table,Date.now())
+   await new Promise(resolve=>setTimeout(resolve,400))
+   if(table==='matters')return respond(fakeMatters)
+  }
   if(table==='team_members'){
     const member={id:'synthetic-member',email,first_name:'Startup',last_name:'Test',is_active:true,page_access:[]}
     return respond(request.headers().accept?.includes('vnd.pgrst.object')?member:[member])
@@ -80,10 +105,54 @@ async function open({loggedIn=false,legacy=false,failRead=false,large=false}={})
   Storage.prototype.setItem=function(key,value){if(this===window.localStorage&&/^(caseMio|caseController)/.test(key)&&!/^caseMio(BackgroundLeaseV258:|SupabaseSessionV1$)/.test(key))window.__nativeAppWrites.push(key);return original.call(this,key,value)}
  },{session,loggedIn,legacy})
  await page.goto('http://127.0.0.1:4173',{waitUntil:'domcontentloaded'})
- return{context,page,errors,reads,writes,archives,states,settings}
+ return{context,page,errors,reads,writes,archives,states,settings,restStarts,emailStarts}
 }
 try{
- if(process.env.MIO_TEST_SIMULTANEOUS_TABS==='1'){
+ if(checkInteraction){
+  const f=await open({loggedIn:true,large:true})
+  const ready=page=>page.locator('[data-mio-cloud-phase="ready"]').waitFor({timeout:60000})
+  await ready(f.page)
+  const start=Date.now(),service=await f.context.newPage()
+  await service.goto('http://127.0.0.1:4173/#service_inbox')
+  await ready(service)
+  await service.getByRole('heading',{name:'Service Inbox',exact:true}).waitFor()
+  const serviceMs=Date.now()-start
+  const optionCount=await service.locator('tbody select option').count()
+  if(process.env.MIO_TEST_BASELINE!=='1'){
+   const next=service.getByRole('button',{name:/next page$/i}).first()
+   await next.waitFor()
+   const rowSelect=service.getByRole('combobox',{name:'Matched matter'}).first()
+   assert.equal(await rowSelect.locator('option').count(),2)
+   await rowSelect.focus()
+   assert.equal(await rowSelect.locator('option').count(),401)
+   await rowSelect.selectOption('synthetic-matter-399')
+   await rowSelect.blur()
+   assert.equal(await rowSelect.inputValue(),'synthetic-matter-399')
+   assert.equal(await rowSelect.locator('option').count(),2)
+   const clickStart=Date.now()
+   await next.click()
+   await service.getByText('Page 2 of 4',{exact:true}).waitFor()
+   console.log(JSON.stringify({test:'Service Inbox queue paging',clickMs:Date.now()-clickStart,optionCount}))
+   await service.getByRole('button',{name:/previous page$/i}).first().click()
+   assert.equal(await rowSelect.inputValue(),'synthetic-matter-399')
+  }
+  const emailStart=Date.now(),dashboard=await f.context.newPage()
+  await dashboard.goto('http://127.0.0.1:4173/#email')
+  await dashboard.getByRole('heading',{name:'Email Dashboard',exact:true}).waitFor({timeout:60000})
+  await dashboard.getByRole('button',{name:'Refresh emails',exact:true}).waitFor()
+  await dashboard.waitForFunction(()=>!document.querySelector('.mio-email-loading'))
+  const restSpread=Math.max(...f.restStarts.values())-Math.min(...f.restStarts.values())
+  const emailSpread=Math.max(...f.emailStarts.values())-Math.min(...f.emailStarts.values())
+  assert.equal(f.restStarts.size,7)
+  assert.equal(f.emailStarts.size,5)
+  if(process.env.MIO_TEST_BASELINE!=='1'){
+   assert.ok(restSpread<390,'workspace queries still start in separate waves')
+   assert.ok(emailSpread<390,'email queries still wait for an independent request')
+  }
+  assert.deepEqual(f.errors,[])
+  console.log(JSON.stringify({test:'Service Inbox and Email Dashboard',serviceMs,emailMs:Date.now()-emailStart,optionCount,restSpread,emailSpread}))
+  await f.context.close()
+ }else if(process.env.MIO_TEST_SIMULTANEOUS_TABS==='1'){
   const start=Date.now(),f=await open({loggedIn:true,large:true})
   const extras=await Promise.all(Array.from({length:5},()=>f.context.newPage()))
   await Promise.all(extras.map(page=>page.goto('http://127.0.0.1:4173/#matters',{waitUntil:'domcontentloaded'})))
