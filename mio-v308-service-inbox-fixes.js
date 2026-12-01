@@ -84,6 +84,89 @@ export default function mioV308ServiceInboxFixes() {
       )
       code = code.replace('Check to mark all visible emails in this section as','Check to mark all emails in this section that match the current filters as')
 
+      code = "import { prepareServiceReviewRows } from './mioServiceReviewPreparation.js'\n" + code
+      code = once(
+        code,
+        '  const [showAcceptedExtractionWindow, setShowAcceptedExtractionWindow] = useState(false)',
+        `  const [showAcceptedExtractionWindow, setShowAcceptedExtractionWindow] = useState(false)
+  const [serviceReviewPreparing, setServiceReviewPreparing] = useState(false)
+  const serviceReviewPreparationRef = useRef(0)
+  useEffect(() => {
+    if (page === 'service_inbox') return
+    serviceReviewPreparationRef.current++
+    if (serviceReviewPreparing) {
+      setServiceReviewPreparing(false)
+      setShowAcceptedExtractionWindow(false)
+    }
+  }, [page, serviceReviewPreparing])`,
+        'review window preparation state'
+      )
+      code = once(
+        code,
+        `  function hydrateServiceReviewRow(row = {}) {
+    const inferredMatterId = row.suggested_matter_id || inferServiceEmailMatter({ subject: row.subject || '', bodyPreview: row.body_preview || row.bodyPreview || '', body: { content: row.extracted_text || row.pdf_text || '' } })
+    const workingTags = normalizeServiceFilingTags(filingTagsRef.current)`,
+        `  function hydrateServiceReviewRow(row = {}, workingTags = normalizeServiceFilingTags(filingTagsRef.current)) {
+    const inferredMatterId = row.suggested_matter_id || inferServiceEmailMatter({ subject: row.subject || '', bodyPreview: row.body_preview || row.bodyPreview || '', body: { content: row.extracted_text || row.pdf_text || '' } })`,
+        'reuse the same tag library during preparation'
+      )
+      code = once(
+        code,
+        "  function openAcceptedExtractionReview(actionGroup = 'accepted') {",
+        "  async function openAcceptedExtractionReview(actionGroup = 'accepted') {",
+        'prepare review rows asynchronously'
+      )
+      code = once(
+        code,
+        `    const hydratedById = new Map(rows.map((row) => [row.id, hydrateServiceReviewRow(row)]))
+    setServiceEmailRows((current) => current.map((row) => hydratedById.get(row.id) || row))
+    setServiceInboxPhase(normalized)
+    setShowAcceptedExtractionWindow(true)
+    setShowSavedFilingReviewRows(false)
+    setSelectedFilingReviewRowId(rows[0]?.id || '')
+    setSelectedPdfPreviewName(rows[0]?.suggested_document_name || rows[0]?.subject || '')
+    if (rows[0]) previewNoticeServiceRow(rows[0])`,
+        `    const request = ++serviceReviewPreparationRef.current
+    const isCurrent = () => serviceReviewPreparationRef.current === request
+    setServiceInboxPhase(normalized)
+    setServiceReviewPreparing(true)
+    setShowAcceptedExtractionWindow(true)
+    setShowSavedFilingReviewRows(false)
+    setSelectedFilingReviewRowId(rows[0].id)
+    setSelectedPdfPreviewName(rows[0].suggested_document_name || rows[0].subject || '')
+    setSelectedPdfPreviewUrl('')
+    try {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      if (!isCurrent()) return
+      const workingTags = normalizeServiceFilingTags(filingTagsRef.current)
+      const prepared = await prepareServiceReviewRows(rows, row => hydrateServiceReviewRow(row, workingTags), isCurrent)
+      if (!prepared || !isCurrent()) return
+      setServiceEmailRows(current => current.map(row => {
+        const item = prepared.get(row.id)
+        return item?.source === row ? item.result : row
+      }))
+      setServiceReviewPreparing(false)
+      if (isCurrent()) void previewNoticeServiceRow(rows[0])
+    } catch (error) {
+      if (!isCurrent()) return
+      setServiceReviewPreparing(false)
+      setShowAcceptedExtractionWindow(false)
+      setServiceEmailScanNote('Could not prepare the review window: ' + (error.message || error))
+    }`,
+        'paint the review window before preparing the queue'
+      )
+      code = once(
+        code,
+        '  function renderAcceptedExtractionWindow() {',
+        `  function renderAcceptedExtractionWindow() {
+    if (serviceReviewPreparing) return <Modal title={serviceInboxPhase === 'notification_service' ? 'Notification of Service review' : 'Accepted e-filed document review'} wide onClose={() => {
+      serviceReviewPreparationRef.current++
+      setServiceReviewPreparing(false)
+      setShowAcceptedExtractionWindow(false)
+    }}><p role="status">Preparing emails for review…</p></Modal>`,
+        'show review progress immediately'
+      )
+
       // Tyler's ViewServiceDocuments.aspx endpoint is a link endpoint, not a PDF filename.
       // Reject it before it can be persisted as ViewServiceDocuments.aspx.pdf.
       code = once(

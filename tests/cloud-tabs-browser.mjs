@@ -6,11 +6,12 @@ import {chunkRows} from './cloud-chunk-fixture.js'
 fs.mkdirSync('test-results',{recursive:true})
 const browser=await chromium.launch({headless:true,executablePath:process.env.MIO_CHROMIUM_PATH})
 const checkInteraction=process.env.MIO_TEST_INBOX_INTERACTION==='1'
+const checkDeferredData=process.env.MIO_TEST_DEFERRED_DATA==='1'
 const id='00000000-0000-4000-8000-000000000297',email=checkInteraction?'startup-test@beveridgelawfirm.com':'startup-test@example.invalid'
 const user={id,email,aud:'authenticated',role:'authenticated',app_metadata:{provider:'email'},user_metadata:{},identities:[],created_at:new Date().toISOString()}
 const b64=x=>Buffer.from(JSON.stringify(x)).toString('base64url'),exp=Math.floor(Date.now()/1000)+3600
 const session={access_token:`${b64({alg:'HS256',typ:'JWT'})}.${b64({sub:id,email,role:'authenticated',exp,aud:'authenticated'})}.test-signature`,refresh_token:'synthetic-test-token',expires_at:exp,expires_in:3600,token_type:'bearer',user}
-async function open({loggedIn=false,legacy=false,failRead=false,large=false}={}){
+async function open({loggedIn=false,legacy=false,failRead=false,large=false,initialHash=''}={}){
  const context=await browser.newContext({viewport:{width:1440,height:960}}),page=await context.newPage()
  const errors=[],reads=[],writes=[],archives=[],settings={failRead},states=new Map([['caseMioSnapshotGraphShowInvoicesV259',{key:'caseMioSnapshotGraphShowInvoicesV259',raw_value:'true',updated_at:'2026-09-05T00:00:00Z'}]])
  if(large){
@@ -18,14 +19,27 @@ async function open({loggedIn=false,legacy=false,failRead=false,large=false}={})
   const count=sizes.length>1?249:215
   for(let i=0;i<count;i++)states.set('caseMioFixture'+i,{key:'caseMioFixture'+i,raw_value:JSON.stringify(sizes[i]?'x'.repeat(sizes[i]):'fixture '+i),updated_at:'2026-09-05T00:00:00Z'})
  }
- const fakeMatters=checkInteraction?Array.from({length:400},(_,i)=>({id:'synthetic-matter-'+i,name:'Synthetic matter '+i,case_status:'Open',clients:{first_name:'Test',last_name:String(i)}})):[]
+ const fakeMatters=checkInteraction?Array.from({length:400},(_,i)=>({id:'synthetic-matter-'+i,name:'Synthetic matter '+i,case_status:'Open',clients:{first_name:'Test',last_name:String(i)}})):checkDeferredData?[{id:'synthetic-matter',name:'Archive matter',case_status:'Open',clients:{first_name:'Test',last_name:'Client'}}]:[]
  const restStarts=new Map(),emailStarts=new Map()
+ let clioReads=0
  if(checkInteraction){
   const stamp='2026-09-05T00:00:00Z'
   states.set('caseMioServiceEmailRows',{key:'caseMioServiceEmailRows',updated_at:stamp,raw_value:JSON.stringify(Array.from({length:90},(_,i)=>({
     id:'synthetic-inbox-'+i,subject:'Synthetic filing '+i,from_name:'Synthetic sender',from_email:'sender@example.invalid',
     mailbox_email:'service@example.invalid',source_id:'synthetic-source',status:'needs_review',action_group:'no_response',
     received_at:stamp,suggested_matter_id:'synthetic-matter-0',body_preview:'Test message',
+  })))})
+ }
+ if(checkDeferredData){
+  const stamp='2026-09-05T00:00:00Z'
+  states.set('caseMioBillingEntries',{key:'caseMioBillingEntries',updated_at:stamp,raw_value:JSON.stringify(Array.from({length:120},(_,i)=>({
+    id:'synthetic-billing-'+i,date:'2026-09-05',entry_type:'time',description:'Synthetic billing entry '+i,
+    billing_time:'1',rate:100,amount:100,
+  })))})
+  states.set('caseMioServiceEmailRows',{key:'caseMioServiceEmailRows',updated_at:stamp,raw_value:JSON.stringify(Array.from({length:90},(_,i)=>({
+    id:'synthetic-inbox-'+i,subject:'Synthetic accepted filing '+i,from_name:'Synthetic sender',
+    mailbox_email:'service@example.invalid',source_id:'synthetic-source',status:'needs_review',action_group:'accepted',
+    category_checked:'accepted',received_at:stamp,body_preview:'Test accepted filing',extracted_pdf_name:'test.pdf',
   })))})
  }
  page.on('pageerror',error=>errors.push(error.message))
@@ -86,6 +100,12 @@ async function open({loggedIn=false,legacy=false,failRead=false,large=false}={})
    await new Promise(resolve=>setTimeout(resolve,400))
    if(table==='matters')return respond(fakeMatters)
   }
+  if(checkDeferredData&&table==='matters')return respond(fakeMatters)
+  if(checkDeferredData&&table==='clio_financial_history'){
+   clioReads++
+   await new Promise(resolve=>setTimeout(resolve,300))
+   return respond([{id:'synthetic-history-row',matter_id:'synthetic-matter',date:'2020-01-01',report_kind:'trust_transactions',description:'Synthetic imported trust row',amount:100,balance:100}])
+  }
   if(table==='team_members'){
     const member={id:'synthetic-member',email,first_name:'Startup',last_name:'Test',is_active:true,page_access:[]}
     return respond(request.headers().accept?.includes('vnd.pgrst.object')?member:[member])
@@ -104,11 +124,63 @@ async function open({loggedIn=false,legacy=false,failRead=false,large=false}={})
   const original=Storage.prototype.setItem
   Storage.prototype.setItem=function(key,value){if(this===window.localStorage&&/^(caseMio|caseController)/.test(key)&&!/^caseMio(BackgroundLeaseV258:|SupabaseSessionV1$)/.test(key))window.__nativeAppWrites.push(key);return original.call(this,key,value)}
  },{session,loggedIn,legacy})
- await page.goto('http://127.0.0.1:4173',{waitUntil:'domcontentloaded'})
- return{context,page,errors,reads,writes,archives,states,settings,restStarts,emailStarts}
+ await page.goto('http://127.0.0.1:4173/'+initialHash,{waitUntil:'domcontentloaded'})
+ return{context,page,errors,reads,writes,archives,states,settings,restStarts,emailStarts,getClioReads:()=>clioReads}
 }
 try{
- if(checkInteraction){
+ if(checkDeferredData){
+  const start=Date.now(),f=await open({loggedIn:true,large:true,initialHash:'#billing'})
+  const ready=page=>page.locator('[data-mio-cloud-phase="ready"]').waitFor({timeout:60000})
+  await ready(f.page)
+  await f.page.getByText('Page 1 of 3 · 120 entries',{exact:true}).waitFor()
+  const billingMs=Date.now()-start
+  const billingTable=f.page.getByRole('table').filter({has:f.page.getByRole('columnheader',{name:'Description',exact:true})}).first()
+  assert.equal(await billingTable.locator('tbody tr').count(),51)
+  await billingTable.getByText('$12000.00',{exact:true}).waitFor()
+  await f.page.getByRole('button',{name:'Next',exact:true}).click()
+  await f.page.getByText('Page 2 of 3 · 120 entries',{exact:true}).waitFor()
+  const workflowStart=Date.now()
+  const [workflowPage]=await Promise.all([
+   f.context.waitForEvent('page'),
+   f.page.evaluate(()=>{window.open(location.origin+'/#workflow','_blank','noopener,noreferrer')}),
+  ])
+  await ready(workflowPage)
+  await workflowPage.getByRole('heading',{name:'Workflow',exact:true}).waitFor()
+  const workflowMs=Date.now()-workflowStart
+  assert.equal(f.getClioReads(),0)
+  await f.page.getByRole('button',{name:'Clio Historical Import',exact:true}).click()
+  await f.page.getByText('Historical archive rows: 1 (1 matched to matters)',{exact:true}).waitFor()
+  assert.equal(f.getClioReads(),1)
+  await f.page.getByRole('button',{name:'Firm Billing',exact:true}).click()
+  await f.page.getByRole('button',{name:'Clio Historical Import',exact:true}).click()
+  assert.equal(f.getClioReads(),1,'reopening archive should reuse the loaded rows')
+  const accountingPage=await f.context.newPage()
+  await accountingPage.goto('http://127.0.0.1:4173/#matter_dashboard:synthetic-matter?tab=accounting')
+  await ready(accountingPage)
+  await accountingPage.getByRole('heading',{name:'Matter accounting - trust and operating payments',exact:true}).waitFor()
+  await accountingPage.getByRole('button',{name:'+ Record funds in',exact:true}).waitFor()
+  await accountingPage.getByText('Synthetic imported trust row').first().waitFor()
+  assert.equal(f.getClioReads(),2)
+  const inbox=await f.context.newPage()
+  await inbox.goto('http://127.0.0.1:4173/#service_inbox?phase=accepted')
+  await ready(inbox)
+  await inbox.getByRole('heading',{name:'Service Inbox',exact:true}).waitFor()
+  await inbox.evaluate(()=>{
+   window.__reviewPreparationPainted=false
+   new MutationObserver(()=>{
+    if(document.body.textContent.includes('Preparing emails for review…'))window.__reviewPreparationPainted=true
+   }).observe(document.body,{subtree:true,childList:true})
+  })
+  const reviewStart=Date.now()
+  await inbox.getByRole('button',{name:/open.*review window|open review window/i}).click()
+  await inbox.getByRole('heading',{name:'Accepted e-filed document review',exact:true}).waitFor()
+  const reviewMs=Date.now()-reviewStart
+  assert.equal(await inbox.evaluate(()=>window.__reviewPreparationPainted),true)
+  await inbox.getByLabel('Filed by party').waitFor()
+  assert.deepEqual(f.errors,[])
+  console.log(JSON.stringify({test:'Billing, Workflow, Clio archive, and Service Inbox review',billingMs,workflowMs,reviewMs,clioReads:f.getClioReads()}))
+  await f.context.close()
+ }else if(checkInteraction){
   const f=await open({loggedIn:true,large:true})
   const ready=page=>page.locator('[data-mio-cloud-phase="ready"]').waitFor({timeout:60000})
   await ready(f.page)

@@ -218,6 +218,94 @@ export default function financeReview(){return {name:'mio-v314-finance-review',e
       <div style={{display:'flex',alignItems:'center',gap:12,margin:'12px 0'}}><button type="button" className="btnPrimary" disabled={bulkBillingBusy} onClick={()=>replenishSelectedMatters(matters.filter(m=>m.is_active!==false).map(m=>m.id))}>Review All Low Trust Matters</button><button type="button" onClick={()=>setReplenishmentSettingsOpen(current=>!current)}>{replenishmentSettingsOpen?'Hide Replenishment Settings':'Replenishment Settings'}</button><small>Standalone; not connected to weekly billing.</small></div>\n      {replenishmentSettingsOpen&&<MioReplenishmentMatterSettings matters={matters}/>}
       <section className="card" style={{ padding: 0`,'bulk audit')
  })
+ code=once(code,'  const [clioHistoricalFinancialArchive, setClioHistoricalFinancialArchive] = useState([])',`  const [clioHistoricalFinancialArchive, setClioHistoricalFinancialArchive] = useState([])
+  const [clioArchiveStatus, setClioArchiveStatus] = useState('idle')
+  const clioArchiveLoadRef = useRef(null)
+  const [firmBillingPage, setFirmBillingPage] = useState(0)`,'deferred Clio archive and Firm Billing paging state')
+ code=once(code,`  useEffect(() => {
+    if (session?.user?.id) loadClioHistoricalFinancialArchive()
+    else setClioHistoricalFinancialArchive([])
+  }, [session?.user?.id])`,`  useEffect(() => {
+    if (!session?.user?.id || !userAccessChecked || clioArchiveStatus !== 'idle') return
+    const historicalBilling = page === 'billing' && billingTab === 'historical_migration' && canOpenPage('billing')
+    const historicalLedger = page === 'tasks' && selectedTemplateMatterId && canOpenPage('tasks') && (
+      clientDashboardTab === 'accounting' ||
+      (clientDashboardTab === 'finances' && ['trust', 'clio_history'].includes(clientFinanceView))
+    )
+    if (historicalBilling || historicalLedger) void loadClioHistoricalFinancialArchive()
+  }, [page, billingTab, clientDashboardTab, clientFinanceView, selectedTemplateMatterId, session?.user?.id, userAccessChecked, clioArchiveStatus])`,'load archive only in historical views')
+ code=editFunction(code,'loadClioHistoricalFinancialArchive',part=>{
+   part=once(part,`    if (!session?.user?.id) return
+    let data
+    try {
+      data = await loadAllSupabasePages`,`    const owner = session?.user?.id
+    if (!owner || mioCloudStore.status().owner !== owner) return
+    if (clioArchiveLoadRef.current) return clioArchiveLoadRef.current
+    setClioArchiveStatus('loading')
+    const promise = (async () => {
+      try {
+      const data = await loadAllSupabasePages`,'deduplicate archive reads')
+   part=once(part,`    } catch (error) {
+      if (!/does not exist|schema cache/i.test(error.message || '')) console.error('Clio historical archive load failed:', error)
+      return
+    }
+    setClioHistoricalFinancialArchive(Array.isArray(data) ? data : [])
+  }`,`        if (mioCloudStore.status().owner === owner) {
+          setClioHistoricalFinancialArchive(Array.isArray(data) ? data : [])
+          setClioArchiveStatus('ready')
+        }
+      } catch (error) {
+        if (!/does not exist|schema cache/i.test(error.message || '')) console.error('Clio historical archive load failed:', error)
+        if (mioCloudStore.status().owner === owner) setClioArchiveStatus('error')
+      }
+    })()
+    clioArchiveLoadRef.current = promise
+    try { await promise }
+    finally { clioArchiveLoadRef.current = null }
+  }
+
+  function renderClioArchiveStatus() {
+    if (clioArchiveStatus === 'ready') return null
+    if (clioArchiveStatus === 'error') return <div role="status">Clio history could not be loaded. <button type="button" onClick={() => void loadClioHistoricalFinancialArchive()}>Retry Clio history</button></div>
+    return <p role="status">Loading Clio history…</p>
+  }`,'report history availability')
+   return once(part,`      const data = await loadAllSupabasePages(() => supabase
+        .from('clio_financial_history')
+        .select('id,user_id,source,source_file,report_kind,source_row_number,matter_id,matter_name,client_name,clio_matter_number,date,invoice_number,amount,balance,description,imported_at')
+        .eq('user_id', session.user.id)
+        .order('date', { ascending: false, nullsFirst: false })
+        .order('id', { ascending: true }))`,`        const data = await loadAllSupabasePages(() => supabase
+          .from('clio_financial_history')
+          .select('id,user_id,source,source_file,report_kind,source_row_number,matter_id,matter_name,client_name,clio_matter_number,date,invoice_number,amount,balance,description,imported_at')
+          .eq('user_id', owner)
+          .order('date', { ascending: false, nullsFirst: false })
+          .order('id', { ascending: true }))`,'read the active account archive')
+ })
+ code=once(code,'  function renderClientFinanceClioHistory(matter) {',`  function renderClientFinanceClioHistory(matter) {
+    if (clioArchiveStatus !== 'ready') return renderClioArchiveStatus()`,'show Clio history loading before rows')
+ code=editFunction(code,'renderClientFinanceTrustLedger',part=>{
+   part=once(part,"      </form>}\n      <div style={{ overflowX: 'auto', marginTop: 12 }}>", "      </form>}\n      {renderClioArchiveStatus()}\n      <div style={{ overflowX: 'auto', marginTop: 12 }}>",'show archive status beside current balances')
+   return once(part,'{!rows.length && <tr>',"{clioArchiveStatus === 'ready' && !rows.length && <tr>",'avoid empty history before archive is ready')
+ })
+ code=once(code,'        <div><strong>Historical archive rows:</strong> {clioHistoricalFinancialArchive.length} ({archiveMatched} matched to matters)</div>',`        {clioArchiveStatus === 'ready' ? <div><strong>Historical archive rows:</strong> {clioHistoricalFinancialArchive.length} ({archiveMatched} matched to matters)</div> : renderClioArchiveStatus()}`,'avoid showing zero archive rows while loading')
+ code=once(code,'    const entries = billingEntriesForFilters()\n    const tabButtonStyle',`    const entries = billingTab === 'firm_billing' ? billingEntriesForFilters() : []
+    const tabButtonStyle`,'filter billing rows only for Firm Billing')
+ code=once(code,'            {renderBillingEntryTable(entries)}','            {renderBillingEntryTable(entries, true, true, true, true)}','page Firm Billing rows')
+ code=editFunction(code,'renderBillingEntryTable',part=>{
+   part=once(part,'  function renderBillingEntryTable(entries, allowDelete = true, sortable = true, editable = true) {','  function renderBillingEntryTable(entries, allowDelete = true, sortable = true, editable = true, paged = false) {','opt-in Billing paging')
+   part=once(part,'    const totals = billingTotals(entries)',`    const totals = billingTotals(entries)
+    const pageSize = 50
+    const pageCount = Math.max(1, Math.ceil(shownEntries.length / pageSize))
+    const pageIndex = Math.min(firmBillingPage, pageCount - 1)
+    const visibleEntries = paged ? shownEntries.slice(pageIndex * pageSize, (pageIndex + 1) * pageSize) : shownEntries`,'keep totals across all filtered rows')
+   part=once(part,'            {shownEntries.map((entry) => {','            {visibleEntries.map((entry) => {','render the current Billing page')
+   return once(part,'        <table border="1" cellPadding="6"',`        {paged && pageCount > 1 && <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: 8 }}>
+          <button type="button" disabled={pageIndex === 0} onClick={() => setFirmBillingPage(pageIndex - 1)}>Previous</button>
+          <span aria-live="polite">Page {pageIndex + 1} of {pageCount} · {shownEntries.length} entries</span>
+          <button type="button" disabled={pageIndex === pageCount - 1} onClick={() => setFirmBillingPage(pageIndex + 1)}>Next</button>
+        </div>}
+        <table border="1" cellPadding="6"`,'Billing page controls')
+ })
  code=editFunction(code,'loadLawPayWorkspace',part=>{
    part=once(part,"runSupabaseRequestWithAuthRetry(() => supabase.from('lawpay_payment_requests').select('*').order('created_at', { ascending: false }).limit(100), 'LawPay requests load')","loadAllSupabasePages(()=>supabase.from('lawpay_payment_requests').select('*').order('created_at',{ascending:false}).order('id',{ascending:true})).then(data=>({data}))",'all requests')
    part=once(part,"runSupabaseRequestWithAuthRetry(() => supabase.from('lawpay_transactions').select('*').order('occurred_at', { ascending: false }).limit(200), 'LawPay transactions load')","loadAllSupabasePages(()=>supabase.from('lawpay_transactions').select('*').order('occurred_at',{ascending:false}).order('id',{ascending:true})).then(data=>({data}))",'all transactions')
