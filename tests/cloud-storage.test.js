@@ -95,6 +95,22 @@ test('transform disables legacy persistence, dangerous clearing, and snapshot ov
  assert.equal(out.includes("from('case_mio_user_state').upsert"),false)
  assert.throws(()=>transformMioCloudPersistence('different app'))
 })
+test('refreshing trust from another tab adopts the ledger without writing it back',async()=>{
+ const key='caseMioTrustTransactions',f=fixture({},[row(key,'[]')])
+ await f.store.prepare('a');f.store.activate()
+ const ledger='[{"amount": 735.84, "direction": "out"}]'
+ f.rows.set('a|'+key,{...row(key,ledger),updated_at:'new'})
+ const refreshed=await f.store.refreshKey(key)
+ assert.deepEqual(JSON.parse(refreshed),[{amount:735.84,direction:'out'}])
+ assert.equal(f.store.storage.getItem(key),refreshed)
+ assert.equal(await f.store.checkRemoteChanges(),false)
+ f.store.stage(key,JSON.stringify(JSON.parse(refreshed)))
+ assert.equal(f.store.status().pending,0)
+ assert.equal(f.writes.length,0)
+ f.store.stage(key,'[{"id":"pending"}]')
+ assert.equal(await f.store.refreshKey(key),undefined)
+ assert.equal(f.store.storage.getItem(key),'[{"id":"pending"}]')
+})
 test('remote change detection never replaces pending work and detects deletions',async()=>{
  const f=fixture({},[row('caseMioTest','original')]);await f.store.prepare('a');f.store.activate()
  assert.equal(await f.store.checkRemoteChanges(),false)
