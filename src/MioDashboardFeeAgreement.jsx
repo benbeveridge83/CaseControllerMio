@@ -59,9 +59,9 @@ export default function MioDashboardFeeAgreement({ matter, mioPnc, supabase }) {
         {stage === 'engage' && <button type="button" onClick={() => mioPnc.open(matter, 'agreement')}>Open full editor</button>}
       </div>
 
-      {!stage && <p style={{ color: '#64748b' }}>This matter is not in a new-client intake stage, so there is no e-signature workflow to manage here.</p>}
+      {!stage && !sig.id && <p style={{ color: '#64748b' }}>No fee agreement is on file for this matter.</p>}
 
-      {stage && !w && (
+      {!w && (
         <div style={{ marginBottom: 14 }}>
           <p style={{ color: '#64748b' }}>The fee agreement workflow is not loaded for this matter yet.</p>
           <button type="button" disabled={mioPnc.loading} onClick={() => mioPnc.load().catch((e) => window.alert(e.message))}>
@@ -70,7 +70,7 @@ export default function MioDashboardFeeAgreement({ matter, mioPnc, supabase }) {
         </div>
       )}
 
-      {stage && w && (
+      {w && (stage || sig.id) && (
         <>
           <section aria-label="Fee agreement status" style={{ border: '1px solid #e0e6ed', borderRadius: 6, padding: 12, background: 'white', marginBottom: 14 }}>
             <h4 style={{ marginTop: 0 }}>Status</h4>
@@ -85,7 +85,7 @@ export default function MioDashboardFeeAgreement({ matter, mioPnc, supabase }) {
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             {(!sig.id || (sig.provider === 'mio' && status === 'awaiting_signature' && !sig.sent_at)) && stage === 'engage' && <button type="button" onClick={sendAgreement}>Send for signature</button>}
             {!sig.id && stage === 'consult' && <span style={{ color: '#64748b' }}>Move the matter to "Consult- Need to Client" before sending the fee agreement.</span>}
-            {sig.provider === 'mio' && sig.sent_at && status === 'awaiting_signature' && <button type="button" onClick={resendAgreement}>Resend reminder</button>}
+            {stage === 'engage' && sig.provider === 'mio' && sig.sent_at && status === 'awaiting_signature' && <button type="button" onClick={resendAgreement}>Resend reminder</button>}
             {status === 'signed' && <button type="button" onClick={downloadAgreement}>Download signed PDF</button>}
             <button type="button" onClick={printAgreement}>Print agreement</button>
             <button type="button" onClick={() => report(mioPnc.run('refresh', { matter_id: matter.id }).then(() => window.alert('Status refreshed.')))}>Refresh status</button>
