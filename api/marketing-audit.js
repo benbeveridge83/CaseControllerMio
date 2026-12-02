@@ -1,4 +1,5 @@
 import { answerMarketingQuestion, gatherMarketingEvidence, validateMarketingMessages } from '../lib/marketing-agent.js'
+import { extractPartiesWithAi, sanitizeDocuments } from '../lib/party-extraction.js'
 
 export const config = { maxDuration: 120 }
 
@@ -60,6 +61,19 @@ export default async function handler(req, res) {
   if (req.method !== 'POST') return json(res, 405, { ok: false, error: 'Use POST.' })
   try {
     await requireFirmUser(req)
+    if (req.body?.action === 'party_extraction') {
+      const extractorVersion = 'party-v2'
+      if (!process.env.OPENAI_API_KEY) return json(res, 503, { ok: false, extractorVersion, aiConfigured: false, error: 'AI extraction is not configured.' })
+      const documents = sanitizeDocuments(req.body?.documents)
+      const inputDocs = documents.length
+      const inputChars = documents.reduce((sum, doc) => sum + doc.text.length, 0)
+      if (!inputDocs) return json(res, 422, { ok: false, extractorVersion, aiConfigured: true, inputDocs, inputChars, error: 'AI received no readable document text.' })
+      const { parties, error, rawLen, rawCount, providerStatus, finishReason, providerHttpStatus } = await extractPartiesWithAi(documents)
+      const diagnostic = { extractorVersion, aiConfigured: true, inputDocs, inputChars, rawLen: rawLen || 0, rawCount: rawCount || 0, providerStatus: providerStatus || '', finishReason: finishReason || '', providerHttpStatus: providerHttpStatus || 0 }
+      if (error) return json(res, 502, { ok: false, ...diagnostic, error })
+      if (!parties.length) return json(res, 502, { ok: false, ...diagnostic, error: 'AI returned no parties.' })
+      return json(res, 200, { ok: true, ...diagnostic, parties })
+    }
     const action = req.body?.action || 'audit'
     if (['context', 'chat'].includes(action)) {
       if (req.body?.scope && req.body.scope !== 'marketing') return json(res, 400, { ok: false, error: 'Ask Mio currently supports the marketing page.' })

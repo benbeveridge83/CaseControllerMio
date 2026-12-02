@@ -107,6 +107,13 @@ export function transformMioCloudPersistence(source){
       return false
     }
     return mioCloudStore.saveNow(key, value, options)
+  }
+  async function saveMioStateBatchNow(entries = [], options = {}) {
+    if (!session?.user?.id || mioCloudStore.status().owner !== session.user.id) {
+      if (options.throwOnError) throw new Error('Sign in before saving. No changes were written.')
+      return false
+    }
+    return mioCloudStore.saveBatchNow(entries, options)
   }`)
  region('  function saveMioStateKey(key, value) {','  function normalizeTagLibrarySnapshot(value = []) {',`  function saveMioStateKey(key, value) {
     if (!session?.user?.id || mioCloudStore.status().owner !== session.user.id || !mioCloudStateLoadedRef.current || mioCloudStateSkipSaveRef.current) return
