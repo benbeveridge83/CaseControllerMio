@@ -78,12 +78,33 @@ export function useMioPnc({session,enabled,matters,clients,refreshMatters,refres
   return done
  }
 
- return {rows,modal,setModal,error,loading,defaults,run,load,create,saveSettings,sendMessage,clients,matters,intakeTemplates,openNew:()=>setModal({new:true,key:crypto.randomUUID()}),open,supabase,emailConnection,ensureEmailReady,emailAccount}
+ async function sendSigningEmail(matterId,{recipient,reminder=false}={}){
+  const link=await api('signature_link',{matter_id:matterId})
+  if(recipient&&link.recipient.toLowerCase()!==recipient.trim().toLowerCase())throw Error('The agreement was prepared for '+link.recipient+'. To change the signer, void the pending agreement and prepare it again.')
+  await ensureEmailReady({interactive:true,matterId})
+  const text=link.message+'\n\nReview and sign your fee agreement:\n'+link.url
+  try{
+   await latest.current.graphFetch('/me/sendMail',{method:'POST',allowInteractive:false,maxRetries:0,body:JSON.stringify({
+    message:{subject:reminder?'Reminder: '+link.subject:link.subject,body:{contentType:'HTML',content:emailHtml(text)},
+      toRecipients:[{emailAddress:{address:link.recipient}}]},saveToSentItems:true
+   })})
+  }catch(e){throw Error('Microsoft did not confirm delivery. Check Sent Items before retrying. The signing link is ready to copy. '+e.message)}
+  try{return await run('signature_email_sent',{matter_id:matterId,id:link.id})}
+  catch(e){throw Error('Microsoft accepted the signing email, but Mio could not record delivery. Check Sent Items before retrying. '+e.message)}
+ }
+
+ async function copySigningLink(matterId){
+  const link=await api('signature_link',{matter_id:matterId})
+  try{await navigator.clipboard.writeText(link.url)}catch{window.prompt('Copy the signing link for '+link.recipient,link.url)}
+  return link.recipient
+ }
+
+ return {rows,modal,setModal,error,loading,defaults,run,load,create,saveSettings,sendMessage,sendSigningEmail,copySigningLink,clients,matters,intakeTemplates,openNew:()=>setModal({new:true,key:crypto.randomUUID()}),open,supabase,emailConnection,ensureEmailReady,emailAccount}
 }
 function meetingInfo(c,zoomUrl){const type=c.meeting_type||'in_person',firmPhone=c.firm_phone||'281-407-0961',firmAddress=c.firm_address||'Beveridge Law Firm PLLC, 1600 East Highway 6, Suite 225, Alvin, Texas 77511',link=(zoomUrl||c.location||'').trim();if(type==='phone')return {line:'I will be calling from '+firmPhone+'.',where:firmPhone};if(type==='zoom')return {line:link?'Join via Zoom: '+link:'Join via Zoom.',where:link};return {line:'In person at '+firmAddress+'.',where:firmAddress}}
 function values(w,m){const c=w.config||{},s=w.state||{},v={client_name:[m?.clients?.first_name,m?.clients?.last_name].filter(Boolean).join(' ')||m?.name,consult_fee:money(c.consult_fee),retainer:money(c.retainer),payment_link:s[pncStage(m)==='consult'?'consult_request':'retainer_request']?.url||'',signature_link:s.signature?.url||'',intake_link:s.intake?.url||'',consultation_date:c.consultation_start?c.consultation_start.replace('T',' ')+' ('+(c.time_zone||'America/Chicago')+')':'',location:c.location||'',meeting_type:c.meeting_type||'in_person',meeting_line:meetingInfo(c,s.zoom_meeting?.join_url).line};v.intake_section=c.include_intake?templateText(c.intake_body,v):'';v.consultation_section=c.include_date?templateText(c.consultation_body,v):'';return v}
 function emailParts(text){return String(text||'').replace(/\n{3,}/g,'\n\n').split(/(https:\/\/[^\s<>]+)/g)}
-function linkTitle(url){return /secure\.(lawpay|affinipay)\.com/.test(url)?'Pay securely':url.includes('/#client-intake/')?'Complete intake form':url}
+function linkTitle(url){return /secure\.(lawpay|affinipay)\.com/.test(url)?'Pay securely':url.includes('/#client-intake/')?'Complete intake form':url.includes('/?sign-agreement=')?'Review and sign fee agreement':url}
 function emailHtml(text){return '<div style="white-space:pre-wrap;text-align:left">'+emailParts(text).map(part=>part.startsWith('https://')?'<a href="'+esc(part)+'">'+esc(linkTitle(part))+'</a>':esc(part)).join('')+'</div>'}
 function EmailPreview({text}){return <div className="mio-pnc-preview">{emailParts(text).map((part,index)=>part.startsWith('https://')?<a key={index} href={part} target="_blank" rel="noreferrer">{linkTitle(part)}</a>:part)}</div>}
 function EmailHistory({state}){
@@ -139,14 +160,27 @@ function Editor({ctrl,matter:m,initial}){
  async function save(){if(w.revision!==revision&&JSON.stringify(w.config)!==JSON.stringify(configBaseline.current))throw Error('This draft changed in another window. Close and reopen it before saving.');const r=await ctrl.run('save',{matter_id:m.id,revision:w.revision,config:c});configBaseline.current=r.workflow.config;setRevision(r.workflow.revision);return r.workflow}
  async function prepare(){await save();const r=await ctrl.run(stage==='consult'?'prepare_consult':'prepare_engagement',{matter_id:m.id});setRevision(r.workflow.revision);setNotice('Links prepared. Review the message below before sending.');return r}
  async function genZoom(){const r=await ctrl.run('create_zoom_meeting',{matter_id:m.id});const url=r?.workflow?.state?.zoom_meeting?.join_url;if(url){set('location',url);setNotice('Zoom link generated.')}return r}
- async function send(){const resend=s[kind+'_delivery']?.status==='sent';const r=await prepare();if(!window.confirm((resend?'Send another copy of ':'Send ')+(stage==='consult'?'this consultation email'+(c.include_date&&s.calendar_delivery?.status!=='sent'?' and calendar invitation':''):'the fee agreement through BoldSign and this retainer email')+' to '+m.clients.email+'?'))return r
+ async function send(){const resend=s[kind+'_delivery']?.status==='sent';const r=await prepare();if(!window.confirm((resend?'Send another copy of ':'Send ')+(stage==='consult'?'this consultation email'+(c.include_date&&s.calendar_delivery?.status!=='sent'?' and calendar invitation':''):'the fee agreement and this retainer email')+' to '+m.clients.email+'?'))return r
   let sendW=r.workflow
-  if(stage==='engage'){const signed=await ctrl.run('send_signature',{matter_id:m.id,confirmed:true});sendW=signed.workflow;setRevision(sendW.revision)}
+  if(stage==='engage'){
+   if(!sendW.state.signature?.id)sendW=(await ctrl.run('send_signature',{matter_id:m.id,confirmed:true})).workflow
+   if(sendW.state.signature?.provider==='mio'&&!sendW.state.signature.sent_at)sendW=(await ctrl.sendSigningEmail(m.id,{recipient:m.clients.email})).workflow
+   setRevision(sendW.revision)
+  }
   const sent=await ctrl.sendMessage(sendW,kind,{resend});setNotice('Sent to '+m.clients.email+'. The attempt is recorded in Sent history.');return sent
  }
- async function sendAgreement(){await save();if(!window.confirm('Send the fee agreement through BoldSign to '+m.clients.email+'?'))return;const r=await ctrl.run('send_signature',{matter_id:m.id,confirmed:true});setNotice('Fee agreement sent for e-signature.');return r}
+ async function sendAgreement(){
+  if(!window.confirm('Send the fee agreement for e-signature to '+m.clients.email+'?'))return
+  if(!s.signature?.id){
+   await save()
+   await ctrl.run('send_signature',{matter_id:m.id,confirmed:true})
+  }
+  const r=await ctrl.sendSigningEmail(m.id,{recipient:m.clients.email,reminder:!!s.signature?.sent_at})
+  setNotice('Fee agreement sent for e-signature.')
+  return r
+ }
  async function sendRetainer(){const r=await prepare();if(!window.confirm('Send the retainer payment email shown below to '+m.clients.email+'?'))return;const sent=await ctrl.sendMessage(r.workflow,'retainer_email');setNotice('Retainer payment email sent.');return sent}
- const reset=async kind=>{if(!window.confirm('Check Sent Items / BoldSign first. Confirm no '+kind+' email was sent and allow another attempt?'))return;return ctrl.run('reset_delivery',{matter_id:m.id,kind,confirmed:true})}
+ const reset=async kind=>{if(!window.confirm('Check Sent Items first. Confirm no '+kind+' email was sent and allow another attempt?'))return;return ctrl.run('reset_delivery',{matter_id:m.id,kind,confirmed:true})}
  return <Dialog title={stage==='consult'?'Consultation - '+m.name:'Fee agreement and retainer - '+m.name} busy={busy} onClose={()=>ctrl.setModal(null)}>
   {stage==='consult'?<>
    <div className="pnc-recipient-bar"><div><small>TO</small><strong>{m.clients?.email||'Email address required'}</strong><span>{[m.clients?.first_name,m.clients?.last_name].filter(Boolean).join(' ')}</span></div><div><small>FROM</small><span>{c.sender_email||'billing@beveridgelawfirm.com'}</span></div></div>
@@ -166,10 +200,10 @@ function Editor({ctrl,matter:m,initial}){
   </div><div className="pnc-email-writing">{input(kind+'_subject','Email subject')}<Field name="Email message"><textarea rows={8} value={c[kind+'_body']||''} onChange={e=>set(kind+'_body',e.target.value)}/></Field>{stage==='consult'&&c.include_date&&<Field name="Consultation wording"><textarea rows={3} value={c.consultation_body||''} onChange={e=>set('consultation_body',e.target.value)}/></Field>}{stage==='consult'&&c.include_intake&&<Field name="Intake wording"><textarea rows={3} value={c.intake_body||''} onChange={e=>set('intake_body',e.target.value)}/></Field>}
   </div></fieldset>
   <div className="mio-pnc-actions"><button disabled={busy} onClick={()=>action(async()=>({workflow:await save()}))}>Save draft</button><button disabled={busy} onClick={()=>action(prepare)}>Prepare links and preview</button><button className="pnc-primary" disabled={busy||s[kind+'_delivery']?.status==='sending'||(stage==='consult'&&ctrl.emailConnection?.status!=='ready')} onClick={()=>action(send)}>{stage==='consult'?(s.consult_delivery?.status==='sent'?'Send again':'Send consultation email'):'Send fee agreement and retainer email'}</button><button disabled={busy} onClick={()=>action(()=>ctrl.run('refresh',{matter_id:m.id,sync:true}))}>Refresh status</button></div>
-  {stage==='engage'&&<><div className="mio-pnc-actions"><button disabled={busy||!!s.signature?.id||!!s.signature_sending} onClick={()=>action(sendAgreement)}>Send fee agreement for e-signature</button><button disabled={busy||['sent','sending'].includes(s.retainer_email_delivery?.status)} onClick={()=>action(sendRetainer)}>Send retainer payment link</button><Status title="Retainer email" value={s.retainer_email_delivery?.status}/></div><details><summary>Retainer-only email preview</summary>{input('retainer_email_subject','Retainer email subject')}<Field name="Retainer email template"><textarea rows={5} value={c.retainer_email_body||''} onChange={e=>set('retainer_email_body',e.target.value)}/></Field><EmailPreview text={templateText(c.retainer_email_body,values({...w,config:c},m))}/></details>{s.retainer_email_delivery?.status==='sending'&&<p role="alert">Check Sent Items before retrying. <button disabled={busy} onClick={()=>action(()=>reset('retainer_email'))}>Verified not sent: allow retry</button></p>}</>}
+  {stage==='engage'&&<><div className="mio-pnc-actions"><button disabled={busy||!!s.signature_sending||(!!s.signature?.id&&(s.signature.provider!=='mio'||s.signature.status!=='awaiting_signature'||!!s.signature.sent_at))} onClick={()=>action(sendAgreement)}>Send fee agreement for e-signature</button><button disabled={busy||['sent','sending'].includes(s.retainer_email_delivery?.status)} onClick={()=>action(sendRetainer)}>Send retainer payment link</button><Status title="Retainer email" value={s.retainer_email_delivery?.status}/></div><details><summary>Retainer-only email preview</summary>{input('retainer_email_subject','Retainer email subject')}<Field name="Retainer email template"><textarea rows={5} value={c.retainer_email_body||''} onChange={e=>set('retainer_email_body',e.target.value)}/></Field><EmailPreview text={templateText(c.retainer_email_body,values({...w,config:c},m))}/></details>{s.retainer_email_delivery?.status==='sending'&&<p role="alert">Check Sent Items before retrying. <button disabled={busy} onClick={()=>action(()=>reset('retainer_email'))}>Verified not sent: allow retry</button></p>}</>}
   {s[kind+'_delivery']?.status==='sending'&&<p className="mio-pnc-error">A prior email attempt has an uncertain outcome. Check Sent Items. <button disabled={busy} onClick={()=>action(()=>reset(kind))}>Verified not sent: allow retry</button></p>}
   {(s.consult_preparing||s.retainer_preparing)&&<p className="mio-pnc-error">A payment-link preparation did not finish. No card charge was initiated by Mio. <button disabled={busy} onClick={()=>action(async()=>{if(window.confirm('Allow payment-link preparation to be retried? Existing matching links are reused.'))return ctrl.run('reset_preparation',{matter_id:m.id,kind:s.consult_preparing?'consult':'retainer',confirmed:true})})}>Recover link preparation</button></p>}
-  {s.signature_sending&&<p className="mio-pnc-error">BoldSign send needs reconciliation. <button onClick={()=>action(async()=>{const id=window.prompt('Paste the existing BoldSign document ID after checking its status:');return id?ctrl.run('link_signature',{matter_id:m.id,signature_request_id:id}):null})}>Link existing document</button> <button disabled={busy} onClick={()=>action(async()=>{if(window.confirm('Confirm that no BoldSign request was actually sent (for example, the API key was missing). This clears the pending state so you can retry.'))return ctrl.run('reset_signature',{matter_id:m.id,confirmed:true})})}>Verified not sent: allow retry</button></p>}
+  {s.signature_sending&&<p className="mio-pnc-error">A previous signing request is pending. <button disabled={busy} onClick={()=>action(async()=>{if(window.confirm('Clear the previous pending send in Mio? Any link already issued by the previous provider is managed there.'))return ctrl.run('reset_signature',{matter_id:m.id,confirmed:true})})}>Clear previous pending send</button></p>}
   {notice&&<p role="status">{notice}</p>}{error&&<p role="alert" className="mio-pnc-error">{error}</p>}{s.warnings?.map(x=><p key={x} className="mio-pnc-error">{x}</p>)}
   <details open><summary>Email preview</summary><p><b>{templateText(c[kind+'_subject'],values({...w,config:c},m))}</b></p><EmailPreview text={templateText(c[kind+'_body'],values({...w,config:c},m))}/></details>
   <div className="mio-pnc-actions"><Status title="Consult fee" value={s.consult?.status}/><Status title="Intake" value={s.intake?.status||'not_requested'}/><Status title="Agreement" value={s.signature?.status}/><Status title="Retainer" value={s.retainer?.status}/></div>
@@ -197,11 +231,49 @@ function AgreementEditor({ctrl,matter:m,initial}){
   const set=(k,v)=>setC(x=>({...x,[k]:v}));const input=(key,name,type='text',disabled=false)=><Field name={name}><input type={type} value={c[key]??''} disabled={disabled} onChange={e=>set(key,e.target.value)}/></Field>
   async function action(fn){if(busy)return;setBusy(true);setError('');setNotice('');try{const r=await fn();if(r?.workflow)setRevision(r.workflow.revision);return r}catch(e){setError(e.message);await ctrl.load()}finally{setBusy(false)}}
   async function save(){if(w.revision!==revision&&JSON.stringify(w.config)!==JSON.stringify(configBaseline.current))throw Error('This draft changed in another window. Close and reopen it before saving.');const r=await ctrl.run('save',{matter_id:m.id,revision:w.revision,config:c});configBaseline.current=r.workflow.config;setRevision(r.workflow.revision);void ctrl.saveSettings({...ctrl.defaults,retainer:c.retainer,hourly_rate:c.hourly_rate,evergreen_minimum_balance:c.evergreen_minimum_balance}).catch(()=>{});return r.workflow}
-  async function send(){await save();if(!window.confirm('Send the fee agreement through BoldSign to '+clientEmail+'?'))return;const r=await ctrl.run('send_signature',{matter_id:m.id,confirmed:true,client_name:clientName,client_email:clientEmail,date:agreementDate,evergreen_minimum_balance:c.evergreen_minimum_balance});setNotice('Fee agreement sent for e-signature.');return r}
-  async function download(){const r=await ctrl.run('download_signature',{matter_id:m.id});if(r?.download_url)window.open(r.download_url,'_blank');else setNotice('Signed PDF is ready. Allow pop-ups if no tab opened.');return r}
-  async function resend(){if(!window.confirm('Send a signing reminder to '+clientEmail+'?'))return;const r=await ctrl.run('resend_signature',{matter_id:m.id});setNotice('Signing reminder sent.');return r}
-  async function printPdf(){const path=s.signature?.signed_pdf_path||c.signature_pdf_path;if(!path)throw Error('No fee agreement PDF is available yet.');const {data,error:uerr}=await ctrl.supabase.storage.from('fee-agreement-templates').createSignedUrl(path,3600);if(uerr||!data?.signedUrl)throw Error('Could not open the PDF: '+(uerr?.message||'missing URL'));window.open(data.signedUrl,'_blank')}
-  async function voidAgreement(){if(!window.confirm('Void the current BoldSign fee agreement? The client will no longer be able to sign it, and you can then send a revised agreement.'))return;const r=await ctrl.run('revoke_signature',{matter_id:m.id,confirmed:true});setNotice('Fee agreement voided. You can now send a new one.');return r}
+  async function send(){
+    if(!window.confirm('Send the fee agreement for e-signature to '+clientEmail+'?'))return
+    if(!s.signature?.id){
+      await save()
+      await ctrl.run('send_signature',{matter_id:m.id,confirmed:true,client_name:clientName,client_email:clientEmail,date:agreementDate,evergreen_minimum_balance:c.evergreen_minimum_balance})
+    }
+    const r=await ctrl.sendSigningEmail(m.id,{recipient:clientEmail})
+    setNotice('Fee agreement sent for e-signature.')
+    return r
+  }
+  async function copyLink(){
+    const recipient=await ctrl.copySigningLink(m.id)
+    setNotice('Signing link ready to share with '+recipient+'.')
+  }
+  async function download(){const r=await ctrl.run('download_signature',{matter_id:m.id});if(r?.download_url)window.open(r.download_url,'_blank','noopener,noreferrer');return r}
+  async function resend(){
+    if(!window.confirm('Send a reminder to the email address on the prepared agreement?'))return
+    const r=await ctrl.sendSigningEmail(m.id,{reminder:true})
+    setNotice('Signing reminder sent.')
+    return r
+  }
+  async function printPdf(){
+    if(s.signature?.provider==='mio'||s.signature?.signed_pdf_path){
+      const r=await ctrl.run('preview_signature',{matter_id:m.id})
+      if(r.download_url)window.open(r.download_url,'_blank','noopener,noreferrer')
+      return r
+    }
+    if(!c.signature_pdf_path)throw Error('No fee agreement PDF is available yet.')
+    const {data,error:uerr}=await ctrl.supabase.storage.from('fee-agreement-templates').createSignedUrl(c.signature_pdf_path,3600)
+    if(uerr||!data?.signedUrl)throw Error('Could not open the PDF: '+(uerr?.message||'missing URL'))
+    window.open(data.signedUrl,'_blank','noopener,noreferrer')
+  }
+  async function voidAgreement(){
+    const message=s.signature?.provider==='mio'
+      ?'Void this pending Mio agreement? Its link will stop working.'
+      :'Replace the previous signing request in Mio? If it was already sent, cancel its link with the previous provider.'
+    if(!window.confirm(message))return
+    const r=await ctrl.run('revoke_signature',{matter_id:m.id,confirmed:true})
+    setNotice('You can now send a new agreement.')
+    return r
+  }
+  const pendingMio=s.signature?.provider==='mio'&&s.signature.status==='awaiting_signature'
+  const canSend=!s.signature_sending&&(!s.signature?.id||(pendingMio&&!s.signature.sent_at))
   return <Dialog title={'Fee agreement - '+m.name} busy={busy} onClose={()=>ctrl.setModal(null)}>
   <p><b>{m.matter_status}</b></p><fieldset disabled={busy}><div className="mio-pnc-grid">
   {input('retainer','Retainer amount','number',retainerAmountLocked(s))}{input('hourly_rate','Hourly rate','number')}{input('evergreen_minimum_balance','Evergreen minimum balance','number')}
@@ -214,13 +286,13 @@ function AgreementEditor({ctrl,matter:m,initial}){
   {feeAgreementCustomFields(c.signature_pdf_fields).map(f=><Field key={f.semantic} name={humanizeFieldName(f.semantic)}><textarea rows={3} value={customValues[f.semantic]||''} onChange={e=>setCustomValue(f.semantic,e.target.value)}/></Field>)}
   </div></fieldset>
   <div className="mio-pnc-actions"><Status title="Agreement" value={s.signature?.status}/>{s.signature?.sent_at&&<small>Sent {new Date(s.signature.sent_at).toLocaleString('en-US',{timeZone:'America/Chicago'})}</small>}</div>
-  <p>Client name, email, and date pre-fill from Mio and remain editable. The client receives the fee agreement by email from BoldSign.</p>
-  <details><summary>Preview: BoldSign email the client receives</summary><div className="mio-pnc-preview"><p><b>To:</b> {clientEmail}</p><p><b>From:</b> BoldSign (on behalf of your firm)</p><p><b>Subject:</b> {templateText(c.signature_email_subject||'Fee agreement - Beveridge Law Firm',sigValues)}</p><p>{templateText(c.signature_email_message||'Please review and sign your fee agreement.',sigValues)}</p><p style={{color:'#526479'}}>The fee agreement PDF is attached to this email.</p></div></details>
-  {s.signature_sending&&<p className="mio-pnc-error">BoldSign send needs reconciliation. <button onClick={()=>action(async()=>{const id=window.prompt('Paste the existing BoldSign document ID after checking its status:');return id?ctrl.run('link_signature',{matter_id:m.id,signature_request_id:id}):null})}>Link existing document</button> <button disabled={busy} onClick={()=>action(async()=>{if(window.confirm('Confirm that no BoldSign request was actually sent (for example, the API key was missing). This clears the pending state so you can retry.'))return ctrl.run('reset_signature',{matter_id:m.id,confirmed:true})})}>Verified not sent: allow retry</button></p>}
+  <p>Client name, email, and date pre-fill from Mio and remain editable. The signing email comes from your connected Microsoft mailbox.</p>
+  <details><summary>Preview signing email</summary><div className="mio-pnc-preview"><p><b>To:</b> {clientEmail}</p><p><b>From:</b> Your connected Microsoft mailbox</p><p><b>Subject:</b> {templateText(c.signature_email_subject||'Fee agreement - Beveridge Law Firm',sigValues)}</p><p>{templateText(c.signature_email_message||'Please review and sign your fee agreement.',sigValues)}</p><p style={{color:'#526479'}}>The email includes a private link to review and sign the agreement in Mio.</p></div></details>
+  {s.signature_sending&&<p className="mio-pnc-error">A previous signing request is pending. <button disabled={busy} onClick={()=>action(async()=>{if(window.confirm('Clear the previous pending send in Mio? Any link already issued by the previous provider is managed there.'))return ctrl.run('reset_signature',{matter_id:m.id,confirmed:true})})}>Clear previous pending send</button></p>}
   {notice&&<p role="status">{notice}</p>}{error&&<p role="alert" className="mio-pnc-error">{error}</p>}
-  {previewing&&<div className="mio-pnc-actions"><button disabled={busy} onClick={()=>action(save)}>Save draft</button><button disabled={busy} onClick={()=>setPreviewing(v=>!v)}>{previewing?'Hide preview':'Preview Agreement'}</button><button disabled={busy||!!s.signature?.id||!!s.signature_sending} onClick={()=>action(send)}>Send for Signature</button><button disabled={busy} onClick={()=>action(()=>ctrl.run('refresh',{matter_id:m.id,sync:true}))}>Refresh status</button></div>}
+  {previewing&&<div className="mio-pnc-actions"><button disabled={busy} onClick={()=>action(save)}>Save draft</button><button disabled={busy} onClick={()=>setPreviewing(v=>!v)}>{previewing?'Hide preview':'Preview Agreement'}</button><button disabled={busy||!canSend} onClick={()=>action(send)}>Send for Signature</button><button disabled={busy} onClick={()=>action(()=>ctrl.run('refresh',{matter_id:m.id}))}>Refresh status</button></div>}
   {previewing&&<FeeAgreementPdfPreview supabase={ctrl.supabase} path={c.signature_pdf_path||''} fieldsJson={c.signature_pdf_fields||'[]'} values={{client_name:clientName,client_email:clientEmail,date:agreementDate,retainer_amount:money(c.retainer),hourly_rate:money(c.hourly_rate),evergreen_minimum_balance:money(c.evergreen_minimum_balance),...customValues}}/>}
-  <div className="mio-pnc-actions"><button disabled={busy} onClick={()=>action(save)}>Save draft</button><button disabled={busy} onClick={()=>setPreviewing(v=>!v)}>{previewing?'Hide preview':'Preview Agreement'}</button><button disabled={busy||!!s.signature?.id||!!s.signature_sending} onClick={()=>action(send)}>Send for Signature</button>{!!s.signature?.id&&<button disabled={busy} onClick={()=>action(voidAgreement)}>Void agreement & send new</button>}{!!s.signature?.id&&s.signature?.status==='awaiting_signature'&&<button disabled={busy} onClick={()=>action(resend)}>Resend reminder</button>}{s.signature?.status==='signed'&&<button disabled={busy} onClick={()=>action(download)}>Download signed PDF</button>}<button disabled={busy} onClick={()=>action(printPdf)}>Print agreement</button><button disabled={busy} onClick={()=>action(()=>ctrl.run('refresh',{matter_id:m.id,sync:true}))}>Refresh status</button></div>
+  <div className="mio-pnc-actions"><button disabled={busy} onClick={()=>action(save)}>Save draft</button><button disabled={busy} onClick={()=>setPreviewing(v=>!v)}>{previewing?'Hide preview':'Preview Agreement'}</button><button disabled={busy||!canSend} onClick={()=>action(send)}>Send for Signature</button>{!!s.signature?.id&&s.signature.status!=='signed'&&<button disabled={busy} onClick={()=>action(voidAgreement)}>{s.signature.provider==='mio'?'Void pending agreement':'Replace previous request'}</button>}{pendingMio&&<button disabled={busy} onClick={()=>action(copyLink)}>Copy signing link</button>}{pendingMio&&s.signature.sent_at&&<button disabled={busy} onClick={()=>action(resend)}>Resend reminder</button>}{s.signature?.status==='signed'&&<button disabled={busy} onClick={()=>action(download)}>Download signed PDF</button>}<button disabled={busy} onClick={()=>action(printPdf)}>Print agreement</button><button disabled={busy} onClick={()=>action(()=>ctrl.run('refresh',{matter_id:m.id}))}>Refresh status</button></div>
   </Dialog>
 }
 function RetainerEditor({ctrl,matter:m,initial}){
@@ -242,7 +314,7 @@ function RetainerEditor({ctrl,matter:m,initial}){
   {s.retainer_preparing&&<p className="mio-pnc-error">A payment-link preparation did not finish. No card charge was initiated by Mio. <button disabled={busy} onClick={()=>action(async()=>{if(window.confirm('Allow payment-link preparation to be retried? Existing matching links are reused.'))return ctrl.run('reset_preparation',{matter_id:m.id,kind:'retainer',confirmed:true})})}>Recover link preparation</button></p>}
   {s.retainer_email_delivery?.status==='sending'&&<p className="mio-pnc-error">A prior email attempt has an uncertain outcome. Check Sent Items. <button disabled={busy} onClick={()=>action(reset)}>Verified not sent: allow retry</button></p>}
   {notice&&<p role="status">{notice}</p>}{error&&<p role="alert" className="mio-pnc-error">{error}</p>}
-  <div className="mio-pnc-actions"><button disabled={busy||preparing||s.retainer_email_delivery?.status==='sent'||s.retainer_email_delivery?.status==='sending'} onClick={()=>action(send)}>Send</button><button disabled={busy} onClick={()=>action(()=>ctrl.run('refresh',{matter_id:m.id,sync:true}))}>Refresh status</button></div>
+  <div className="mio-pnc-actions"><button disabled={busy||preparing||s.retainer_email_delivery?.status==='sent'||s.retainer_email_delivery?.status==='sending'} onClick={()=>action(send)}>Send</button><button disabled={busy} onClick={()=>action(()=>ctrl.run('refresh',{matter_id:m.id}))}>Refresh status</button></div>
   </Dialog>
 }
 export function MioPncSettings({control:ctrl}){
