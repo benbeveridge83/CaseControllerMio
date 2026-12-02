@@ -67,7 +67,12 @@ test('Mio preserves the reviewed PDF, requires explicit consent, and records a s
     const token = new URL(agreementLink(row)).hash.slice(1)
     const request = { headers: { 'user-agent': 'Signature test' } }
     const credentials = { id: row.id, token }
-    const call = (action, values) => clientAgreement(request, { action, ...credentials, ...values }, db)
+    let notifications = 0
+    const call = (action, values) => clientAgreement(request, { action, ...credentials, ...values }, db, async (_db, signed) => {
+      assert.equal(signed.signed_at, row.signed_at)
+      notifications++
+      throw new Error('Synthetic email outage')
+    })
     await assert.rejects(call('agreement_load', { token: 'a'.repeat(64) }), { status: 404 })
     const originalPath = row.id + '/agreement.pdf'
     const original = Buffer.from(files.get(originalPath))
@@ -84,6 +89,7 @@ test('Mio preserves the reviewed PDF, requires explicit consent, and records a s
     assert.deepEqual(results.map(result => result.status), ['signed', 'signed'])
     assert.equal(results[0].download_url, results[1].download_url)
     assert.equal(commits, 1)
+    assert.equal(notifications, 1)
     assert.equal(files.size, 2)
     assert.deepEqual(files.get(originalPath), original)
     const signed = files.get(row.signed_file)

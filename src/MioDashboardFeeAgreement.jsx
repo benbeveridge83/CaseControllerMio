@@ -1,15 +1,45 @@
+import { useEffect, useRef, useState } from 'react'
 import { pncStage } from './mioPncModel.js'
 
 export default function MioDashboardFeeAgreement({ matter, mioPnc, supabase }) {
-  if (!matter) return null
+  const matterId = matter?.id
   const stage = pncStage(matter)
-  const w = mioPnc.rows[matter.id]
+  const w = mioPnc.rows[matterId]
   const s = w?.state || {}
   const sig = s.signature || {}
   const status = sig.status || 'not_sent'
   const statusLabel = String(status).replaceAll('_', ' ')
+  const lastStatusRequest = useRef(null)
+  const [working, setWorking] = useState(false)
+  const { run } = mioPnc
+  const native = sig.provider === 'mio'
+  useEffect(() => {
+    if (!matterId || !sig.id || !native || lastStatusRequest.current === sig.id) return
+    lastStatusRequest.current = sig.id
+    void run('signature_status', { matter_id: matterId }).catch(() => {})
+  }, [matterId, sig.id, native, run])
+  if (!matter) return null
+
+  const notice = sig.notification_status
+  const noticeText = {
+    pending: 'Pending',
+    sending: 'Sending…',
+    sent: 'Sent',
+    failed: 'Could not send. Check the office email connection in Client Portal, then retry.',
+    unconfirmed: 'Check Outlook Sent Items before retrying.',
+  }[notice]
   const clientEmail = matter.clients?.email || ''
   const fmt = (ts) => (ts ? new Date(ts).toLocaleString('en-US', { timeZone: 'America/Chicago' }) : 'Not recorded')
+
+  const refresh = () => report(run(native ? 'signature_status' : 'refresh', { matter_id: matterId }))
+  const retryNotice = async () => {
+    const confirmed = notice === 'unconfirmed'
+    if (confirmed && !window.confirm('Confirm Outlook Sent Items has no matching fee agreement notification before retrying.')) return
+    setWorking(true)
+    try { await run('retry_signature_notification', { matter_id: matterId, confirmed }) }
+    catch (error) { window.alert(error.message) }
+    finally { setWorking(false) }
+  }
 
   const report = (work) => work.catch((error) => window.alert(error.message))
   const sendAgreement = () => {
@@ -27,7 +57,7 @@ export default function MioDashboardFeeAgreement({ matter, mioPnc, supabase }) {
   }
   const downloadAgreement = () => {
     report(mioPnc.run('download_signature', { matter_id: matter.id }).then((data) => {
-      window.open(data.download_url, '_blank', 'noopener,noreferrer')
+      window.location.assign(data.download_url)
     }))
   }
   const printAgreement = () => {
@@ -78,6 +108,11 @@ export default function MioDashboardFeeAgreement({ matter, mioPnc, supabase }) {
               <div><div style={{ color: '#64748b', fontSize: 12 }}>Agreement status</div><div style={{ marginTop: 4 }}><span style={badge(tone)}>{statusLabel}</span></div></div>
               <div><div style={{ color: '#64748b', fontSize: 12 }}>Sent to client</div><div style={{ marginTop: 4 }}>{fmt(sig.sent_at)}</div></div>
               <div><div style={{ color: '#64748b', fontSize: 12 }}>Client email</div><div style={{ marginTop: 4 }}>{clientEmail || 'No email on file'}</div></div>
+              {status === 'signed' && <div><div style={{ color: '#64748b', fontSize: 12 }}>Signed</div><div style={{ marginTop: 4 }}>{fmt(sig.signed_at)}</div></div>}
+              {status === 'signed' && native && <div>
+                <div style={{ color: '#64748b', fontSize: 12 }}>Signature email notification</div>
+                <div style={{ marginTop: 4 }}>{noticeText || 'Status not loaded'}{notice === 'sent' && sig.notification_sent_at ? ' ' + fmt(sig.notification_sent_at) : ''}</div>
+              </div>}
               <div><div style={{ color: '#64748b', fontSize: 12 }}>Retainer</div><div style={{ marginTop: 4 }}>{String(s.retainer?.status || 'not_paid').replaceAll('_', ' ')}</div></div>
             </div>
           </section>
@@ -88,7 +123,8 @@ export default function MioDashboardFeeAgreement({ matter, mioPnc, supabase }) {
             {stage === 'engage' && sig.provider === 'mio' && sig.sent_at && status === 'awaiting_signature' && <button type="button" onClick={resendAgreement}>Resend reminder</button>}
             {status === 'signed' && <button type="button" onClick={downloadAgreement}>Download signed PDF</button>}
             <button type="button" onClick={printAgreement}>Print agreement</button>
-            <button type="button" onClick={() => report(mioPnc.run('refresh', { matter_id: matter.id }).then(() => window.alert('Status refreshed.')))}>Refresh status</button>
+            {status === 'signed' && ['pending', 'failed', 'unconfirmed'].includes(notice) && <button type="button" disabled={working} onClick={retryNotice}>Retry notification</button>}
+            <button type="button" disabled={working} onClick={refresh}>Refresh status</button>
           </div>
         </>
       )}
