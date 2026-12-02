@@ -99,7 +99,7 @@ test('party route rejects an empty provider response and returns safe diagnostic
     assert.equal(res.body.providerStatus, 'incomplete')
     assert.equal(res.body.finishReason, 'max_output_tokens')
     assert.equal(res.body.providerHttpStatus, 200)
-    assert.match(res.body.error, /returned no output/)
+    assert.match(res.body.error, /incomplete \(max_output_tokens\)/)
   } finally {
     globalThis.fetch = originalFetch
     for (const [key, value] of [['SUPABASE_URL', originalUrl], ['SUPABASE_ANON_KEY', originalAnon], ['OPENAI_API_KEY', originalKey]]) {

@@ -1121,6 +1121,7 @@ function ensureLitigationPartyShape(party = {}, matterId = '', index = 0) {
     attorney_firm: party?.attorney_firm || party?.counsel?.firm_name || '',
     attorney_phone: party?.attorney_phone || '',
     represented_ids: Array.isArray(party?.represented_ids) ? party.represented_ids : [],
+    associated_pleadings: party?.associated_pleadings && typeof party.associated_pleadings === 'object' ? party.associated_pleadings : {},
     filer_source: party?.filer_source || '',
     filer_original_id: party?.filer_original_id || '',
     source: ['client', 'opposing', 'other', 'appointment'].includes(party?.source) ? party.source : 'other'
@@ -20011,7 +20012,7 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
           aiStatus = 'unconfigured'
         }
       }
-      setPartyScanDraft({ edits: {}, approvals: {}, pleadings: {} })
+      setPartyScanDraft({ edits: {}, approvals: {}, pleadings: {}, partyPleadings: {} })
       setPartyScanSession({ matterId: id, status: 'review', error: '', result, aiStatus, aiError })
     } catch (error) {
       setPartyScanSession({ matterId: id, status: 'error', error: `Could not scan the e-file folder: ${error.message || error}`, result: null })
@@ -20027,6 +20028,9 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
 
   function setPartyScanPleadingApproval(slotKey, value) {
     setPartyScanDraft((draft) => ({ ...(draft || {}), pleadings: { ...((draft || {}).pleadings || {}), [slotKey]: value } }))
+  }
+  function setPartyScanPartyPleading(proposalId, slotKey, value) {
+    setPartyScanDraft((draft) => ({ ...(draft || {}), partyPleadings: { ...((draft || {}).partyPleadings || {}), [proposalId]: { ...((draft || {}).partyPleadings?.[proposalId] || {}), [slotKey]: value } }, pleadings: value ? { ...((draft || {}).pleadings || {}), [slotKey]: true } : (draft?.pleadings || {}) }))
   }
 
   async function commitPartyScanApprovals() {
@@ -20046,7 +20050,7 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
     parties.forEach((party) => { const key = nameKey(party.name); if (key) byKey.set(key, party) })
 
     let nextPeople = [...matterPeople]
-    const peopleKeys = new Set(nextPeople.map((person) => nameKey(person.name)).filter(Boolean))
+    const peopleKeys = new Set(nextPeople.filter((person) => String(person.matter_id || '') === String(matterId)).map((person) => nameKey(person.name)).filter(Boolean))
     let nextDirectory = [...attorneyDirectory]
 
     const applied = []
@@ -20075,11 +20079,17 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
 
       const key = nameKey(name)
       const existing = byKey.get(key)
+      const associatedPleadings = { ...(existing?.associated_pleadings || {}) }
+      for (const [slotKey, selected] of Object.entries(draft?.partyPleadings?.[proposal.id] || {})) {
+        const doc = result.pleadings?.[slotKey]?.doc
+        if (selected && doc) associatedPleadings[slotKey] = { name: doc.name || '', webUrl: doc.webUrl || '', driveItemId: doc.driveItemId || '', date: doc.date || '' }
+        else if (!selected) delete associatedPleadings[slotKey]
+      }
       if (existing) {
         const idx = parties.indexOf(existing)
-        parties[idx] = ensureLitigationPartyShape({ ...existing, name, role, source, attorney_name: attorneyName, attorney_email: attorneyEmail, attorney_type: attorneyType, attorney_directory_id: directoryId || '' }, matterId, idx)
+        parties[idx] = ensureLitigationPartyShape({ ...existing, name, role, source, attorney_name: attorneyName, attorney_email: attorneyEmail, attorney_type: attorneyType, attorney_directory_id: directoryId || '', associated_pleadings: associatedPleadings }, matterId, idx)
       } else {
-        const shaped = ensureLitigationPartyShape({ name, role, source, attorney_name: attorneyName, attorney_email: attorneyEmail, attorney_type: attorneyType, attorney_directory_id: directoryId || '' }, matterId, parties.length)
+        const shaped = ensureLitigationPartyShape({ name, role, source, attorney_name: attorneyName, attorney_email: attorneyEmail, attorney_type: attorneyType, attorney_directory_id: directoryId || '', associated_pleadings: associatedPleadings }, matterId, parties.length)
         parties.push(shaped)
         byKey.set(key, shaped)
       }
@@ -20124,7 +20134,7 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
         { key: 'caseMioAttorneyDirectory', value: JSON.stringify(nextDirectory) }
       ], { throwOnError: true })
     } catch (saveError) {
-      setPartyScanSaveError(`Save failed — no changes were written, so the matter's Litigation Parties row and People records were not updated. (${saveError?.message || saveError}) Please retry.`)
+      setPartyScanSaveError(`Save could not be confirmed. The review window remains open and the visible records were not updated. ${saveError?.message || saveError} If the cloud may have saved, reload and review this matter before retrying.`)
       return
     }
 
@@ -20263,6 +20273,14 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
                         {proposal.sourceDocuments.length > 0 && (
                           <div style={{ fontSize: 11, color: '#64748b', marginBottom: 6 }}>Source: {proposal.sourceDocuments.map((d) => d.name).join(', ')}</div>
                         )}
+                        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 12, marginBottom: 7 }}>
+                          <strong>Assign filing to this party:</strong>
+                          {Object.entries(pleadingSlotLabel).filter(([slotKey]) => result.pleadings?.[slotKey]?.doc).map(([slotKey, label]) => (
+                            <label key={slotKey} title={result.pleadings[slotKey].doc.name}>
+                              <input type="checkbox" checked={draft.partyPleadings?.[proposal.id]?.[slotKey] === true} onChange={(event) => setPartyScanPartyPleading(proposal.id, slotKey, event.target.checked)} /> {label}
+                            </label>
+                          ))}
+                        </div>
                         <div style={{ display: 'flex', gap: 6 }}>
                           <button type="button" style={approval === true ? { background: '#16a34a', color: '#fff', border: 0 } : undefined} onClick={() => setPartyScanApproval(proposal.id, true)}>Approve</button>
                           <button type="button" style={approval === false ? { background: '#94a3b8', color: '#fff', border: 0 } : undefined} onClick={() => setPartyScanApproval(proposal.id, false)}>Reject</button>
@@ -20463,6 +20481,7 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
               <div style={{ fontWeight: 800, fontSize: 13 }}>{party.name || party.role || (isAppointment ? 'Appointment' : 'Party')}</div>
               <div style={{ fontSize: 11, color: '#64748b' }}>{isAppointment ? (attorneyType || 'Appointment') : (party.role || (party.source === 'client' ? 'Client' : party.source === 'opposing' ? 'Opposing' : 'Other'))}</div>
               {!isClientCell && !isAppointment && (party.attorney_name || party.attorney_email) && <div style={{ fontSize: 11, color: '#64748b' }}>Atty: {party.attorney_name || party.attorney_email}{attorneyType ? ` · ${attorneyType}` : ''}</div>}
+              {Object.entries(party.associated_pleadings || {}).map(([slotKey, filing]) => filing?.webUrl ? <a key={slotKey} href={filing.webUrl} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()} style={{ fontSize: 11 }} title={filing.name}>{({ petition: 'Petition', amended_petition: 'Amended Petition', counterpetition: 'Counterpetition', answer: 'Answer' })[slotKey] || slotKey}</a> : null)}
               <button type="button" onClick={(event) => { event.stopPropagation(); toggleExpanded() }}>Edit</button>
             </div>
           ) : (

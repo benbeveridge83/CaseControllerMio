@@ -7,13 +7,14 @@ import {transformMioCloudPersistence} from '../mio-v277-cloud-persistence.js'
 function fixture(local={},initial=[]) {
  const disk=new Map(Object.entries(local)),rows=new Map(initial.map(r=>[r.user_id+'|'+r.key,{...r}])),recoveries=[]
  let clock=0
- const faults={read:false,write:false,archive:false,readback:false},writes=[]
+ const faults={read:false,write:false,batch:false,archive:false,readback:false},writes=[]
  const nativeStorage={getItem:k=>disk.get(k)??null,setItem(k,v){disk.set(k,v)},removeItem:k=>disk.delete(k),key:i=>[...disk.keys()][i]??null,get length(){return disk.size}}
  const client={from(table){
   const q={table,mode:'read',filters:[],start:0,end:Infinity,select(){return this},eq(k,v){this.filters.push(r=>r[k]===v);return this},neq(k,v){this.filters.push(r=>r[k]!==v);return this},in(k,v){this.filters.push(r=>v.includes(r[k]));return this},order(){return this},range(a,b){this.start=a;this.end=b;return this},insert(data){this.mode='insert';this.data=data;return this},upsert(data,options){this.mode='upsert';this.data=data;this.options=options;return this},then(resolve,reject){return Promise.resolve().then(()=>{
     if(table==='case_mio_user_state'){
       if(this.mode==='read'){if(faults.read)return{data:null,error:{message:'offline'}};return{data:[...rows.values()].filter(r=>this.filters.every(f=>f(r))).sort((a,b)=>a.key.localeCompare(b.key)).slice(this.start,this.end+1),error:null}}
-      for(const r of this.data){const key=r.user_id+'|'+r.key;if(!this.options?.ignoreDuplicates||!rows.has(key))rows.set(key,{...r,updated_at:String(++clock)})}return{error:null}
+      if(faults.batch&&!this.options?.ignoreDuplicates)return{error:{message:'batch failed'}}
+      const confirmed=[];for(const r of this.data){const key=r.user_id+'|'+r.key;if(!this.options?.ignoreDuplicates||!rows.has(key))rows.set(key,{...r,updated_at:String(++clock)});confirmed.push(rows.get(key))}return{data:confirmed,error:null}
     }
     if(this.mode==='insert'){if(faults.archive)return{error:{message:'archive failed'}};const inserted=this.data.map(r=>({...r,id:String(++clock)}));recoveries.push(...inserted);return{data:inserted,error:null}}
     if(faults.readback)return{data:[],error:null}
@@ -72,6 +73,24 @@ test('stale edits cannot silently replace another tab',async()=>{
  assert.equal(await f.store.saveNow('caseMioTest','my edit'),false);assert.equal(f.store.status().conflicts,1);assert.equal(f.rows.get('a|caseMioTest').raw_value,'other tab')
  assert.equal(await f.store.preservePending(),true);assert.equal(f.recoveries[0].raw_value,'my edit');assert.equal(f.rows.get('a|caseMioTest').raw_value,'other tab')
 })
+test('party scan batch saves all three records together and refreshes the cloud baseline',async()=>{
+ const f=fixture();await f.store.prepare('a');f.store.activate()
+ const entries=[['caseControllerMatterExtraInfo','{"matter":1}'],['caseControllerPeople','[{"name":"Andrea"}]'],['caseMioAttorneyDirectory','[]']].map(([key,value])=>({key,value}))
+ f.faults.batch=true
+ await assert.rejects(f.store.saveBatchNow(entries,{throwOnError:true}),error=>error?.message==='batch failed')
+ assert.equal(f.rows.size,0);assert.equal(f.store.status().pending,0)
+ f.faults.batch=false
+ assert.equal(await f.store.saveBatchNow(entries,{throwOnError:true}),true)
+ for(const entry of entries){assert.equal(f.rows.get('a|'+entry.key).raw_value,entry.value);assert.equal(f.store.storage.getItem(entry.key),entry.value)}
+ assert.equal(f.store.status().pending,0)
+})
+test('party scan batch rejects a stale record before changing any record',async()=>{
+ const f=fixture({},[row('caseControllerMatterExtraInfo','old')]);await f.store.prepare('a');f.store.activate()
+ f.rows.set('a|caseControllerMatterExtraInfo',{...row('caseControllerMatterExtraInfo','other tab'),updated_at:'new'})
+ await assert.rejects(f.store.saveBatchNow([{key:'caseControllerMatterExtraInfo',value:'mine'},{key:'caseControllerPeople',value:'[]'}],{throwOnError:true}),/Another tab/)
+ assert.equal(f.rows.get('a|caseControllerMatterExtraInfo').raw_value,'other tab')
+ assert.equal(f.rows.has('a|caseControllerPeople'),false)
+})
 test('latest edit wins serialized in-flight save and remains pending until acknowledged',async()=>{
  const f=fixture();await f.store.prepare('a');f.store.activate()
  let release;const normal=f.client.rpc;f.client.rpc=async(...args)=>{await new Promise(r=>{release=r});return normal(...args)}
@@ -92,7 +111,7 @@ test('transform disables legacy persistence, dangerous clearing, and snapshot ov
  const source=fs.readFileSync(new URL('../src/App.jsx',import.meta.url),'utf8'),out=transformMioCloudPersistence(source)
  assert.ok(out.includes('const localStorage = mioStorage'));assert.ok(out.includes('mioCloudStore.saveNow'))
  assert.equal(out.includes('window.localStorage'),false);assert.equal(out.includes('localStorage.clear()'),false)
- assert.equal(out.includes("from('case_mio_user_state').upsert"),false)
+ assert.ok(out.includes('mioCloudStore.saveBatchNow(entries, options)'))
  assert.throws(()=>transformMioCloudPersistence('different app'))
 })
 test('remote change detection never replaces pending work and detects deletions',async()=>{

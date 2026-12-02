@@ -162,6 +162,46 @@ export function createMioCloudStore({client, nativeStorage, origin='', delay=350
       return true
     }catch(error){if(current?.phase==='ready'&&current.pending.has(key)){current.error=error.message||String(error);notify()}if(throwOnError)throw error;return false}
   }
+  async function saveBatchNow(entries,{throwOnError=false}={}) {
+    try {
+      const s=ready()
+      const changes=(Array.isArray(entries)?entries:[]).map(({key,value})=>({key:String(key),raw_value:String(value??'')}))
+      if(!changes.length)return true
+      if(new Set(changes.map(row=>row.key)).size!==changes.length||changes.some(row=>!isAppKey(row.key)))throw new Error('Invalid cloud save batch.')
+      await enqueue(s,async()=>{
+        check(s)
+        if(s.phase!=='ready')throw new Error('Cloud saving is paused.')
+        if(changes.some(row=>s.pending.has(row.key)||s.resolvedKeys?.has(row.key)))throw new Error('Another edit to these records is pending. Resolve the cloud-save notice before retrying.')
+        const keys=changes.map(row=>row.key)
+        const {data:remote,error:readError}=await client.from('case_mio_user_state').select('key,raw_value,updated_at').eq('user_id',s.id).in('key',keys)
+        check(s)
+        if(readError)throw readError
+        for(const row of remote||[]){
+          const prior=s.baseline.get(row.key)
+          if((!prior||prior.updated_at!==row.updated_at)&&row.raw_value!==changes.find(change=>change.key===row.key)?.raw_value)throw new Error('Another tab changed these records. Reload before saving the scan.')
+        }
+        for(const change of changes)if(s.baseline.has(change.key)&&!(remote||[]).some(row=>row.key===change.key))throw new Error('Another tab changed these records. Reload before saving the scan.')
+        const now=new Date().toISOString()
+        const rows=changes.map(row=>{
+          let json_value=null
+          try{const parsed=JSON.parse(row.raw_value);if(typeof parsed!=='string')json_value=parsed}catch{}
+          return {...row,json_value,user_id:s.id,origin,updated_at:now}
+        })
+        const {data:confirmed,error}=await client.from('case_mio_user_state').upsert(rows,{onConflict:'user_id,key'}).select('key,raw_value,updated_at')
+        check(s)
+        if(error)throw error
+        if(!Array.isArray(confirmed)||changes.some(change=>!confirmed.some(row=>row.key===change.key&&row.raw_value===change.raw_value)))throw new Error('The cloud did not confirm every saved record. Reload and review the matter before retrying.')
+        for(const row of confirmed){
+          s.baseline.set(row.key,{...row,user_id:s.id})
+          s.values.set(row.key,row.raw_value)
+          s.savedRevision=(s.savedRevision||0)+1
+          for(const fn of savedListeners){try{fn({owner:s.id,key:row.key})}catch{}}
+        }
+        notify()
+      })
+      return true
+    }catch(error){if(throwOnError)throw error;return false}
+  }
   const legacyEntries=()=>nativeKeys().filter(isAppKey).map(key=>({key,raw_value:nativeStorage.getItem(key)})).filter(r=>r.raw_value!=null)
   async function archive(rows,reason='legacy-browser') {
     const s=current;if(!s)throw new Error('Sign in before preserving browser data.');check(s)
@@ -225,7 +265,7 @@ export function createMioCloudStore({client, nativeStorage, origin='', delay=350
   }
   return {storage:new Proxy(storage,{ownKeys:()=>Array.from({length:storage.length},(_,i)=>storage.key(i)),getOwnPropertyDescriptor(target,key){if(storage.getItem(key)!=null)return{enumerable:true,configurable:true,value:storage.getItem(key)};return Object.getOwnPropertyDescriptor(target,key)}}),
     prepare,activate(){if(current?.phase==='prepared'){current.phase='ready';notify();if(current.pending.size)schedule(current)}},
-    stage,saveNow,flushAll,archive,migrateLegacy,legacyEntries,preservePending,status,checkRemoteChanges,useCloudVersion,
+    stage,saveNow,saveBatchNow,flushAll,archive,migrateLegacy,legacyEntries,preservePending,status,checkRemoteChanges,useCloudVersion,
     subscribeSaved(fn){savedListeners.add(fn);return()=>savedListeners.delete(fn)},
     // Deliberately excludes pending edits and credentials. Do not use records()
     // for tab handoff: that method includes unsaved working values.
