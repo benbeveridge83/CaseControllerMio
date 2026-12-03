@@ -22,6 +22,7 @@ import { buildAuthorizationUrl } from '../../lib/paralegal/microsoft/oauth.js'
 import { signOAuthState } from '../../lib/paralegal/microsoft/state.js'
 import { createEmailTokenStore } from '../../lib/email/tokenStore.js'
 import { usableEmailToken } from '../../lib/email/connection.js'
+import { moveMessageToRead } from '../../lib/email/readFolder.js'
 import * as graphMail from '../../lib/email/graphMail.js'
 import { classifyEmail, draftReply } from '../../lib/email/classify.js'
 import { EMAIL_CATEGORIES, normalizeCategories } from '../../lib/email/categories.js'
@@ -33,11 +34,11 @@ import { PUBLIC_SUPABASE_URL } from '../../src/mioSupabasePublic.js'
 const PRIMARY_MAILBOX = 'ben@beveridgelawfirm.com'
 export const DEFAULT_MAILBOXES = ['ben@beveridgelawfirm.com', 'service@beveridgelawfirm.com', 'office@beveridgelawfirm.com', 'billing@beveridgelawfirm.com']
 
-// Read-only Graph scopes for the dashboard: own + shared mailboxes, calendar and
-// OneDrive context. No send scopes — this task never sends automatically.
+// Read/write is required for explicit moves to Read in own/shared mailboxes.
+// Calendar and OneDrive context remain read-only; no send scope is requested.
 const EMAIL_GRAPH_SCOPES = [
   'openid', 'profile', 'email', 'offline_access',
-  'Mail.Read', 'Mail.Read.Shared',
+  'Mail.ReadWrite', 'Mail.ReadWrite.Shared',
   'Calendars.Read', 'Files.Read.All',
 ]
 
@@ -84,7 +85,7 @@ function normalizeMessage(raw, accountEmail, folderId) {
 
 async function tokenForMailbox(store, userId, mailbox) {
   const own = await usableEmailToken(store, userId, mailbox)
-  if (own) return { token: own, base: '/me' }
+  if (own) return { token: own, base: `/users/${mailbox}` }
   if (mailbox !== PRIMARY_MAILBOX) {
     const primary = await usableEmailToken(store, userId, PRIMARY_MAILBOX)
     if (primary) return { token: primary, base: `/users/${mailbox}` }
@@ -105,6 +106,7 @@ export default async function handler(req, res) {
       case 'messages': return messages(req, res, user)
       case 'message': return message(req, res, user)
       case 'thread': return thread(req, res, user)
+      case 'move_to_read': return await moveToRead(req, res, user)
       case 'classify': return classify(req, res, user)
       case 'draft': return draft(req, res, user)
       case 'settings': return settings(req, res, user)
@@ -119,7 +121,7 @@ export default async function handler(req, res) {
 
 function missingScopes(scopes = []) {
   const have = new Set((scopes || []).map((s) => s.toLowerCase()))
-  const required = ['Mail.Read', 'Mail.Read.Shared', 'Calendars.Read', 'Files.Read.All']
+  const required = ['Mail.ReadWrite', 'Mail.ReadWrite.Shared', 'Calendars.Read', 'Files.Read.All']
   return required.filter((s) => !have.has(s.toLowerCase()) && !(s === 'Mail.Read' && have.has('mail.readwrite')))
 }
 
@@ -343,4 +345,22 @@ async function resolutions(req, res, user) {
   const { data, error } = await db.from('mio_email_resolutions').select('message_id, category, resolved, resolved_at').eq('user_id', user.id)
   if (error) throw Object.assign(new Error('Could not load resolutions.'), { statusCode: 500 })
   return res.status(200).json({ ok: true, resolutions: toIndex(data || []) })
+}
+
+async function moveToRead(req, res, user) {
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed.' })
+  const accountEmail = String(req.body?.accountEmail || '').trim().toLowerCase()
+  const id = String(req.body?.id || '')
+  if (!DEFAULT_MAILBOXES.includes(accountEmail) || !id || id.length > 2048) return res.status(400).json({ error: 'A valid source mailbox and message are required.' })
+  const connection = await tokenForMailbox(createEmailTokenStore(), user.id, accountEmail)
+  if (!connection) return res.status(409).json({ error: `Connect ${accountEmail} first.` })
+  const scopes = new Set((connection.token.scopes || []).map(s => s.toLowerCase()))
+  if (!scopes.has('mail.readwrite') && !scopes.has('mail.readwrite.shared')) return res.status(409).json({ error: 'Moving email needs Outlook write permission. Reconnect in Mailbox settings, then try again.' })
+  try {
+    const result = await moveMessageToRead({ accessToken: connection.token.accessToken, accountEmail, messageId: id })
+    return res.status(200).json({ ok: true, id, accountEmail, destination: result.destination })
+  } catch (err) {
+    if ([401,403].includes(Number(err.statusCode))) return res.status(409).json({ error: `Reconnect ${accountEmail} with mail write access in Mailbox settings. Shared mailboxes also require Microsoft 365 permission.` })
+    throw err
+  }
 }

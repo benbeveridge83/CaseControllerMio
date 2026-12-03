@@ -25,6 +25,7 @@ async function request(action, { method = 'GET', body, params } = {}) {
 }
 
 export const emailClient = {
+  moveToRead: (id, accountEmail) => request('move_to_read', { method: 'POST', body: { id, accountEmail } }),
   status: () => request('status'),
   connectStart: (account) => request('connect_start', { method: 'POST', body: { account } }),
   disconnect: (account) => request('disconnect', { method: 'POST', body: { account } }),

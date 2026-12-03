@@ -1,0 +1,81 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
+import { transformWithOxc } from 'vite'
+import { JSDOM } from 'jsdom'
+import React, { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { emailDocument } from '../src/email/presentation.js'
+
+test('email reader, matter navigation, time defaults and partial bulk moves preserve mailbox identity', async () => {
+  const dom = new JSDOM('<div id="root"></div>', { url: 'https://mio.test/#email' })
+  for (const key of ['window','document','localStorage','Event','DOMParser','HTMLElement']) globalThis[key] = dom.window[key]
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  const emailClient = {}, supabase = {}
+  globalThis.__emailTestClient = emailClient; globalThis.__emailTestSupabase = supabase
+  const ben = 'ben@beveridgelawfirm.com', service = 'service@beveridgelawfirm.com'
+  const messages = [ben, service].map(accountEmail => ({ id: 'same-id', accountEmail, subject: 'Proposed order', from: 'client@example.test', bodyPreview: 'Please see attached order', receivedDateTime: '2026-12-03T14:00:00Z' }))
+  const matters = [{ id: 'm1', name: 'Divorce 12345', clients: { first_name: 'Muhammed', last_name: 'Sallah', email: 'client@example.test' } }]
+  const moved = [], billed = []
+  Object.assign(emailClient, {
+    status: async () => ({ accounts: [{ accountEmail: ben }] }), folders: async () => ({ folders: [] }), getSettings: async () => ({ settings: {} }), resolutions: async () => ({ resolutions: {} }), messages: async () => ({ messages }),
+    classify: async () => ({ categories: ['orders'], topics: {} }),
+    message: async (id, accountEmail) => ({ message: { ...messages.find(m => m.accountEmail === accountEmail), bodyType: 'html', body: '<p>Hello Ben,<br>Please review.</p><script>alert(1)</script><img src="https://tracking.test/pixel">' } }),
+    moveToRead: async (id, accountEmail) => { moved.push([id, accountEmail]); if (accountEmail === service) throw new Error('Reconnect Service') },
+  })
+  supabase.from = () => ({ select: () => ({ order: async () => ({ data: matters }) }) })
+  const componentPath = new URL('../src/email/.email-actions-test.mjs', import.meta.url)
+  const source = await fs.readFile(new URL('../src/email/EmailDashboard.jsx', import.meta.url), 'utf8')
+  await fs.writeFile(componentPath, (await transformWithOxc(source.replace("import './emailDashboard.css'", '').replace("import { emailClient } from './emailClient.js'", 'const emailClient = globalThis.__emailTestClient').replace("import { supabase } from '../supabaseClient.js'", 'const supabase = globalThis.__emailTestSupabase'), 'EmailDashboard.jsx', { jsx: { runtime: 'automatic' } })).code)
+  const root = createRoot(document.getElementById('root'))
+  try {
+    const { default: Dashboard } = await import(componentPath.href)
+    await act(async () => { root.render(React.createElement(Dashboard, { userId: 'u1', onAddTime: context => billed.push(context) })); await new Promise(r => setTimeout(r, 25)) })
+    assert.equal(document.querySelectorAll('.mio-email-row').length, 2)
+    assert.match(document.querySelectorAll('.mio-email-row')[0].textContent, /Ben/)
+    const button = (label, parent = document) => [...parent.querySelectorAll('button')].find(b => b.textContent === label)
+    await act(async () => button('◷ Time').click())
+    assert.deepEqual(billed.pop(), { entry_type: 'time', matter_id: 'm1', billing_time: .1, description: 'Respond to matter email' })
+    await act(async () => document.querySelector('.mio-email-row-main').click())
+    const dialog = document.querySelector('[role=dialog]')
+    assert.ok(dialog)
+    const frame = dialog.querySelector('iframe')
+    assert.ok(frame.srcdoc.includes('Hello Ben'))
+    assert.ok(!frame.srcdoc.includes('<script>'))
+    assert.ok(!frame.srcdoc.includes('https://tracking.test'))
+    assert.ok(!frame.getAttribute('sandbox').includes('allow-scripts'))
+    await act(async () => button('◷ Add time', dialog).click())
+    assert.equal(document.querySelector('[role=dialog]'), null)
+    assert.equal(billed.pop().matter_id, 'm1')
+    await act(async () => button('By Matter').click())
+    const link = document.querySelector('nav[aria-label="Email matter contents"] a')
+    assert.match(link.textContent, /Muhammed Sallah/)
+    assert.match(link.textContent, /Divorce 12345/)
+    let scrolled = false
+    document.getElementById('email-matter-m1').scrollIntoView = () => { scrolled = true }
+    await act(async () => link.click())
+    assert.equal(scrolled, true)
+    await act(async () => document.querySelector('[aria-label="Select all visible emails"]').click())
+    assert.match(document.querySelector('.mio-email-bulk').textContent, /2 selected \(Ben: 1 · Service: 1\)/)
+    await act(async () => button('Move selected to Read').click())
+    assert.deepEqual(moved, [['same-id', ben], ['same-id', service]])
+    assert.equal(document.querySelectorAll('.mio-email-row').length, 1)
+    assert.match(document.querySelector('.mio-email-row').textContent, /Service/)
+    assert.equal(document.querySelector('.mio-email-row-select').checked, true)
+    assert.match(document.querySelector('[role=alert]').textContent, /Reconnect Service/)
+  } finally {
+    await act(async () => root.unmount())
+    delete globalThis.__emailTestClient; delete globalThis.__emailTestSupabase
+    await fs.unlink(componentPath)
+    dom.window.close()
+  }
+})
+
+test('email HTML removes active content, unsafe links and event handlers', () => {
+  const dom = new JSDOM(''); globalThis.DOMParser = dom.window.DOMParser
+  const html = emailDocument('<p onclick="run()">Hi</p><a href="javascript:run()">click</a><form action="https://evil.test"><input></form><iframe src="https://evil.test"></iframe><img src="https://evil.test/pixel"><a href="https://example.test">Safe link</a>')
+  assert.ok(!/onclick|javascript:|<iframe|<form|<input|evil\.test/.test(html))
+  assert.ok(html.includes('https://example.test'))
+  assert.ok(html.includes("default-src 'none'"))
+  dom.window.close()
+})
