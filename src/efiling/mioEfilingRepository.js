@@ -13,6 +13,8 @@ function clone(value) {
 export function createInMemoryEfilingRepository() {
   const drafts = new Map()
   const events = []
+  const matterProfiles = new Map()
+  const firmDefaults = new Map()
   return {
     mode: 'memory',
     async saveDraft(ownerId, draft, eventType = 'draft_saved') {
@@ -49,6 +51,24 @@ export function createInMemoryEfilingRepository() {
       return events
         .filter((entry) => entry.ownerId === ownerId && (!matterId || entry.matterId === matterId))
         .map(clone)
+    },
+    async getMatterProfile(ownerId, matterId) {
+      const record = matterProfiles.get(`${String(ownerId)}::${String(matterId)}`)
+      return record ? clone(record) : null
+    },
+    async saveMatterProfile(ownerId, matterId, profile) {
+      const record = { ...clone(profile || {}), ownerId, matterId: String(matterId || ''), updatedAt: new Date().toISOString() }
+      matterProfiles.set(`${String(ownerId)}::${String(matterId)}`, record)
+      return clone(record)
+    },
+    async getFirmDefaults(ownerId) {
+      const record = firmDefaults.get(String(ownerId))
+      return record ? clone(record) : null
+    },
+    async saveFirmDefaults(ownerId, defaults) {
+      const record = { ...clone(defaults || {}), ownerId, updatedAt: new Date().toISOString() }
+      firmDefaults.set(String(ownerId), record)
+      return clone(record)
     },
   }
 }
@@ -174,6 +194,40 @@ export function createSupabaseEfilingRepository(client, options = {}) {
       const { data, error } = await query
       if (error) throw new Error(error.message)
       return data || []
+    },
+    async getMatterProfile(ownerId, matterId) {
+      if (!client) throw new Error('E-filing Supabase repository requires a Supabase client.')
+      const { data, error } = await client.from('mio_efiling_matter_profiles').select('profile').eq('owner_id', ownerId).eq('matter_id', String(matterId)).maybeSingle()
+      if (error) {
+        if (error.code === 'PGRST205') return null
+        throw new Error(error.message)
+      }
+      return data?.profile || null
+    },
+    async saveMatterProfile(ownerId, matterId, profile) {
+      if (!client) throw new Error('E-filing Supabase repository requires a Supabase client.')
+      const { data, error } = await client.from('mio_efiling_matter_profiles')
+        .upsert({ owner_id: ownerId, matter_id: String(matterId), profile: profile || {}, updated_at: new Date().toISOString() }, { onConflict: 'owner_id,matter_id' })
+        .select('profile').maybeSingle()
+      if (error) throw new Error(error.message)
+      return data?.profile || null
+    },
+    async getFirmDefaults(ownerId) {
+      if (!client) throw new Error('E-filing Supabase repository requires a Supabase client.')
+      const { data, error } = await client.from('mio_efiling_firm_defaults').select('defaults').eq('owner_id', ownerId).maybeSingle()
+      if (error) {
+        if (error.code === 'PGRST205') return null
+        throw new Error(error.message)
+      }
+      return data?.defaults || null
+    },
+    async saveFirmDefaults(ownerId, defaults) {
+      if (!client) throw new Error('E-filing Supabase repository requires a Supabase client.')
+      const { data, error } = await client.from('mio_efiling_firm_defaults')
+        .upsert({ owner_id: ownerId, defaults: defaults || {}, updated_at: new Date().toISOString() }, { onConflict: 'owner_id' })
+        .select('defaults').maybeSingle()
+      if (error) throw new Error(error.message)
+      return data?.defaults || null
     },
   }
 }

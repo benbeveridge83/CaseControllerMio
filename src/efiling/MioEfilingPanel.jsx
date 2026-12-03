@@ -3,6 +3,7 @@ import { autoFillEfilingDraft } from './mioEfilingAutoFill.js'
 import { validateEfilingDraft } from './mioEfilingValidation.js'
 import { assessSubmitReadiness, assertEfilingSubmissionAllowed } from './mioEfilingFlags.js'
 import { EFILING_MODES, filingModeLabel, isServiceMode } from './mioEfilingModel.js'
+import { mergeEfilingProfile, profileToDraftOverrides, draftToMatterProfilePatch, draftToFirmDefaultsPatch, efilingProfileExceptions, matterParties, isPlaceholderTylerIdentifier } from './mioEfilingProfile.js'
 import MioEfilingStatusHistory from './MioEfilingStatusHistory.jsx'
 import './mioEfiling.css'
 
@@ -19,6 +20,7 @@ export default function MioEfilingPanel({
   provider = null,
   repository = null,
   historyRepository = null,
+  profileRepository = null,
   ownerId = '',
   onSaved = null,
 }) {
@@ -34,9 +36,14 @@ export default function MioEfilingPanel({
   const [paymentAccounts, setPaymentAccounts] = useState([])
   const [feeResult, setFeeResult] = useState(null)
   const [savedDrafts, setSavedDrafts] = useState([])
+  const [matterProfile, setMatterProfile] = useState(null)
+  const [firmDefaults, setFirmDefaults] = useState(null)
+  const [profileExceptions, setProfileExceptions] = useState([])
+  const [firmEditorOpen, setFirmEditorOpen] = useState(false)
 
   const readiness = useMemo(() => assessSubmitReadiness(flags, settings), [flags, settings])
   const selectedDocument = useMemo(() => findDocument(safeDocuments, draft.documentId), [safeDocuments, draft.documentId])
+  const parties = useMemo(() => matterParties(matter), [matter])
 
   function rebuildDraft(document) {
     setDraft((current) => {
@@ -91,6 +98,26 @@ export default function MioEfilingPanel({
     })
     return () => { cancelled = true }
   }, [repository, ownerId, matter.id])
+
+  // Load the persistent matter profile + firm defaults once and pre-fill the
+  // review from them, so the user does not re-enter court/party/attorney/contact
+  // or payment selections on every filing.
+  useEffect(() => {
+    const repo = profileRepository || historyRepository
+    if (!repo || !ownerId || !matter.id) return
+    let cancelled = false
+    Promise.allSettled([repo.getFirmDefaults(ownerId), repo.getMatterProfile(ownerId, matter.id)]).then(([firmResult, matterResult]) => {
+      if (cancelled) return
+      const firm = firmResult.status === 'fulfilled' && firmResult.value ? firmResult.value : {}
+      const matterP = matterResult.status === 'fulfilled' && matterResult.value ? matterResult.value : {}
+      setFirmDefaults(firm)
+      setMatterProfile(matterP)
+      const profile = mergeEfilingProfile({ firmDefaults: firm, matterProfile: matterP })
+      setProfileExceptions(efilingProfileExceptions({ profile, filingMode: matterP.filingMode || firm.defaultFilingMode }))
+      setDraft((current) => ({ ...current, ...profileToDraftOverrides(profile), updatedAt: new Date().toISOString() }))
+    })
+    return () => { cancelled = true }
+  }, [profileRepository, historyRepository, ownerId, matter.id])
 
   function handleSelectDocument(event) {
     const document = findDocument(safeDocuments, event.target.value)
@@ -185,6 +212,56 @@ export default function MioEfilingPanel({
     }
   }
 
+  async function handleSaveDefaults() {
+    const repo = profileRepository || historyRepository
+    if (!repo || !ownerId || !matter.id) {
+      setError('No profile repository is configured for this matter.')
+      return
+    }
+    setBusy('saving-defaults')
+    setError('')
+    try {
+      const patch = draftToMatterProfilePatch(draft, matterProfile || {})
+      await repo.saveMatterProfile(ownerId, matter.id, patch)
+      setMatterProfile(patch)
+      const profile = mergeEfilingProfile({ firmDefaults: firmDefaults || {}, matterProfile: patch })
+      setProfileExceptions(efilingProfileExceptions({ profile, filingMode: patch.filingMode }))
+      setNotice('Matter e-filing defaults saved.')
+    } catch (saveError) {
+      setError(saveError?.message || 'Failed to save matter defaults.')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  function handleFirmFieldChange(field, value) {
+    setFirmDefaults((current) => ({ ...(current || {}), [field]: value }))
+  }
+
+  function handleSeedFirmFromDraft() {
+    setFirmDefaults((current) => draftToFirmDefaultsPatch(draft, current || {}))
+  }
+
+  async function handleSaveFirmDefaults() {
+    const repo = profileRepository || historyRepository
+    if (!repo || !ownerId) {
+      setError('No profile repository is configured.')
+      return
+    }
+    setBusy('saving-firm')
+    setError('')
+    try {
+      const patch = { ...(firmDefaults || {}), schemaVersion: 'efiling-firm-defaults-v1' }
+      await repo.saveFirmDefaults(ownerId, patch)
+      setFirmDefaults(patch)
+      setNotice('Firm e-filing defaults saved.')
+    } catch (saveError) {
+      setError(saveError?.message || 'Failed to save firm defaults.')
+    } finally {
+      setBusy('')
+    }
+  }
+
   const blockingFields = validation.blockingIssues.map((item) => item.field)
   const canSubmitMock = validation.ready && readiness.allowed.mock
   const badgeClass = validation.status === 'valid' ? 'mio-efiling-badge--valid' : validation.status === 'blocked' ? 'mio-efiling-badge--blocked' : 'mio-efiling-badge--mock'
@@ -267,6 +344,26 @@ export default function MioEfilingPanel({
 
       <div className="mio-efiling-row">
         <label className="mio-efiling-field">
+          <strong>Filing party</strong>
+          {parties.length ? (
+            <select value={draft.filingPartyName} onChange={(event) => {
+              const party = parties.find((item) => item.name === event.target.value)
+              handleFieldChange('filingPartyName', event.target.value)
+              handleFieldChange('filingPartyParticipantId', party?.id || '')
+            }}>
+              <option value="">Select a party…</option>
+              {parties.map((party) => (
+                <option key={party.id} value={party.name}>{party.name}{party.role ? ` (${party.role})` : ''}</option>
+              ))}
+            </select>
+          ) : (
+            <input value={draft.filingPartyName} onChange={(event) => handleFieldChange('filingPartyName', event.target.value)} />
+          )}
+          {draft.filingPartyParticipantId && isPlaceholderTylerIdentifier(draft.filingPartyParticipantId) && (
+            <span className="mio-efiling-muted" style={{ marginTop: 4 }}>⚠ mock ID</span>
+          )}
+        </label>
+        <label className="mio-efiling-field">
           <strong>Filing attorney</strong>
           <input value={draft.filingAttorneyName} onChange={(event) => handleFieldChange('filingAttorneyName', event.target.value)} aria-invalid={blockingFields.includes('filingAttorneyId')} />
         </label>
@@ -337,6 +434,90 @@ export default function MioEfilingPanel({
           </div>
         </div>
       )}
+
+      <div>
+        <h3>Matter E-Filing Profile</h3>
+        {provider?.mode === 'mock' && (
+          <div className="mio-efiling-issue mio-efiling-issue--warning" style={{ marginBottom: 8 }}>
+            ⚠️ Mock provider is active — court, case, party, account, and service identifiers shown here are placeholders, not real Tyler identifiers.
+          </div>
+        )}
+        <div className="mio-efiling-muted">
+          {profileExceptions.length === 0 ? (
+            <div className="mio-efiling-notice">Matter profile is complete — saved defaults are reused for each filing.</div>
+          ) : (
+            profileExceptions.map((ex) => (
+              <div key={ex.field} className={`mio-efiling-issue ${ex.severity === 'blocking' ? 'mio-efiling-issue--blocking' : 'mio-efiling-issue--warning'}`}>
+                <span>{ex.severity === 'blocking' ? '⛔' : '⚠️'}</span>
+                <span><strong>{ex.field}:</strong> {ex.message}{ex.fix ? ` ${ex.fix}` : ''}</span>
+              </div>
+            ))
+          )}
+          <button type="button" onClick={handleSaveDefaults} disabled={Boolean(busy) || !(profileRepository || historyRepository) || !ownerId}>
+            {busy === 'saving-defaults' ? 'Saving…' : 'Save current values as matter defaults'}
+          </button>
+        </div>
+      </div>
+
+      <div>
+        <h3 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          Firm E-Filing Defaults
+          <button type="button" onClick={() => setFirmEditorOpen((open) => !open)}>{firmEditorOpen ? 'Hide' : 'Edit'}</button>
+        </h3>
+        {firmEditorOpen && (
+          <div className="mio-efiling-muted">
+            <div className="mio-efiling-row">
+              <label className="mio-efiling-field">
+                <strong>Default attorney name</strong>
+                <input value={firmDefaults?.filingAttorneyName || ''} onChange={(e) => handleFirmFieldChange('filingAttorneyName', e.target.value)} />
+              </label>
+              <label className="mio-efiling-field">
+                <strong>Bar number</strong>
+                <input value={firmDefaults?.filingAttorneyBarNumber || ''} onChange={(e) => handleFirmFieldChange('filingAttorneyBarNumber', e.target.value)} />
+              </label>
+              <label className="mio-efiling-field">
+                <strong>Attorney participant ID</strong>
+                <input value={firmDefaults?.filingAttorneyParticipantId || ''} onChange={(e) => handleFirmFieldChange('filingAttorneyParticipantId', e.target.value)} placeholder="Tyler participant ID" />
+              </label>
+            </div>
+            <div className="mio-efiling-row">
+              <label className="mio-efiling-field">
+                <strong>Default filing mode</strong>
+                <select value={firmDefaults?.defaultFilingMode || ''} onChange={(e) => handleFirmFieldChange('defaultFilingMode', e.target.value)}>
+                  <option value="">Choose…</option>
+                  {Object.values(EFILING_MODES).map((mode) => (
+                    <option key={mode.value} value={mode.value}>{mode.label}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="mio-efiling-field">
+                <strong>Payment account ID</strong>
+                <input value={firmDefaults?.paymentAccountId || ''} onChange={(e) => handleFirmFieldChange('paymentAccountId', e.target.value)} placeholder="Tyler PaymentID" />
+              </label>
+              <label className="mio-efiling-field">
+                <strong>Payment account label</strong>
+                <input value={firmDefaults?.paymentAccountLabel || ''} onChange={(e) => handleFirmFieldChange('paymentAccountLabel', e.target.value)} />
+              </label>
+            </div>
+            <div className="mio-efiling-row">
+              <label className="mio-efiling-field">
+                <strong>Default filing party name</strong>
+                <input value={firmDefaults?.filingPartyName || ''} onChange={(e) => handleFirmFieldChange('filingPartyName', e.target.value)} />
+              </label>
+              <label className="mio-efiling-field">
+                <strong>Party participant ID</strong>
+                <input value={firmDefaults?.filingPartyParticipantId || ''} onChange={(e) => handleFirmFieldChange('filingPartyParticipantId', e.target.value)} placeholder="Tyler participant ID" />
+              </label>
+            </div>
+            <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
+              <button type="button" onClick={handleSeedFirmFromDraft}>Use current draft values</button>
+              <button type="button" className="mio-efiling-primary" onClick={handleSaveFirmDefaults} disabled={Boolean(busy) || !(profileRepository || historyRepository) || !ownerId}>
+                {busy === 'saving-firm' ? 'Saving…' : 'Save firm defaults'}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
 
       <div>
         <h3>Validation</h3>
