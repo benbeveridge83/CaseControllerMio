@@ -13,7 +13,7 @@ export function applyDocumentSignaturesMount(source) {
   app = insert(app, '  function renderClientDashboardFeeAgreement(matter) {', `
   function renderMioSignatures(matter) {
     return <React.Suspense fallback={<p role="status">Loading e-signatures…</p>}>
-      <MioSignatureWorkspace key={matter?.id || 'all'} matter={matter} matters={matters} staffEmail={session?.user?.email} />
+      <MioSignatureWorkspace key={matter?.id || 'all'} matter={matter} matters={matters} partiesByMatter={litigationPartiesIndex} staffEmail={session?.user?.email} />
     </React.Suspense>
   }
 `, true)

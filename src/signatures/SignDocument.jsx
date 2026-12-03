@@ -3,7 +3,7 @@ import { signatureRequest } from './api.js'
 import SignaturePdf from './SignaturePdf.jsx'
 import './signatures.css'
 
-export default function SignDocument({ id, token }) {
+export default function SignDocument({ id, signerId, token }) {
   const [request, setRequest] = useState(null)
   const [name, setName] = useState('')
   const [consent, setConsent] = useState(false)
@@ -14,12 +14,12 @@ export default function SignDocument({ id, token }) {
 
   useEffect(() => {
     const controller = new AbortController()
-    signatureRequest('load', { id, token }, { signal: controller.signal })
+    signatureRequest('load', { id, signer_id: signerId, token }, { signal: controller.signal })
       .then(result => { if (!controller.signal.aborted) setRequest(result) })
       .catch(problem => { if (!controller.signal.aborted) setError(problem.message) })
       .finally(() => { if (!controller.signal.aborted) setBusy(false) })
     return () => controller.abort()
-  }, [id, token, reload])
+  }, [id, signerId, token, reload])
 
   async function sign(event) {
     event.preventDefault()
@@ -28,7 +28,7 @@ export default function SignDocument({ id, token }) {
     setError('')
     try {
       setRequest(await signatureRequest('sign', {
-        id, token, name, consent, date: request.date, original_sha256: request.original_sha256,
+        id, signer_id: signerId, token, name, consent, date: request.date, original_sha256: request.original_sha256,
       }))
     } catch (problem) {
       setError(problem.message)
@@ -45,6 +45,12 @@ export default function SignDocument({ id, token }) {
       {!request && error && <button type="button" onClick={() => {
         setBusy(true); setError(''); setReload(value => value + 1)
       }}>Try again</button>}
+      {request?.status === 'signature_received' && <>
+        <p role="status">Your signature is recorded. Use this link to download the completed PDF once everyone has signed.</p>
+        <button type="button" disabled={busy} onClick={() => {
+          setBusy(true); setError(''); setReload(value => value + 1)
+        }}>Check status</button>
+      </>}
       {request?.status === 'signed' && <>
         <p role="status">Your document is signed.</p>
         <a href={request.download_url} referrerPolicy="no-referrer">Download signed PDF</a>

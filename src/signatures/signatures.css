@@ -41,3 +41,13 @@
 .mio-sign-public form { margin-top: 16px; }
 .mio-sign-check { display: flex; align-items: baseline; gap: 8px; margin-bottom: 14px; }
 @media (max-width: 820px) { .mio-sign-request { grid-template-columns: 1fr; } }
+
+.mio-sign-signer { border: 1px solid var(--sig-border); border-radius: 6px; padding: 10px 12px; margin: 0 0 10px; }
+.mio-sign-signer h4 { margin: 0; }
+.mio-sign-add-signer { margin-bottom: 16px; }
+.mio-sign-recipient-list { list-style: none; margin: 6px 0 0; padding: 0; }
+.mio-sign-recipient-list li + li { margin-top: 8px; }
+.mio-sign-recipient-list button { margin-top: 4px; }
+.mio-sign-box[data-signer="1"] { border-color: #417a53; background: #d8f3dcdd; }
+.mio-sign-box[data-signer="2"] { border-color: #986325; background: #ffe9c9dd; }
+.mio-sign-box[data-signer="3"] { border-color: #945070; background: #f8daebdd; }
