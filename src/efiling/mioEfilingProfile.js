@@ -251,14 +251,36 @@ export function efilingProfileExceptions({
     message: `${label} is not configured in the matter profile.`,
     fix: `Configure ${label} in the matter profile.`,
   })
+  const placeholder = (field, label) => exceptions.push({
+    field,
+    severity: 'blocking',
+    message: `${label} is a placeholder/mock value, not a real Tyler identifier.`,
+    fix: `Resolve the real Tyler ${label} before filing.`,
+  })
+  const checkId = (field, label, value) => {
+    if (!text(value)) missing(field, label)
+    else if (isPlaceholderTylerIdentifier(value)) placeholder(field, label)
+  }
   const mode = text(filingMode) || text(profile.filingMode)
-  if (!text(profile.courtLocationId)) missing('courtLocationId', 'Court location')
-  if (!text(profile.caseTrackingId)) missing('caseTrackingId', 'Tyler case identifier')
-  if (!text(profile.filingPartyParticipantId) && !text(profile.filingPartyName)) missing('filingPartyParticipantId', 'Filing party')
-  if (!text(profile.filingAttorneyParticipantId) && !text(profile.filingAttorneyName)) missing('filingAttorneyParticipantId', 'Filing attorney')
-  if (!text(profile.paymentAccountId)) missing('paymentAccountId', 'Payment account')
-  if ((mode === 'efile_and_serve' || mode === 'eserve_only') && !(profile.serviceRecipients || []).length) {
-    missing('serviceRecipients', 'Service recipients')
+  checkId('courtLocationId', 'Court location', profile.courtLocationId)
+  checkId('caseTrackingId', 'Tyler case identifier', profile.caseTrackingId)
+  if (!text(profile.filingPartyParticipantId) && !text(profile.filingPartyName)) {
+    missing('filingPartyParticipantId', 'Filing party')
+  } else if (text(profile.filingPartyParticipantId) && isPlaceholderTylerIdentifier(profile.filingPartyParticipantId)) {
+    placeholder('filingPartyParticipantId', 'Filing party')
+  }
+  if (!text(profile.filingAttorneyParticipantId) && !text(profile.filingAttorneyName)) {
+    missing('filingAttorneyParticipantId', 'Filing attorney')
+  } else if (text(profile.filingAttorneyParticipantId) && isPlaceholderTylerIdentifier(profile.filingAttorneyParticipantId)) {
+    placeholder('filingAttorneyParticipantId', 'Filing attorney')
+  }
+  checkId('paymentAccountId', 'Payment account', profile.paymentAccountId)
+  if (mode === 'efile_and_serve' || mode === 'eserve_only') {
+    const recipients = profile.serviceRecipients || []
+    if (!recipients.length) missing('serviceRecipients', 'Service recipients')
+    else if (recipients.some((r) => isPlaceholderTylerIdentifier(r.serviceContactId))) {
+      placeholder('serviceRecipients', 'Service recipient')
+    }
   }
   if (text(profile.refreshedAt)) {
     const refreshedMs = Date.parse(profile.refreshedAt)
@@ -312,6 +334,53 @@ export function prepareEfilingFilingFromProfile({
     filingCode: filingCode ? Object.freeze({ ...filingCode }) : null,
     exceptions: Object.freeze(exceptions.map((e) => Object.freeze({ ...e }))),
   })
+}
+
+// Placeholder identifiers are values produced by the mock provider (or test
+// data). They must never be treated as real Tyler identifiers, and they must be
+// surfaced rather than silently reused in a filing.
+const MOCK_ID_PATTERN = /^(mock|demo|test)[-_:]|^(court-|fc-|svc-|acct-|case-mock|envelope-|filing-)/i
+
+export function isPlaceholderTylerIdentifier(value) {
+  return MOCK_ID_PATTERN.test(text(value))
+}
+
+/** Collect selectable parties for a matter so the filing party can be chosen. */
+export function matterParties(matter = {}) {
+  const parties = []
+  const add = (id, name, role) => {
+    const n = text(name)
+    if (!n) return
+    parties.push({ id: text(id) || `party-${parties.length + 1}`, name: n, role: text(role) })
+  }
+  add(matter.client_id || matter.clientId, matter.client_name || matter.clientName, 'client')
+  add(matter.petitioner_id || matter.petitionerId, matter.petitioner_name || matter.petitionerName, 'petitioner')
+  add(matter.respondent_id || matter.respondentId, matter.respondent_name || matter.respondentName, 'respondent')
+  for (const p of (Array.isArray(matter.litigation_parties) ? matter.litigation_parties : [])) {
+    add(p.id, p.name, p.role || p.party_type || 'party')
+  }
+  for (const p of (Array.isArray(matter.opposing_parties) ? matter.opposing_parties : [])) {
+    add(p.id, p.name, 'opposing_party')
+  }
+  for (const p of (Array.isArray(matter.third_parties) ? matter.third_parties : [])) {
+    add(p.id, p.name, 'third_party')
+  }
+  return parties
+}
+
+/** Build a firm-defaults patch from the current draft (Save as firm defaults). */
+export function draftToFirmDefaultsPatch(draft = {}, existing = {}) {
+  const patch = { ...(existing || {}) }
+  const set = (key, value) => { const v = text(value); if (v) patch[key] = v }
+  set('filingAttorneyParticipantId', draft.filingAttorneyId)
+  set('filingAttorneyName', draft.filingAttorneyName)
+  set('filingAttorneyBarNumber', draft.filingAttorneyBarNumber)
+  set('filingPartyParticipantId', draft.filingPartyParticipantId)
+  set('filingPartyName', draft.filingPartyName)
+  set('defaultFilingMode', draft.filingMode)
+  set('paymentAccountId', draft.paymentAccountId)
+  set('paymentAccountLabel', draft.paymentAccountLabel)
+  return patch
 }
 
 
