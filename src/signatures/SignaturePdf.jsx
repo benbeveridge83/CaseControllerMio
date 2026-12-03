@@ -7,11 +7,12 @@ GlobalWorkerOptions.workerSrc = pdfWorker
 const clamp = (number, low, high) => Math.min(high, Math.max(low, number))
 const percent = number => number * 100 + '%'
 
-export default function SignaturePdf({ source, fields, values, onFields, onReady }) {
+export default function SignaturePdf({ source, fields, values, signers = [], onFields, onReady }) {
   const [document, setDocument] = useState(null)
   const [pageIndex, setPageIndex] = useState(0)
   const [size, setSize] = useState(null)
   const [type, setType] = useState('signature')
+  const [signerId, setSignerId] = useState(signers[0]?.id || '')
   const [selected, setSelected] = useState(null)
   const [error, setError] = useState('')
   const canvas = useRef(null)
@@ -80,7 +81,7 @@ export default function SignaturePdf({ source, fields, values, onFields, onReady
     const spec = FIELD_TYPES[type]
     const width = Math.min(0.95, spec.width / size.width)
     const height = Math.min(0.95, spec.height / size.height)
-    const field = { id: crypto.randomUUID(), type, page: pageIndex, width, height,
+    const field = { id: crypto.randomUUID(), type, signer_id: signerId, page: pageIndex, width, height,
       x: clamp(x, 0, 1 - width), y: clamp(y, 0, 1 - height) }
     onFields([...fields, field])
     setSelected(field.id)
@@ -134,6 +135,11 @@ export default function SignaturePdf({ source, fields, values, onFields, onReady
   const currentFields = fields.filter(field => field.page === pageIndex)
   return <div className="mio-sign-pdf">
     {editing && <div className="mio-sign-tools">
+      {signers.length > 1 && <label className="mio-sign-label">Assign fields to
+        <select value={signerId} onChange={event => setSignerId(event.target.value)}>
+          {signers.map(signer => <option key={signer.id} value={signer.id}>{signer.label}</option>)}
+        </select>
+      </label>}
       <div className="mio-sign-actions" role="group" aria-label="Field type">
         {Object.entries(FIELD_TYPES).map(([key, spec]) =>
           <button key={key} type="button" aria-pressed={type === key} onClick={() => setType(key)}>{spec.label}</button>)}
@@ -163,11 +169,13 @@ export default function SignaturePdf({ source, fields, values, onFields, onReady
         const style = { left: percent(field.x), top: percent(field.y), width: percent(field.width), height: percent(field.height) }
         if (!editing) return <div className="mio-sign-overlay" data-field={field.type} style={style} key={index}
           title={label}>{values[field.type] || label}</div>
+        const assigned = signers.findIndex(signer => signer.id === field.signer_id)
+        const fieldLabel = signers.length > 1 ? label + ' · ' + (signers[assigned]?.label || 'Unassigned') : label
         const pointerProps = { onPointerMove: moveDrag, onLostPointerCapture: () => { drag.current = null } }
-        return <div key={field.id} className="mio-sign-box" data-field={field.type} data-selected={selected === field.id}
+        return <div key={field.id} className="mio-sign-box" data-field={field.type} data-selected={selected === field.id} data-signer={assigned % 4} title={fieldLabel}
           style={style} onClick={event => event.stopPropagation()}>
           <button type="button" className="mio-sign-move" onPointerDown={event => startDrag(event, field, false)}
-            {...pointerProps} onFocus={() => setSelected(field.id)} onKeyDown={event => handleFieldKey(event, field)}>{label}</button>
+            {...pointerProps} onFocus={() => setSelected(field.id)} onKeyDown={event => handleFieldKey(event, field)}>{fieldLabel}</button>
           <button type="button" className="mio-sign-resize" tabIndex={-1} aria-label={'Resize ' + label}
             onPointerDown={event => startDrag(event, field, true)} {...pointerProps} />
         </div>

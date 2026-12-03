@@ -36,7 +36,7 @@ function fixture() {
         range(from, to) { subset = [from, to + 1]; return this },
         async upsert(row) {
           if (!items.some(existing => existing.id === row.id)) {
-            items.push({ ...structuredClone(row), delivery_state: 'pending', notification_state: 'pending',
+            items.push({ signers_revision: 0, ...structuredClone(row), delivery_state: 'pending', notification_state: 'pending',
               created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 60_000).toISOString() })
           }
           return { data: null, error: null }
@@ -74,6 +74,7 @@ function fixture() {
     send: async message => {
       mail.push(message)
       if (scenario.sendError) throw scenario.sendError
+      await scenario.deliver?.(message)
     },
     notify: async (_db, row, options) => { notices.push({ row, options }); return 'sent' },
   })
@@ -167,4 +168,92 @@ test('a non-client can sign without a matter and a voided link cannot be used', 
   assert.equal((await scenario.call({ action: 'void', id: body.id })).ok, true)
   const link = publicLink(scenario.mail[1])
   assert.equal((await scenario.call({ ...link, action: 'load' }, null)).status, 404)
+})
+
+async function groupFixture(scenario) {
+  const draft = await requestFixture(scenario)
+  const alice = { id: randomUUID(), recipient_kind: 'client', first_name: 'Example', last_name: 'Client', email: 'client@example.test' }
+  const bob = { id: randomUUID(), recipient_kind: 'party', name: 'Listed Party', email: 'party@example.test' }
+  const fields = draft.fields.map((field, index) => ({ ...field, signer_id: index % 2 ? bob.id : alice.id }))
+  fields.push({ ...fields[0], signer_id: bob.id, y: 0.37 })
+  return { ...draft, signers: [alice, bob], fields, subject: 'Please sign' }
+}
+
+function groupLink(mail) {
+  const url = new URL(mail.content.split('\n').at(-1))
+  return { ...publicLink(mail), signer_id: url.searchParams.get('signer') }
+}
+
+const submission = (link, loaded, name) => ({
+  ...link, action: 'sign', name, date: loaded.date, original_sha256: loaded.original_sha256, consent: true,
+})
+
+test('all invitations are sent together and out-of-order signatures produce one PDF', async () => {
+  const scenario = fixture()
+  const body = await groupFixture(scenario)
+  assert.equal((await scenario.call({ ...body, fields: body.fields.slice(0, -1) })).status, 400)
+  let release
+  const pending = new Promise(resolve => { release = resolve })
+  scenario.deliver = () => {
+    if (scenario.mail.length === 2) release()
+    return pending
+  }
+  const sent = await Promise.race([
+    scenario.call(body),
+    new Promise((_, reject) => {
+      const timeout = setTimeout(() => reject(new Error('Both invitations must begin before either completes.')), 2000)
+      timeout.unref()
+    }),
+  ])
+  assert.equal(sent.request.signers.filter(item => item.sent_at).length, 2)
+  assert.deepEqual(scenario.mail.map(email => email.subject), ['Please sign', 'Please sign'])
+  const links = scenario.mail.map(groupLink)
+  const requestFor = recipient => links.find(link => link.signer_id === body.signers[recipient].id)
+  const firstLink = requestFor(0)
+  const lastLink = requestFor(1)
+  assert.equal((await scenario.call({ ...firstLink, signer_id: lastLink.signer_id, action: 'load' }, null)).status, 404)
+  const lastLoaded = await scenario.call({ ...lastLink, action: 'load' }, null)
+  assert.equal(lastLoaded.name, 'Listed Party')
+  assert.ok(lastLoaded.fields.every(field => field.signer_id === lastLink.signer_id))
+  assert.equal(lastLoaded.signers, undefined)
+  const partial = await scenario.call(submission(lastLink, lastLoaded, 'Listed Party'), null)
+  assert.equal(partial.status, 'signature_received')
+  assert.equal(partial.download_url, undefined)
+  assert.equal(scenario.notices.length, 0)
+  assert.equal((await scenario.call({ action: 'download', id: body.id })).status, 409)
+  const firstLoaded = await scenario.call({ ...firstLink, action: 'load' }, null)
+  const sign = submission(firstLink, firstLoaded, 'Example Client')
+  const finals = await Promise.all([scenario.call(sign, null), scenario.call(sign, null)])
+  assert.equal(finals[0].status, 'signed')
+  assert.equal(finals[0].download_url, finals[1].download_url)
+  assert.equal((await scenario.call({ ...lastLink, action: 'load' }, null)).download_url, finals[0].download_url)
+  assert.equal(scenario.notices.length, 1)
+  assert.equal(scenario.storage.size, 2)
+  assert.equal(scenario.rows[0].evidence.signers.length, 2)
+  const storedPdf = await scenario.storage.get(scenario.rows[0].signed_file).arrayBuffer()
+  assert.equal((await PDFDocument.load(storedPdf)).getPageCount(), 4)
+  const list = await scenario.call({ action: 'list', matter_id: matterId })
+  assert.equal(list.requests.length, 1)
+  assert.equal(list.requests[0].status, 'signed')
+  assert.ok(list.requests[0].signers.every(signer => signer.signed_at && !signer.evidence))
+})
+
+test('a failed signer invitation can be retried independently and void disables all links', async () => {
+  const scenario = fixture()
+  const body = await groupFixture(scenario)
+  scenario.deliver = async message => {
+    if (message.recipient === 'party@example.test') throw new Error('Synthetic email timeout')
+  }
+  const sent = await scenario.call(body)
+  assert.equal(sent.request.signers[0].delivery_state, 'sent')
+  assert.equal(sent.request.signers[1].delivery_state, 'unconfirmed')
+  assert.equal((await scenario.call({ action: 'retry', id: body.id, signer_id: body.signers[1].id })).status, 409)
+  scenario.deliver = undefined
+  const retry = await scenario.call({ action: 'retry', id: body.id, signer_id: body.signers[1].id, verified: true })
+  assert.equal(retry.request.signers[1].delivery_state, 'sent')
+  assert.equal(scenario.mail.filter(message => message.recipient === 'client@example.test').length, 1)
+  assert.equal((await scenario.call({ action: 'void', id: body.id })).ok, true)
+  for (const mail of scenario.mail) {
+    assert.equal((await scenario.call({ ...groupLink(mail), action: 'load' }, null)).status, 404)
+  }
 })
