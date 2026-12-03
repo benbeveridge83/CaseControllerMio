@@ -6,6 +6,11 @@ export const config = { maxDuration: 120 }
 export default async function handler(req, res) {
   if(req.query?.integration==='client_portal') { const {default:portalHandler}=await import('../../lib/portal/handler.js');return portalHandler(req,res) }
 
+  if (req.query?.integration === 'document_signatures') {
+    const { default: signatures } = await import('../../lib/documentSignatures.js')
+    return signatures(req, res)
+  }
+
   if (req.query?.integration === 'tyler_efm') {
     const { default: tylerCallback } = await import('../../lib/efiling/tylerCallbackGateway.js')
     return tylerCallback(req, res)

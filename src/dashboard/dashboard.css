@@ -62,3 +62,7 @@
 .desk-task-actions{display:flex;align-items:center}
 .desk-withdrawal-scroll>button{display:block;padding:6px 7px}
 .desk-bill-indicator{flex-shrink:0;font-size:10px;color:#41566c;font-weight:700;white-space:nowrap}
+
+.mio-work-tabs { display: flex; gap: 8px; }
+.mio-work-tabs button[aria-selected="true"] { font-weight: bold; background: #235e7e; color: #fff; }
+.mio-work-overview { display: contents; }

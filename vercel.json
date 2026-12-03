@@ -2,6 +2,10 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
     {
+      "source": "/api/document-signatures",
+      "destination": "/api/auth/callback?integration=document_signatures"
+    },
+    {
       "source": "/api/client-portal",
       "destination": "/api/auth/callback?integration=client_portal"
     },
