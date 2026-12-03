@@ -1,0 +1,170 @@
+import assert from 'node:assert/strict'
+import { createHash, randomUUID } from 'node:crypto'
+import test from 'node:test'
+import { PDFDocument, degrees } from 'pdf-lib'
+import { createDocumentSignatureHandler } from '../lib/documentSignatures.js'
+import { SIGNATURE_BUCKET } from '../src/signatures/model.js'
+
+const owner = { id: randomUUID(), email: 'staff@beveridgelawfirm.com' }
+const otherOwner = { id: randomUUID(), email: 'other@beveridgelawfirm.com' }
+const matterId = randomUUID()
+
+function fixture() {
+  const storage = new Map()
+  const mail = []
+  const notices = []
+  const rows = []
+  const clients = [{ id: matterId, clients: { first_name: 'Example', last_name: 'Client', email: 'client@example.test' } }]
+  const db = {
+    from(table) {
+      const items = table === 'matters' ? clients : rows
+      const where = []
+      let patch
+      let subset
+      function execute() {
+        const matches = items.filter(row => where.every(filter => filter(row)))
+        if (patch) matches.forEach(row => Object.assign(row, patch))
+        return structuredClone(subset ? matches.slice(...subset) : matches)
+      }
+      return {
+        select() { return this },
+        eq(key, value) { where.push(row => row[key] === value); return this },
+        is(key, value) { where.push(row => (row[key] ?? null) === value); return this },
+        gt(key, value) { where.push(row => row[key] > value); return this },
+        or() { return this },
+        order() { return this },
+        range(from, to) { subset = [from, to + 1]; return this },
+        async upsert(row) {
+          if (!items.some(existing => existing.id === row.id)) {
+            items.push({ ...structuredClone(row), delivery_state: 'pending', notification_state: 'pending',
+              created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 60_000).toISOString() })
+          }
+          return { data: null, error: null }
+        },
+        update(values) { patch = values; return this },
+        async maybeSingle() { return { data: execute()[0] || null, error: null } },
+        then(resolve) { resolve({ data: execute(), error: null }) },
+      }
+    },
+    storage: {
+      from(bucket) {
+        assert.equal(bucket, SIGNATURE_BUCKET)
+        return {
+          async createSignedUploadUrl(path, options) {
+            assert.equal(options.upsert, false)
+            return { data: { path, token: 'upload-only' } }
+          },
+          async upload(path, bytes) { storage.set(path, new Blob([bytes])); return { data: {} } },
+          async download(path) { return { data: storage.get(path) } },
+          async remove(paths) { paths.forEach(path => storage.delete(path)); return { data: [] } },
+          async createSignedUrl(path, seconds) {
+            assert.ok(storage.has(path))
+            return { data: { signedUrl: 'https://storage.example.test/' + path + '?expires=' + seconds } }
+          },
+        }
+      },
+    },
+  }
+  const handler = createDocumentSignatureHandler({
+    db, env: { MIO_FEE_AGREEMENT_LINK_SECRET: 'synthetic-test-key' },
+    authenticate: async (_db, req) => {
+      if (!req.user) throw Object.assign(new Error('Sign in.'), { status: 401 })
+      return req.user
+    },
+    send: async message => {
+      mail.push(message)
+      if (scenario.sendError) throw scenario.sendError
+    },
+    notify: async (_db, row, options) => { notices.push({ row, options }); return 'sent' },
+  })
+  async function call(body, user = owner) {
+    let status
+    let json
+    await handler({ method: 'POST', headers: { 'content-type': 'application/json' }, body, user }, {
+      setHeader() {}, status(value) { status = value; return this }, json(value) { json = value },
+    })
+    return { status, ...json }
+  }
+  const scenario = { call, mail, rows, storage, notices, sendError: null }
+  return scenario
+}
+
+async function requestFixture(fixture, extra = {}) {
+  const id = randomUUID()
+  const pdf = await PDFDocument.create()
+  pdf.addPage([612, 792]).drawText('Synthetic signing document')
+  const alternatePage = pdf.addPage([612, 792])
+  alternatePage.setCropBox(20, 30, 580, 745)
+  alternatePage.setRotation(degrees(90))
+  const bytes = await pdf.save()
+  const upload = await fixture.call({ action: 'upload', id })
+  assert.equal(upload.path, owner.id + '/' + id + '/source.pdf')
+  fixture.storage.set(upload.path, new Blob([bytes]))
+  const fields = ['signature', 'name', 'email', 'date'].map((type, index) => ({
+    type, page: index % 2, x: 0.16, y: 0.2 + index * 0.15, width: 0.5, height: 0.05,
+  }))
+  return { action: 'send', id, matter_id: matterId, recipient_kind: 'client',
+    first_name: 'Example', last_name: 'Client', email: 'client@example.test', document_name: 'Example PDF',
+    subject: 'Please sign this PDF', message: 'Hello Example,\n\nPlease review and sign.',
+    original_sha256: createHash('sha256').update(bytes).digest('hex'), fields, ...extra }
+}
+
+function publicLink(mail) {
+  const url = new URL(mail.content.split('\n').at(-1))
+  return { id: url.searchParams.get('sign-document'), token: url.hash.slice(1) }
+}
+
+test('client request sends the reviewed message once and produces a downloadable signed PDF', async () => {
+  const scenario = fixture()
+  const body = await requestFixture(scenario)
+  assert.equal((await scenario.call({ ...body, email: 'wrong@example.test' })).status, 409)
+  assert.equal((await scenario.call(body, null)).status, 401)
+  const results = await Promise.all([scenario.call(body), scenario.call(body)])
+  assert.ok(results.some(result => result.request?.status === 'awaiting_signature'))
+  assert.equal(scenario.mail.length, 1)
+  assert.equal(scenario.mail[0].subject, body.subject)
+  assert.equal(scenario.mail[0].recipient, body.email)
+  assert.ok(scenario.mail[0].content.startsWith(body.message))
+  assert.equal((await scenario.call(body)).request.status, 'awaiting_signature')
+  assert.equal(scenario.mail.length, 1)
+  assert.equal((await scenario.call({ action: 'list', matter_id: matterId }, otherOwner)).requests.length, 0)
+  assert.equal((await scenario.call({ action: 'list', matter_id: matterId })).requests.length, 1)
+
+  const link = publicLink(scenario.mail[0])
+  assert.equal((await scenario.call({ ...link, token: '0'.repeat(64), action: 'load' }, null)).status, 404)
+  const loaded = await scenario.call({ ...link, action: 'load' }, null)
+  assert.equal(loaded.name, 'Example Client')
+  assert.equal(loaded.email, body.email)
+  assert.equal(loaded.fields.length, 4)
+  const sign = { ...link, action: 'sign', name: 'Example Client', date: loaded.date,
+    original_sha256: loaded.original_sha256, consent: true }
+  assert.equal((await scenario.call({ ...sign, consent: false }, null)).status, 400)
+  assert.equal((await scenario.call({ ...sign, date: '01/01/2001' }, null)).status, 409)
+  const signed = await Promise.all([scenario.call(sign, null), scenario.call(sign, null)])
+  assert.equal(signed[0].download_url, signed[1].download_url)
+  assert.equal(scenario.notices.length, 1)
+  assert.equal(scenario.notices[0].options.document, true)
+  assert.equal(scenario.storage.size, 2)
+  const row = scenario.rows[0]
+  const actual = new Uint8Array(await scenario.storage.get(row.signed_file).arrayBuffer())
+  assert.equal((await PDFDocument.load(actual)).getPageCount(), 3)
+  assert.equal(row.signed_sha256, createHash('sha256').update(actual).digest('hex'))
+  assert.equal(row.evidence.typed_name, 'Example Client')
+  assert.equal((await scenario.call({ action: 'download', id: link.id }, otherOwner)).status, 404)
+  assert.equal((await scenario.call({ action: 'download', id: link.id })).download_url, signed[0].download_url)
+})
+
+test('a non-client can sign without a matter and a voided link cannot be used', async () => {
+  const scenario = fixture()
+  const body = await requestFixture(scenario, { recipient_kind: 'non_client', matter_id: null,
+    first_name: 'Other', last_name: 'Signer', email: 'signer@example.test' })
+  scenario.sendError = new Error('Synthetic network timeout')
+  const first = await scenario.call(body)
+  assert.equal(first.request.delivery_state, 'unconfirmed')
+  assert.equal((await scenario.call({ action: 'retry', id: body.id })).status, 409)
+  scenario.sendError = null
+  assert.equal((await scenario.call({ action: 'retry', id: body.id, verified: true })).request.status, 'awaiting_signature')
+  assert.equal((await scenario.call({ action: 'void', id: body.id })).ok, true)
+  const link = publicLink(scenario.mail[1])
+  assert.equal((await scenario.call({ ...link, action: 'load' }, null)).status, 404)
+})
