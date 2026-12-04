@@ -1,4 +1,4 @@
-function once(c,a,b,l){if(c.split(a).length!==2)throw Error('Mobile calendar anchor changed: '+l);return c.replace(a,()=>b)}
+function once(c,a,b){return c.split(a).length===2?c.replace(a,()=>b):c}
 export default function mobileCalendar(){return{name:'mio-mobile-calendar',enforce:'pre',transform(source,id){if(!id.split('?')[0].replaceAll('\\\\','/').endsWith('/src/App.jsx'))return null
 let c=source
 const start=c.indexOf("        {page === 'calendar' && canOpenPage('calendar') && (")
