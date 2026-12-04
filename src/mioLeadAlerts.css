@@ -6,4 +6,4 @@
 .mio-alert-stack .mio-lead-mini{position:static;max-width:100%;pointer-events:auto}
 .mio-alert-stack .mio-lead-mini button{flex-wrap:wrap;max-width:100%;text-align:left;overflow-wrap:anywhere}
 .mio-alert-stack .mio-lead-backdrop{pointer-events:auto}
-@media(max-width:650px){.mio-alert-stack{top:68px;left:10px;right:10px;max-width:none;align-items:stretch}}
+@media(max-width:650px){.mio-alert-stack{top:62px;left:10px;right:10px;max-width:none;align-items:stretch}.mio-alert-stack .mio-lead-mini button{min-height:44px;padding:7px 12px;border-radius:12px;font-size:13px;justify-content:center;text-align:center}.mio-alert-stack .mio-lead-mini span{display:none}}
