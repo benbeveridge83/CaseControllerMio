@@ -76,6 +76,10 @@
     {
       "source": "/api/paralegal/email-actions",
       "destination": "/api/paralegal.js?action=email_actions"
+    },
+    {
+      "source": "/api/formspree-notifications",
+      "destination": "/api/paralegal.js?action=formspree_notification"
     }
   ],
   "crons": [

@@ -1,3 +1,4 @@
+/* global process */
 // Consolidated Paralegal API. One Vercel function dispatches:
 //   /api/paralegal                    -> default (Ask Paralegal, read-only)
 //   /api/paralegal/calendar-actions   -> ?action=calendar_actions (rewrite)
@@ -12,13 +13,51 @@ import { createSupabaseReviews } from '../lib/paralegal/reviews.js'
 import { composeScheduleEmail } from '../lib/paralegal/emailCompose.js'
 import { createMicrosoftTokenStore } from '../lib/paralegal/microsoft/tokenStore.js'
 import { sendMail } from '../lib/paralegal/microsoft/graph.js'
+import { refreshAccessToken, normalizeTokenResponse } from '../lib/paralegal/microsoft/oauth.js'
+import { deliverFormspreeNotification } from '../lib/formspreeNotifications.js'
 import { PUBLIC_SUPABASE_URL, PUBLIC_SUPABASE_KEY } from '../src/mioSupabasePublic.js'
 
 export default async function handler(req, res) {
   const action = String(req.query?.action || '')
+  if (action === 'formspree_notification') return formspreeNotification(req, res)
   if (action === 'calendar_actions') return calendarActions(req, res)
   if (action === 'email_actions') return emailActions(req, res)
   return askParalegal(req, res)
+}
+
+async function formspreeNotification(req,res){
+  res.setHeader('Cache-Control','no-store')
+  if(req.method!=='POST')return res.status(405).json({ok:false,error:'Method not allowed.'})
+  try{
+    const token=String(req.headers?.['x-mio-formspree-token']||'')
+    if(!token)return res.status(401).json({ok:false,error:'Unauthorized'})
+    const url=process.env.SUPABASE_URL||process.env.VITE_SUPABASE_URL||PUBLIC_SUPABASE_URL
+    const key=process.env.SUPABASE_SERVICE_ROLE_KEY||''
+    if(!url||!key)return res.status(503).json({ok:false,error:'Formspree notification service is not configured.'})
+    const db=createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false}})
+    const {data:config,error:configError}=await db.from('mio_formspree_config').select('webhook_token_hash').eq('id',true).single()
+    if(configError||!config)return res.status(503).json({ok:false,error:'Formspree webhook is not configured.'})
+    if(createHash('sha256').update(token).digest('hex')!==config.webhook_token_hash)return res.status(401).json({ok:false,error:'Unauthorized'})
+    const leadId=String(req.body?.lead_id||'')
+    if(!leadId)return res.status(400).json({ok:false,error:'lead_id is required.'})
+    const [{data:lead,error:leadError},{data:settings,error:settingsError}]=await Promise.all([
+      db.from('mio_formspree_leads').select('*').eq('id',leadId).single(),
+      db.from('mio_formspree_notification_settings').select('*').eq('id',true).maybeSingle()
+    ])
+    if(leadError||!lead)return res.status(404).json({ok:false,error:'Formspree submission was not found.'})
+    if(settingsError)throw settingsError
+    const store=createMicrosoftTokenStore({url,serviceKey:key})
+    const result=await deliverFormspreeNotification({
+      lead,settings:settings||{},loadToken:userId=>store.load(userId),saveToken:(userId,next)=>store.save(userId,next),
+      refreshToken:async current=>{
+        const raw=await refreshAccessToken({clientId:process.env.MICROSOFT_CLIENT_ID,clientSecret:process.env.MICROSOFT_CLIENT_SECRET,tenant:process.env.MICROSOFT_TENANT||'common',refreshToken:current.refreshToken})
+        const next=normalizeTokenResponse(raw,{accountEmail:current.accountEmail});if(!next.refreshToken)next.refreshToken=current.refreshToken;return next
+      },
+      send:({accessToken,message})=>sendMail({accessToken,message}),
+      update:patch=>db.from('mio_formspree_leads').update(patch).eq('id',leadId).then(({error})=>{if(error)throw error})
+    })
+    return res.status(200).json({ok:true,status:result.status})
+  }catch(error){return res.status(error.statusCode||502).json({ok:false,error:error.message||'Formspree notification failed.'})}
 }
 
 async function askParalegal(req, res) {
