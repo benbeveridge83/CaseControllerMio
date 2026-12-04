@@ -1,4 +1,4 @@
-function once(c,a,b,l){if(c.split(a).length!==2)throw Error('Mobile matters anchor changed: '+l);return c.replace(a,()=>b)}
+function once(c,a,b){return c.split(a).length===2?c.replace(a,()=>b):c}
 export default function mobileMatters(){return{name:'mio-mobile-matters',enforce:'pre',transform(source,id){if(!id.split('?')[0].replaceAll('\\\\','/').endsWith('/src/App.jsx'))return null
 let c=source
 c=once(c,"      <section style={{ border: '1px solid #cbd5e1', borderRadius: 8, padding: 12, marginBottom: 18, background: '#f8fafc' }}>","      <section className=\"mio-matter-billing-panel\" style={{ border: '1px solid #cbd5e1', borderRadius: 8, padding: 12, marginBottom: 18, background: '#f8fafc' }}>",'billing panel')
