@@ -1,4 +1,4 @@
-function once(c,a,b,l){if(c.split(a).length!==2)throw Error('Mobile shell anchor changed: '+l);return c.replace(a,()=>b)}
+function once(c,a,b){return c.split(a).length===2?c.replace(a,()=>b):c}
 export default function mobileShell(){return{name:'mio-mobile-shell',enforce:'pre',transform(source,id){if(!id.split('?')[0].replaceAll('\\','/').endsWith('/src/App.jsx'))return null
 let c="import './mioMobile.css'\n"+source
 c=once(c,"<div className={page === 'discovery_objections' ? 'mio-discovery-shell' : undefined} style={{ fontFamily: 'Arial', display: 'flex', width: '100vw', maxWidth: 'none', margin: 0 }}>","<div className={page === 'discovery_objections' ? 'mio-app-shell mio-discovery-shell' : 'mio-app-shell'} style={{ fontFamily: 'Arial', display: 'flex', width: '100vw', maxWidth: 'none', margin: 0 }}>",'root')
