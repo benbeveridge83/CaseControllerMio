@@ -5,6 +5,7 @@ import {
   determineFilingCode,
   draftToFirmDefaultsPatch,
   draftToMatterProfilePatch,
+  EFILING_DOCUMENT_CLASSIFICATIONS,
   efilingProfileExceptions,
   isPlaceholderTylerIdentifier,
   matterParties,
@@ -200,6 +201,12 @@ test('efilingProfileExceptions flags placeholder/mock Tyler identifiers', () => 
   assert.ok(placeholderFields.includes('caseTrackingId'))
   assert.ok(placeholderFields.includes('paymentAccountId'))
   assert.ok(placeholderFields.includes('serviceRecipients'))
+})
+
+test('EFILING_DOCUMENT_CLASSIFICATIONS exposes the semantic filing types', () => {
+  assert.ok(EFILING_DOCUMENT_CLASSIFICATIONS.includes('motion'))
+  assert.ok(EFILING_DOCUMENT_CLASSIFICATIONS.includes('petition'))
+  assert.ok(EFILING_DOCUMENT_CLASSIFICATIONS.includes('final_decree'))
 })
 
 test('matter profile and firm defaults round-trip through the in-memory repository', async () => {

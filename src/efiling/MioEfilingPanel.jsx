@@ -3,7 +3,7 @@ import { autoFillEfilingDraft } from './mioEfilingAutoFill.js'
 import { validateEfilingDraft } from './mioEfilingValidation.js'
 import { assessSubmitReadiness, assertEfilingSubmissionAllowed } from './mioEfilingFlags.js'
 import { EFILING_MODES, filingModeLabel, isServiceMode } from './mioEfilingModel.js'
-import { mergeEfilingProfile, profileToDraftOverrides, draftToMatterProfilePatch, draftToFirmDefaultsPatch, efilingProfileExceptions, matterParties, isPlaceholderTylerIdentifier } from './mioEfilingProfile.js'
+import { mergeEfilingProfile, profileToDraftOverrides, draftToMatterProfilePatch, draftToFirmDefaultsPatch, efilingProfileExceptions, matterParties, isPlaceholderTylerIdentifier, EFILING_DOCUMENT_CLASSIFICATIONS } from './mioEfilingProfile.js'
 import MioEfilingStatusHistory from './MioEfilingStatusHistory.jsx'
 import './mioEfiling.css'
 
@@ -240,6 +240,25 @@ export default function MioEfilingPanel({
 
   function handleSeedFirmFromDraft() {
     setFirmDefaults((current) => draftToFirmDefaultsPatch(draft, current || {}))
+  }
+
+  function updateFilingCodeMappings(updater) {
+    setFirmDefaults((current) => {
+      const mappings = Array.isArray(current?.filingCodeMappings) ? current.filingCodeMappings : []
+      return { ...(current || {}), filingCodeMappings: updater(mappings) }
+    })
+  }
+
+  function handleAddMapping() {
+    updateFilingCodeMappings((mappings) => [...mappings, { documentClassification: 'motion', filingCode: '', filingCodeId: '', filingDescription: '' }])
+  }
+
+  function handleRemoveMapping(index) {
+    updateFilingCodeMappings((mappings) => mappings.filter((_, i) => i !== index))
+  }
+
+  function handleMappingFieldChange(index, field, value) {
+    updateFilingCodeMappings((mappings) => mappings.map((m, i) => (i === index ? { ...m, [field]: value } : m)))
   }
 
   async function handleSaveFirmDefaults() {
@@ -508,6 +527,21 @@ export default function MioEfilingPanel({
                 <strong>Party participant ID</strong>
                 <input value={firmDefaults?.filingPartyParticipantId || ''} onChange={(e) => handleFirmFieldChange('filingPartyParticipantId', e.target.value)} placeholder="Tyler participant ID" />
               </label>
+            </div>
+            <div style={{ marginTop: 8 }}>
+              <strong>Filing-code mapping rules</strong>
+              {(firmDefaults?.filingCodeMappings || []).map((mapping, index) => (
+                <div key={index} style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
+                  <select value={mapping.documentClassification || ''} onChange={(e) => handleMappingFieldChange(index, 'documentClassification', e.target.value)} aria-label="Classification">
+                    {EFILING_DOCUMENT_CLASSIFICATIONS.map((c) => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                  <input value={mapping.filingCode || ''} onChange={(e) => handleMappingFieldChange(index, 'filingCode', e.target.value)} placeholder="Filing code" />
+                  <input value={mapping.filingCodeId || ''} onChange={(e) => handleMappingFieldChange(index, 'filingCodeId', e.target.value)} placeholder="Tyler FilingCodeID" />
+                  <input value={mapping.courtLocationId || ''} onChange={(e) => handleMappingFieldChange(index, 'courtLocationId', e.target.value)} placeholder="Court ID (optional)" />
+                  <button type="button" onClick={() => handleRemoveMapping(index)}>Remove</button>
+                </div>
+              ))}
+              <button type="button" onClick={handleAddMapping} style={{ marginTop: 6 }}>Add mapping rule</button>
             </div>
             <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
               <button type="button" onClick={handleSeedFirmFromDraft}>Use current draft values</button>

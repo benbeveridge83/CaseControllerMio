@@ -23,6 +23,10 @@ const DOCUMENT_CLASSIFICATION_RULES = Object.freeze([
   { classification: 'correspondence', keywords: ['letter', 'correspondence', 'cover letter'] },
 ])
 
+export const EFILING_DOCUMENT_CLASSIFICATIONS = Object.freeze(
+  DOCUMENT_CLASSIFICATION_RULES.map((rule) => rule.classification),
+)
+
 function text(value) {
   return String(value ?? '').trim()
 }
