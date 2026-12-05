@@ -53,7 +53,7 @@ test('incoming suggestNextStep detects proposed dates, confirmation, and conflic
 
 test('tool schemas are model-agnostic function definitions', () => {
   const names = PARALEGAL_TOOL_SCHEMAS.map((t) => t.function.name)
-  assert.deepEqual(names, ['need_to_set_list', 'need_to_set_detail', 'email_search', 'email_prepare', 'email_send', 'calendar_create', 'calendar_update'])
+  assert.deepEqual(names, ['need_to_set_list', 'need_to_set_detail', 'email_search', 'email_prepare', 'email_send', 'calendar_create', 'calendar_update', 'email_reject', 'incoming_read'])
 })
 
 test('dispatchParalegalTool routes to the right adapter', async () => {

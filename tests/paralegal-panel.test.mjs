@@ -10,12 +10,12 @@ test('Need to Set source mounts Paralegal and builds its snapshot from the same 
   assert.match(source, /<ParalegalPanel[^>]+getSnapshot=\{needToSetParalegalSnapshot\}/)
 })
 
-test('Paralegal panel presents a read-only Need to Set conversation surface', () => {
+test('Paralegal panel presents an approval-gated Need to Set conversation surface', () => {
   const url = new URL('../src/paralegal/ParalegalPanel.jsx', import.meta.url)
   assert.equal(existsSync(url), true)
   const source = readFileSync(url,'utf8')
   assert.match(source,/Paralegal/)
-  assert.match(source,/read-only/i)
+  assert.match(source,/never sent until you approve/i)
   assert.match(source,/Ask about Need to Set/i)
   assert.match(source,/askParalegal/)
 })
