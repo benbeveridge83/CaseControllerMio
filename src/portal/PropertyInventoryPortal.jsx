@@ -20,8 +20,16 @@ function Pick({value='',onChange,options,otherValue,onOther,disabled=false}){ret
 export default function PropertyInventoryPortal({matterId,api,readOnly=false}){
  const [data,setData]=useState(blank),[loaded,setLoaded]=useState(false),[dirty,setDirty]=useState(false),[saveState,setSaveState]=useState('Loading…'),[error,setError]=useState(''),[stage,setStage]=useState('builder'),[addTab,setAddTab]=useState('asset'),[tableTab,setTableTab]=useState('asset'),[otherOpen,setOtherOpen]=useState({}),[otherText,setOtherText]=useState({})
  const latest=useRef(data),versionRef=useRef(0),revision=useRef(0),dirtyRef=useRef(false),saving=useRef(false)
- latest.current=data;versionRef.current=version;dirtyRef.current=dirty
- const update=useCallback(fn=>{if(readOnly)return;revision.current++;setData(old=>{const next=fn(old);latest.current=next;return next});dirtyRef.current=true;setDirty(true);setSaveState('Changes pending')},[readOnly])
+ const update=useCallback(applyEdit=>{
+  if(readOnly)return
+  const next=applyEdit(latest.current)
+  latest.current=next
+  revision.current++
+  dirtyRef.current=true
+  setData(next)
+  setDirty(true)
+  setSaveState('Changes pending')
+ },[readOnly])
  useEffect(()=>{let active=true;setLoaded(false);api('inventory_get',{matter_id:matterId}).then(r=>{if(!active)return;const v={...blank(),...(r.inventory||{})};setData(v);latest.current=v;versionRef.current=Number(r.version)||0;dirtyRef.current=false;setDirty(false);setLoaded(true);setSaveState('Saved online')}).catch(e=>{if(active){setError(e.message);setSaveState('Unable to load')}});return()=>{active=false}},[api,matterId])
  const flush=useCallback(async()=>{if(readOnly||saving.current||!dirtyRef.current)return;saving.current=true;setSaveState('Saving…');setError('');try{while(dirtyRef.current){const rev=revision.current,result=await api('inventory_save',{matter_id:matterId,version:versionRef.current,inventory:latest.current});versionRef.current=result.version;if(revision.current===rev){dirtyRef.current=false;setDirty(false);setSaveState('Saved online')}else setSaveState('Saving latest changes…')}}catch(e){setError(e.message);setSaveState(e.status===409?'Save conflict — your entries remain on screen':'Not saved — retry when reconnected')}finally{saving.current=false}},[api,matterId,readOnly])
  useEffect(()=>{if(!loaded||!dirty||readOnly)return;const t=setTimeout(()=>void flush(),800);return()=>clearTimeout(t)},[data,dirty,loaded,flush,readOnly])
