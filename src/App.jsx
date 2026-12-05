@@ -20418,6 +20418,34 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
     return attorneyDirectory.find((item) => String(item.id) === String(id)) || null
   }
 
+  function litigationMatterCounselOptions(matterId) {
+    const extra = matterId ? matterExtraFor(matterId) : {}
+    const result = []
+    const seen = new Set()
+    const add = (id, name, email, firm) => {
+      const clean = String(name || '').trim()
+      if (!clean) return
+      const key = clean.toLowerCase()
+      if (seen.has(key)) return
+      seen.add(key)
+      result.push({ id: id || `counsel-${clean.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, name: clean, email: String(email || '').trim(), firm: String(firm || '').trim() })
+    }
+    // Firm's assigned attorney for this matter (from the team roster).
+    const assigned = team.find((member) => String(member.id) === String(extra.assigned_attorney_id || '')) || null
+    add(assigned?.id, [assigned?.first_name, assigned?.last_name].filter(Boolean).join(' ').trim() || assigned?.name || assigned?.user_email, assigned?.email || assigned?.user_email, assigned?.firm || 'Beveridge Law Firm, PLLC')
+    // Opposing counsel from this matter.
+    ;(extra.opposing_parties || []).forEach((party) => {
+      const counsel = party?.counsel || {}
+      add('', counsel.name, counsel.email, counsel.firm_name)
+    })
+    // Co-counsel and prior counsel from this matter.
+    ;(extra.co_counsels || []).forEach((item) => add('', item?.name, item?.email, item?.firm || item?.firm_name))
+    ;(extra.prior_counsels || []).forEach((item) => add('', item?.name, item?.email, item?.firm || item?.firm_name))
+    // Global directory (manual selection fallback).
+    ;(attorneyDirectory || []).forEach((item) => { if (item?.name) add(item.id, item.name, item.email, item.firm) })
+    return result
+  }
+
   function upsertAttorneyDirectoryRow(draft = {}) {
     const clean = {
       id: draft.id || `attorney-${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -20464,7 +20492,10 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
       { id: 'guardian-ad-litem', name: 'Guardian ad Litem' },
       { id: 'amicus-attorney', name: 'Amicus Attorney' }
     ]
-    const attorneyTypeOptions = options('attorney_type').length ? options('attorney_type') : LITIGATION_PARTY_ATTORNEY_TYPES.map((name) => ({ id: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), name }))
+    const attorneyTypeOptions = options('attorney_type').length
+      ? options('attorney_type').filter((option) => option.name !== 'Guardian ad Litem')
+      : LITIGATION_PARTY_ATTORNEY_TYPES.map((name) => ({ id: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), name }))
+    const counselOptions = litigationMatterCounselOptions(matter.id)
     const edit = (patch) => {
       if (isFilingFiler) {
         updateFilerDraft(patch)
@@ -20496,18 +20527,19 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
       const next = representedIds.includes(id) ? representedIds.filter((value) => value !== id) : [...representedIds, id]
       edit({ represented_ids: next })
     }
-    const assignAttorney = (directoryId) => {
-      const row = directoryId ? attorneyDirectoryById(directoryId) : null
+    const assignAttorney = (optionId) => {
+      const row = optionId ? (counselOptions.find((item) => String(item.id) === String(optionId)) || null) : null
+      const directoryId = row && String(row.id).startsWith('attorney-') ? row.id : ''
       if (isDerivedOpposing) {
         updateMatterOpposingPartyAt(matter.id, party._origin_index ?? 0, { counsel: { name: row?.name || party.attorney_name || '', email: row?.email || party.attorney_email || '', firm_name: row?.firm || party.attorney_firm || '' } })
         return
       }
       if (isDerivedClient) return
       if (isFilingFiler) {
-        updateFilerDraft({ attorney_directory_id: directoryId || '', attorney_name: row?.name || party.attorney_name || '', attorney_email: row?.email || party.attorney_email || '', attorney_firm: row?.firm || party.attorney_firm || '', attorney_phone: row?.phone || party.attorney_phone || '' })
+        updateFilerDraft({ attorney_directory_id: directoryId, attorney_name: row?.name || party.attorney_name || '', attorney_email: row?.email || party.attorney_email || '', attorney_firm: row?.firm || party.attorney_firm || '', attorney_phone: row?.phone || party.attorney_phone || '' })
         return
       }
-      edit({ attorney_directory_id: directoryId || '', attorney_name: row?.name || party.attorney_name || '', attorney_email: row?.email || party.attorney_email || '', attorney_firm: row?.firm || party.attorney_firm || '', attorney_phone: row?.phone || party.attorney_phone || '' })
+      edit({ attorney_directory_id: directoryId, attorney_name: row?.name || party.attorney_name || '', attorney_email: row?.email || party.attorney_email || '', attorney_firm: row?.firm || party.attorney_firm || '', attorney_phone: row?.phone || party.attorney_phone || '' })
     }
     const addAttorneyInline = () => {
       const name = window.prompt('New attorney / counsel name')
@@ -20546,7 +20578,7 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
                   <div style={{ fontSize: 11, fontWeight: 800, color: '#64748b' }}>Party attorney</div>
                   <select aria-label="Attorney" value={draftAttorneyDir || ''} onChange={(event) => assignAttorney(event.target.value)}>
                     <option value="">Choose attorney…</option>
-                    {attorneyDirectory.filter((item) => item.name).map((item) => <option key={item.id} value={item.id}>{item.name}{item.firm ? ` — ${item.firm}` : ''}</option>)}
+                    {counselOptions.map((item) => <option key={item.id} value={item.id}>{item.name}{item.firm ? ` — ${item.firm}` : ''}</option>)}
                   </select>
                   <select aria-label="Attorney type" value={draftAttorneyType || ''} onChange={(event) => updateFilerDraft({ attorney_type: event.target.value })}>
                     <option value="">Attorney type…</option>
@@ -20628,7 +20660,7 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
             <div style={{ fontSize: 11, fontWeight: 800, color: attorneyColor ? litigationTrackAccentColor(attorneyColor) : '#64748b' }}>Party attorney</div>
             <select aria-label="Attorney" value={party.attorney_directory_id || ''} onChange={(event) => assignAttorney(event.target.value)}>
               <option value="">Choose attorney…</option>
-              {attorneyDirectory.filter((item) => item.name).map((item) => <option key={item.id} value={item.id}>{item.name}{item.firm ? ` — ${item.firm}` : ''}</option>)}
+              {counselOptions.map((item) => <option key={item.id} value={item.id}>{item.name}{item.firm ? ` — ${item.firm}` : ''}</option>)}
             </select>
             <select aria-label="Attorney type" value={attorneyType} onChange={(event) => edit({ attorney_type: event.target.value })}>
               <option value="">Attorney type…</option>
