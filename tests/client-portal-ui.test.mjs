@@ -210,6 +210,61 @@ test('portal navigation hides disabled sections and falls back to an enabled tab
  const snapshot={matter:{id:'m'},agreement:{},forms:[],invoices:[],portal_settings:{intake:false,discovery:true,payments:false}}
  try{await act(async()=>root.render(React.createElement(C,{snapshot,api:async action=>{calls.push(action);return {sets:[]}}})));assert.deepEqual([...document.querySelectorAll('.portal-tabs button')].map(b=>b.textContent),['Discovery']);assert.match(document.body.textContent,/Respond to discovery/);assert(calls.includes('discovery_list'))}finally{await act(async()=>root.unmount())}
 })
+
+test('property inventory opens in staff test view and clients can save and reopen it', async () => {
+ const root = await setup()
+ const {default: StaffClientView} = await import(new URL('StaffClientView.test-render.mjs', dir))
+ const {PortalContent} = await import(new URL('ClientPortal.test-render.mjs', dir))
+ const snapshot = {
+  matter: {id: 'test-matter', name: 'Portal test'},
+  viewer: {email: 'test@example.com', can_submit_intake: true},
+  agreement: {}, forms: [], invoices: [],
+  portal_settings: {intake: true, discovery: false, payments: false, property_inventory: true},
+ }
+ let inventory = {assets: [], securedDebts: [], unsecuredDebts: []}
+ let version = 4
+ const api = async (action, body) => {
+  assert.equal(body.matter_id, snapshot.matter.id)
+  if (action === 'inventory_get') return {inventory, version}
+  assert.equal(action, 'inventory_save')
+  assert.equal(body.version, version)
+  inventory = body.inventory
+  return {inventory, version: ++version}
+ }
+ const click = label => act(async () => {
+  const button = [...document.querySelectorAll('button')].find(node => node.textContent === label)
+  assert(button, `Missing button "${label}"`)
+  button.click()
+ })
+
+ try {
+  await act(async () => root.render(React.createElement(StaffClientView, {
+   matterId: snapshot.matter.id,
+   api: async (action, body) => {
+    if (action === 'staff_client_view') return snapshot
+    assert.equal(action, 'staff_client_action')
+    return api(body.client_action, body)
+   },
+  })))
+  await click('Property & Debt Inventory')
+  assert.match(document.body.textContent, /Build your list/)
+
+  await act(async () => root.render(React.createElement(PortalContent, {snapshot, api})))
+  await click('Property & Debt Inventory')
+  for (const asset of ['Car', 'Truck']) {
+   await click(asset)
+   await act(async () => new Promise(resolve => setTimeout(resolve, 850)))
+   assert.equal(document.querySelector('.pi-save').textContent, 'Saved online')
+  }
+  assert.equal(version, 6)
+  await click('Intake')
+  await click('Property & Debt Inventory')
+  assert.deepEqual([...document.querySelectorAll('.pi-inventory-type')].map(node => node.firstChild.textContent), ['Car', 'Truck'])
+ } finally {
+  await act(async () => root.unmount())
+ }
+})
+
 test('staff portal Settings page saves visibility choices with matter overrides',async()=>{
  const root=await setup(),{default:C}=await import(new URL('StaffPortal.test-render.mjs',dir)),calls=[]
  const api=async(action,body)=>{calls.push([action,body]);return action==='staff_portal_settings'?{settings:{intake:true,discovery:true,payments:true,version:1}}:action==='staff_portal_settings_save'?{settings:{...body.settings,version:2}}:{grants:[],summaries:[]}}
