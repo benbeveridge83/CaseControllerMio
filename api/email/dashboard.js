@@ -38,7 +38,7 @@ export const DEFAULT_MAILBOXES = ['ben@beveridgelawfirm.com', 'service@beveridge
 // Calendar and OneDrive context remain read-only; no send scope is requested.
 const EMAIL_GRAPH_SCOPES = [
   'openid', 'profile', 'email', 'offline_access',
-  'Mail.ReadWrite', 'Mail.ReadWrite.Shared',
+  'Mail.ReadWrite', 'Mail.ReadWrite.Shared', 'Mail.Send',
   'Calendars.Read', 'Files.Read.All',
 ]
 
