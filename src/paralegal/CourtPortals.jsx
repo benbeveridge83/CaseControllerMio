@@ -5,6 +5,7 @@ const MODES = [{ value: 'missing', label: 'Only filings Mio does not have' }, { 
 
 export default function CourtPortals({ matterId = '', causeNumber = '' }) {
   const [portals, setPortals] = useState([])
+  const [keyConfigured, setKeyConfigured] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -18,7 +19,7 @@ export default function CourtPortals({ matterId = '', causeNumber = '' }) {
   const [result, setResult] = useState(null)
   const [proposal, setProposal] = useState(null)
 
-  async function load() { setBusy(true); setError(''); try { setPortals(await courtClient.listPortals()) } catch (e) { setError(e.message || String(e)) } finally { setBusy(false) } }
+  async function load() { setBusy(true); setError(''); try { const s = await courtClient.portalStatus(); setPortals(s.portals); setKeyConfigured(s.credentialKeyConfigured) } catch (e) { setError(e.message || String(e)) } finally { setBusy(false) } }
   useEffect(() => { void load() }, [])
 
   async function saveCredential(id) { setBusy(true); setError(''); setNotice(''); try { await courtClient.saveCredential(id, { username, password }); setNotice('Credential saved (encrypted).'); setCredForm(null); setUsername(''); setPassword(''); await load() } catch (e) { setError(e.message || String(e)) } finally { setBusy(false) } }
@@ -33,6 +34,7 @@ export default function CourtPortals({ matterId = '', causeNumber = '' }) {
 
   return <div style={{ display: 'grid', gap: 10, marginTop: 8 }}>
     <strong style={{ fontSize: 13 }}>Court Portal Connections</strong>
+    <span style={{ fontSize: 11, color: keyConfigured ? '#15803d' : '#b45309' }}>{keyConfigured ? '● encryption key configured' : '○ encryption key not configured'}</span>
     {error && <p role="alert" style={{ color: '#b91c1c', margin: 0 }}>{error}</p>}
     {notice && <p style={{ color: '#15803d', margin: 0 }}>{notice}</p>}
     {counties.map((portal) => { const k = portal.knowledge || {}; return <div key={portal.id || portal.county} style={{ border: '1px solid #dbe4ee', borderRadius: 8, padding: 10, background: '#fff' }}>

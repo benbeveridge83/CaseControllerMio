@@ -24,6 +24,10 @@ export const courtClient = {
     const data = await request('GET')
     return data.portals || []
   },
+  async portalStatus() {
+    const data = await request('GET')
+    return { portals: data.portals || [], credentialKeyConfigured: Boolean(data.credentialKeyConfigured) }
+  },
   async dispatch(tool, args = {}) {
     const data = await request('POST', { tool, args })
     return data.result

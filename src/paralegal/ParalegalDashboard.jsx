@@ -15,11 +15,13 @@ export default function ParalegalDashboard({ getSnapshot }) {
   const [error, setError] = useState('')
   const [status, setStatus] = useState(null)
   const [usage, setUsage] = useState(null)
+  const [testResult, setTestResult] = useState(null)
   const abortRef = useRef(null)
   const recognitionRef = useRef(null)
   const [listening, setListening] = useState(false)
 
   async function loadStatus() { try { setStatus(await paralegalAgent.providerStatus()) } catch { setStatus(null) } }
+  async function testConnection() { setBusy(true); setTestResult(null); setError(''); try { setTestResult(await paralegalAgent.connectionTest()) } catch (e) { setError(e.message || String(e)) } finally { setBusy(false) } }
   useEffect(() => { void loadStatus() }, [])
 
   async function submit(text = message) {
@@ -79,11 +81,13 @@ export default function ParalegalDashboard({ getSnapshot }) {
       <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
         {status ? <span style={{ fontSize: 11, color: status.gatewayConfigured ? '#15803d' : '#b45309' }}>{status.gatewayConfigured ? (status.confidentialityApproved ? '● connected · confidential' : '● connected') : '○ not configured'}</span> : <span style={{ fontSize: 11, color: '#64748b' }}>checking connection…</span>}
         <button type="button" onClick={() => void loadStatus()} disabled={busy} style={{ fontSize: 11 }}>Refresh</button>
+        <button type="button" onClick={() => void testConnection()} disabled={busy} style={{ fontSize: 11 }}>Test connection</button>
       </div>
     </div>
 
     <div style={{ padding: 14, display: 'grid', gap: 10 }}>
       {error && <p role="alert" style={{ color: '#b91c1c', margin: 0 }}>{error}</p>}
+      {testResult && <p style={{ margin: 0, fontSize: 11, color: testResult.ok ? '#15803d' : '#b91c1c' }}>{testResult.ok ? `✓ Connected · ${testResult.model || ''} · ${testResult.latencyMs}ms` : `Connection failed: ${testResult.error || ''}`}</p>}
       {!messages.length && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
         {QUICK_PROMPTS.map((prompt) => <button type="button" key={prompt} disabled={busy} onClick={() => void submit(prompt)} style={{ fontSize: 12 }}>{prompt}</button>)}
       </div>}

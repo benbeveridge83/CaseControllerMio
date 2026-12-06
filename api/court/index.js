@@ -6,7 +6,7 @@
 import { createClient } from '@supabase/supabase-js'
 import { requireParalegalUser } from '../../lib/paralegal/auth.js'
 import { createPortalRegistry } from '../../lib/court/portalRegistry.js'
-import { createCourtCredentialStore } from '../../lib/court/credentialStore.js'
+import { createCourtCredentialStore, courtCredentialKeyConfigured } from '../../lib/court/credentialStore.js'
 import { createCourtRetrievalStore } from '../../lib/court/retrievals.js'
 import { createCourtMonitoringStore } from '../../lib/court/monitoring.js'
 import { syntheticCourtAdapter } from '../../lib/court/adapter.js'
@@ -38,9 +38,10 @@ export default async function handler(req, res) {
 
 async function listPortals(req, res, user) {
   const portals = await createPortalRegistry().listWithKnowledge()
-  const credentialIds = await createCourtCredentialStore().listPortalIds(user.id)
+  const keyConfigured = courtCredentialKeyConfigured()
+  const credentialIds = keyConfigured ? await createCourtCredentialStore().listPortalIds(user.id) : []
   const withCredentials = portals.map((portal) => ({ ...portal, hasCredential: credentialIds.includes(portal.id) }))
-  return res.status(200).json({ ok: true, portals: withCredentials })
+  return res.status(200).json({ ok: true, portals: withCredentials, credentialKeyConfigured: keyConfigured })
 }
 
 async function post(req, res, user) {

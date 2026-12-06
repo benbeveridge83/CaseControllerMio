@@ -27,4 +27,11 @@ export const paralegalAgent = {
     if (!res.ok) throw Object.assign(new Error(data.error || 'Provider status failed.'), { statusCode: res.status })
     return data.status || {}
   },
+  async connectionTest() {
+    const accessToken = await token()
+    const res = await fetch('/api/paralegal/connection-test', { headers: { Authorization: `Bearer ${accessToken}` } })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw Object.assign(new Error(data.error || 'Connection test failed.'), { statusCode: res.status })
+    return data
+  },
 }
