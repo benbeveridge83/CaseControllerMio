@@ -40,6 +40,10 @@ the same model-identifier convention).
   retrievals,monitoring,adapter,computerUseAdapter,tools}.js`.
 - Frontend: `src/paralegal/{ParalegalPanel,CourtPortals,court-client,paralegal-actions-client,
   OutlookConnect,ParalegalStatus,ActionHistory,EmailReview}.jsx`.
+- Frontend (new this session): `src/paralegal/ParalegalDashboard.jsx` (central agent
+  dashboard + voice STT/TTS + Stop), `src/paralegal/agent-client.js` (unified
+  `/api/paralegal/agent` + provider-status client). Wired into Mio navigation as
+  the `paralegal` page (`#paralegal`) and in `appPages`.
 
 ### Migrations
 - `supabase/migrations/20261205100000_paralegal_actions_v1.sql`
