@@ -19,7 +19,7 @@ import { createEmailTokenStore } from '../lib/email/tokenStore.js'
 import { defaultToolRegistry } from '../lib/paralegal/registry.js'
 import { runAgentLoop } from '../lib/paralegal/agent.js'
 import { buildAgentContext } from '../lib/paralegal/context.js'
-import { resolveConfig, assertConfidentiality, buildAnthropicRequest, describeConfig } from '../lib/paralegal/providers.js'
+import { resolveConfig, assertConfidentiality, buildAnthropicRequest, describeConfig, resolveAuth } from '../lib/paralegal/providers.js'
 import { actionsRoute } from '../lib/paralegal/actionsRoute.js'
 import { courtRoute } from '../lib/court/courtRoute.js'
 import { PUBLIC_SUPABASE_URL, PUBLIC_SUPABASE_KEY } from '../src/mioSupabasePublic.js'
@@ -292,14 +292,21 @@ async function connectionTestRoute(req, res) {
     await requireParalegalUser(req)
     if (req.method !== 'GET' && req.method !== 'POST') return res.status(405).json({ ok: false, error: 'Method not allowed.' })
     const cfg = assertConfidentiality(resolveConfig({ env: process.env }))
-    if (!cfg.gatewayKey && !cfg.directKey) return res.status(503).json({ ok: false, error: 'The AI provider is not configured for this environment.' })
-    const { url, headers, body } = buildAnthropicRequest({ config: cfg, system: 'Ping', messages: [{ role: 'user', content: 'Reply with the single word: ok' }], maxTokens: 8 })
+    const auth = await resolveAuth(cfg)
+    if (auth.error || auth.mode === 'none') {
+      const status = auth.mode === 'none' ? 503 : (auth.mode === 'oidc' ? 502 : 503)
+      return res.status(status).json({ ok: false, authMode: auth.mode, error: auth.error || 'The AI provider is not configured for this environment.' })
+    }
+    const { url, headers, body } = buildAnthropicRequest({ config: cfg, auth, system: 'Ping', messages: [{ role: 'user', content: 'Reply with the single word: ok' }], maxTokens: 8 })
     const started = Date.now()
     const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(cfg.timeoutMs) })
     const latencyMs = Date.now() - started
     const data = await response.json().catch(() => ({}))
-    if (!response.ok) return res.status(502).json({ ok: false, error: data?.error?.message || `Provider returned ${response.status || 'unknown'}.`, latencyMs })
-    return res.status(200).json({ ok: true, latencyMs, model: cfg.gatewayModel, provider: cfg.provider, confidentialityApproved: cfg.zeroRetention ? true : 'not-required' })
+    if (!response.ok) {
+      const hint = (response.status === 401 || response.status === 403) ? 'The gateway rejected the token (invalid or unauthorized).' : `The gateway rejected the request (${response.status}).`
+      return res.status(502).json({ ok: false, error: data?.error?.message || hint, latencyMs })
+    }
+    return res.status(200).json({ ok: true, latencyMs, model: cfg.gatewayModel, provider: cfg.provider, authMode: auth.mode, confidentialityApproved: cfg.zeroRetention ? true : 'not-required' })
   } catch (error) {
     return res.status(error.statusCode || 500).json({ ok: false, error: error.message || 'Connection test failed.' })
   }

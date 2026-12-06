@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createToolRegistry } from '../lib/paralegal/registry.js'
-import { resolveModel, assertConfidentiality, toAnthropicTools, parseAnthropicResponse, describeConfig } from '../lib/paralegal/providers.js'
+import { resolveModel, assertConfidentiality, toAnthropicTools, parseAnthropicResponse, describeConfig, resolveAuth } from '../lib/paralegal/providers.js'
 import { runAgentLoop, buildInitialMessages } from '../lib/paralegal/agent.js'
 
 function jsonResponse(data, ok = true, status = 200) {
@@ -128,5 +128,24 @@ test('describeConfig returns a secret-free summary', () => {
   assert.equal(desc.confidentialityApproved, true)
   assert.ok(!JSON.stringify(desc).includes('SECRET'))
 })
+
+test('resolveAuth resolves OIDC at runtime and distinguishes failure modes', async () => {
+  const cfg = { gatewayApiKey: '', directKey: '', oidcEnabled: true }
+  const ok = await resolveAuth(cfg, { env: { OIDC_TOKEN_URL: 'https://oidc.local' }, fetchImpl: async () => ({ ok: true, text: async () => 'jwt-token' }) })
+  assert.equal(ok.mode, 'oidc')
+  assert.equal(ok.token, 'jwt-token')
+
+  const failed = await resolveAuth(cfg, { env: { OIDC_TOKEN_URL: 'https://oidc.local' }, fetchImpl: async () => ({ ok: false, status: 500 }) })
+  assert.equal(failed.mode, 'oidc')
+  assert.match(failed.error, /500/)
+
+  const key = await resolveAuth({ gatewayApiKey: 'k', oidcEnabled: true, directKey: '' })
+  assert.equal(key.mode, 'gateway_api_key')
+
+  const none = await resolveAuth({ gatewayApiKey: '', oidcEnabled: false, directKey: '' })
+  assert.equal(none.mode, 'none')
+  assert.match(none.error, /not configured/)
+})
+
 
 
