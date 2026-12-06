@@ -1,0 +1,122 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createToolRegistry } from '../lib/paralegal/registry.js'
+import { resolveModel, assertConfidentiality, toAnthropicTools, parseAnthropicResponse } from '../lib/paralegal/providers.js'
+import { runAgentLoop, buildInitialMessages } from '../lib/paralegal/agent.js'
+
+function jsonResponse(data, ok = true, status = 200) {
+  return { ok, status, json: async () => data }
+}
+
+test('registry merges paralegal and court tools without duplicates', () => {
+  const registry = createToolRegistry()
+  const names = registry.names()
+  assert.equal(names.length, 17)
+  assert.ok(registry.has('need_to_set_list'))
+  assert.ok(registry.has('court_docket_retrieve'))
+  assert.ok(registry.has('court_parties_apply'))
+  assert.equal(new Set(names).size, names.length)
+})
+
+test('registry dispatch routes to the correct dispatcher', async () => {
+  const registry = createToolRegistry()
+  const calls = []
+  const ctx = { listTasks: async () => { calls.push('listTasks'); return { source: 'need-to-set', tasks: [] } } }
+  await registry.dispatch('need_to_set_list', {}, ctx)
+  assert.deepEqual(calls, ['listTasks'])
+  await assert.rejects(registry.dispatch('nope', {}, ctx), /Unknown tool/)
+})
+
+test('registry rejects duplicate registration', () => {
+  const registry = createToolRegistry()
+  assert.throws(() => registry.register({ function: { name: 'need_to_set_list' } }, () => {}), /already registered/)
+})
+
+test('resolveModel handles gateway-prefixed, bare, and alternate vendors', () => {
+  assert.equal(resolveModel('anthropic/claude-sonnet-5.5').provider, 'anthropic')
+  assert.equal(resolveModel('claude-sonnet-5').gatewayModel, 'anthropic/claude-sonnet-5')
+  assert.equal(resolveModel('openai/gpt-4o').provider, 'openai')
+  assert.equal(resolveModel('deepseek-chat').provider, 'deepseek')
+  assert.equal(resolveModel('').provider, 'anthropic')
+})
+
+test('assertConfidentiality blocks unapproved providers when zero retention is required', () => {
+  assert.doesNotThrow(() => assertConfidentiality({ provider: 'anthropic', zeroRetention: true }))
+  assert.throws(() => assertConfidentiality({ provider: 'openai', zeroRetention: true }), /not been approved/)
+  assert.doesNotThrow(() => assertConfidentiality({ provider: 'openai', zeroRetention: false }))
+})
+
+test('toAnthropicTools converts OpenAI function schemas', () => {
+  const tools = toAnthropicTools([{ type: 'function', function: { name: 'x', description: 'd', parameters: { type: 'object', properties: { a: { type: 'string' } } } } }])
+  assert.equal(tools[0].name, 'x')
+  assert.equal(tools[0].description, 'd')
+  assert.equal(tools[0].input_schema.properties.a.type, 'string')
+})
+
+test('parseAnthropicResponse extracts text and tool calls', () => {
+  const parsed = parseAnthropicResponse({
+    stop_reason: 'tool_use',
+    content: [{ type: 'text', text: 'checking' }, { type: 'tool_use', id: 't1', name: 'need_to_set_list', input: {} }],
+    usage: { input_tokens: 5, output_tokens: 2 },
+    model: 'm',
+  })
+  assert.equal(parsed.text, 'checking')
+  assert.equal(parsed.toolCalls.length, 1)
+  assert.equal(parsed.usage.inputTokens, 5)
+})
+
+test('agent loop executes tools and returns a final answer', async () => {
+  const registry = createToolRegistry()
+  let listCalls = 0
+  const ctx = { listTasks: async () => { listCalls++; return { source: 'need-to-set', tasks: [{ id: 't1', matterName: 'Smith' }] } } }
+  const responses = [
+    jsonResponse({ stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'u1', name: 'need_to_set_list', input: {} }], usage: { input_tokens: 10, output_tokens: 5 }, model: 'anthropic/claude-sonnet-5.5' }),
+    jsonResponse({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'You have one task for Smith.' }], usage: { input_tokens: 20, output_tokens: 8 }, model: 'anthropic/claude-sonnet-5.5' }),
+  ]
+  let i = 0
+  const fetchImpl = async () => responses[i++]
+  const result = await runAgentLoop({ message: 'What matters need attention?', snapshot: [], registry, ctx, fetchImpl, config: { env: { AI_GATEWAY_API_KEY: 'k', AI_ZERO_DATA_RETENTION: 'true' } } })
+  assert.equal(listCalls, 1)
+  assert.match(result.text, /Smith/)
+  assert.equal(result.steps.length, 2)
+  assert.equal(result.provider, 'anthropic')
+  assert.equal(result.usage.requests, 2)
+})
+
+test('agent loop de-duplicates repeated tool calls within a run', async () => {
+  const registry = createToolRegistry()
+  let listCalls = 0
+  const ctx = { listTasks: async () => { listCalls++; return { tasks: [] } } }
+  const responses = [
+    jsonResponse({ stop_reason: 'tool_use', content: [
+      { type: 'tool_use', id: 'u1', name: 'need_to_set_list', input: {} },
+      { type: 'tool_use', id: 'u2', name: 'need_to_set_list', input: {} },
+    ], usage: { input_tokens: 10, output_tokens: 5 }, model: 'anthropic/claude-sonnet-5.5' }),
+    jsonResponse({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'done' }], usage: { input_tokens: 5, output_tokens: 2 }, model: 'anthropic/claude-sonnet-5.5' }),
+  ]
+  let i = 0
+  const fetchImpl = async () => responses[i++]
+  await runAgentLoop({ message: 'list', snapshot: [], registry, ctx, fetchImpl, config: { env: { AI_GATEWAY_API_KEY: 'k', AI_ZERO_DATA_RETENTION: 'true' } } })
+  assert.equal(listCalls, 1)
+})
+
+test('agent loop fails fast on provider confidentiality rejection', async () => {
+  const registry = createToolRegistry()
+  await assert.rejects(
+    runAgentLoop({ message: 'hi', snapshot: [], registry, ctx: {}, fetchImpl: async () => jsonResponse({}), config: { model: 'openai/gpt-4o', env: { AI_GATEWAY_API_KEY: 'k', AI_ZERO_DATA_RETENTION: 'true' } } }),
+    /not been approved/
+  )
+})
+
+test('agent loop requires a configured provider', async () => {
+  const registry = createToolRegistry()
+  await assert.rejects(runAgentLoop({ message: 'hi', snapshot: [], registry, ctx: {}, fetchImpl: async () => jsonResponse({}), config: { env: {} } }), /not configured/)
+})
+
+test('buildInitialMessages bounds history and appends snapshot', () => {
+  const messages = buildInitialMessages({ message: 'hello', history: [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b' }], snapshot: [{ id: '1' }] })
+  assert.equal(messages.length, 3)
+  assert.match(messages[2].content, /hello/)
+  assert.match(messages[2].content, /"id":"1"/)
+})
+

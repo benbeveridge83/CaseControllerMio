@@ -71,6 +71,11 @@ jobs:
           node --check lib/paralegal/incoming.js
           node --check api/paralegal/actions.js
           node --check api/paralegal/status.js
+          node --check lib/paralegal/registry.js
+          node --check lib/paralegal/providers.js
+          node --check lib/paralegal/agent.js
+          node --check lib/paralegal/context.js
+          node --check api/paralegal/agent.js
           node --check lib/court/credentialStore.js
           node --check lib/court/portalRegistry.js
           node --check lib/court/parties.js
