@@ -8,13 +8,14 @@ function jsonResponse(data, ok = true, status = 200) {
   return { ok, status, json: async () => data }
 }
 
-test('registry merges paralegal and court tools without duplicates', () => {
+test('registry merges paralegal, court, and onedrive tools without duplicates', () => {
   const registry = createToolRegistry()
   const names = registry.names()
-  assert.equal(names.length, 17)
+  assert.equal(names.length, 20)
   assert.ok(registry.has('need_to_set_list'))
   assert.ok(registry.has('court_docket_retrieve'))
   assert.ok(registry.has('court_parties_apply'))
+  assert.ok(registry.has('onedrive_find_matter_folder'))
   assert.equal(new Set(names).size, names.length)
 })
 
@@ -25,6 +26,14 @@ test('registry dispatch routes to the correct dispatcher', async () => {
   await registry.dispatch('need_to_set_list', {}, ctx)
   assert.deepEqual(calls, ['listTasks'])
   await assert.rejects(registry.dispatch('nope', {}, ctx), /Unknown tool/)
+})
+
+test('registry dispatches OneDrive tools', async () => {
+  const registry = createToolRegistry()
+  const calls = []
+  const ctx = { findMatterFolder: async (a) => { calls.push(a); return { id: 'f1' } } }
+  await registry.dispatch('onedrive_find_matter_folder', { matterName: 'Smith' }, ctx)
+  assert.deepEqual(calls, [{ matterName: 'Smith' }])
 })
 
 test('registry rejects duplicate registration', () => {

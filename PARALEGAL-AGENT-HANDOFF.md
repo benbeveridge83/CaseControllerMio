@@ -38,6 +38,13 @@ the same model-identifier convention).
 - `lib/paralegal/claude.js` (single-shot read-only chat; still used by `/api/paralegal`).
 - Court: `lib/court/{credentialStore,portalRegistry,parties,partyWrite,filings,
   retrievals,monitoring,adapter,computerUseAdapter,tools}.js`.
+- Computer Use (new): `lib/court/computerUse.js` (computer_20250124 tool + actions),
+  `lib/court/browserDriver.js` (Playwright driver with domain allowlist),
+  `lib/court/computerUseLoop.js` (Claude drives the browser). Demo page at
+  `public/synthetic-court.html`. Not wired to the agent route yet; run via a mock
+  driver in `tests/computer-use.test.mjs` until the Vercel Sandbox is provisioned.
+- OneDrive tools (new): `lib/paralegal/onedriveTools.js` (find/list/search schemas
+  + dispatcher; Graph-backed implementation injected).
 - Frontend: `src/paralegal/{ParalegalPanel,CourtPortals,court-client,paralegal-actions-client,
   OutlookConnect,ParalegalStatus,ActionHistory,EmailReview}.jsx`.
 - Frontend (new this session): `src/paralegal/ParalegalDashboard.jsx` (central agent
@@ -83,8 +90,8 @@ so client-portal accounts cannot create monitoring jobs via the database API.
 ## Tests
 
 ```
-node --test tests/paralegal*.test.mjs tests/court*.test.mjs tests/credential-store.test.mjs   # 117 tests green
-npm run build                                                                                 # succeeds
+node --test tests/paralegal*.test.mjs tests/court*.test.mjs tests/computer-use.test.mjs tests/credential-store.test.mjs   # 123 tests green
+npm run build                                                                                                        # succeeds
 ```
 
 Key test files: `tests/paralegal-agent.test.mjs` (orchestration/loop),
