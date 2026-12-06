@@ -60,7 +60,7 @@ test('credential encryption round-trips and rejects a wrong secret', () => {
 
 test('court tool schemas are model-agnostic', () => {
   const names = COURT_TOOL_SCHEMAS.map((t) => t.function.name)
-  assert.deepEqual(names, ['court_portal_list', 'court_docket_retrieve', 'court_filing_download', 'court_parties_extract'])
+  assert.deepEqual(names, ['court_portal_list', 'court_docket_retrieve', 'court_filing_download', 'court_parties_extract', 'court_parties_apply', 'court_monitoring_list', 'court_monitoring_save', 'court_monitoring_remove'])
 })
 
 test('dispatchCourtTool routes to adapters', async () => {

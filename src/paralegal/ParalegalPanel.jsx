@@ -5,6 +5,8 @@ import OutlookConnect from './OutlookConnect.jsx'
 import ParalegalStatus from './ParalegalStatus.jsx'
 import ActionHistory from './ActionHistory.jsx'
 import EmailReview from './EmailReview.jsx'
+import CourtPortals from './CourtPortals.jsx'
+import { courtClient } from './court-client.js'
 import { paralegalActions } from './paralegal-actions-client.js'
 
 const QUICK_PROMPTS = [
@@ -65,6 +67,18 @@ export default function ParalegalPanel({getSnapshot}) {
     } finally { setBusy(false) }
   }
 
+  async function runCourtTool(tool, args) {
+    if (busy) return
+    setBusy(true); setError('')
+    try {
+      const result = await courtClient.dispatch(tool, args)
+      const text = tool === 'court_portal_list'
+        ? (result || []).map((p) => `- ${p.county} (${p.clerk || 'District Clerk'})`).join('\n') || 'No portals.'
+        : (typeof result === 'string' ? result : JSON.stringify(result, null, 2))
+      setMessages((current) => [...current, { role: 'assistant', content: text }])
+    } catch (e) { setError(e.message || String(e)) } finally { setBusy(false) }
+  }
+
   async function approveReview(reviewId) {
     setBusy(true);setError('')
     try {
@@ -93,8 +107,10 @@ export default function ParalegalPanel({getSnapshot}) {
     {open&&<div style={{padding:14}}>
       <ParalegalStatus />
       <OutlookConnect />
+      <CourtPortals />
       <p style={{margin:'8px 0 10px',color:'#475569',fontSize:13}}>Ask about Need to Set, or run an action. Emails are drafted for your review and never sent until you approve them.</p>
       <div style={{display:'flex',gap:6,flexWrap:'wrap',marginBottom:10}}>{TOOL_BUTTONS.map((b)=><button type="button" key={b.tool} disabled={busy} onClick={()=>void runTool(b.tool,b.args)} style={{fontSize:12}}>{b.label}</button>)}</div>
+      <div style={{display:'flex',gap:6,flexWrap:'wrap',marginBottom:10}}><button type="button" disabled={busy} onClick={()=>void runCourtTool('court_portal_list',{})} style={{fontSize:12}}>Court portals</button></div>
       {!messages.length&&!reviews.length&&<div style={{display:'flex',gap:6,flexWrap:'wrap',marginBottom:10}}>{QUICK_PROMPTS.map((prompt)=><button type="button" key={prompt} disabled={busy} onClick={()=>submit(prompt)} style={{fontSize:12}}>{prompt}</button>)}</div>}
       {reviews.map((review)=><EmailReview key={review.id} review={review} onSend={approveReview} onReject={rejectReview} busy={busy} />)}
       {!!messages.length&&<div style={{maxHeight:320,overflowY:'auto',display:'grid',gap:8,marginBottom:10}}>{messages.map((item,index)=><div key={`${item.role}-${index}`} style={{justifySelf:item.role==='user'?'end':'start',maxWidth:'88%',padding:'8px 10px',borderRadius:10,whiteSpace:'pre-wrap',background:item.role==='user'?'#dbeafe':'#fff',border:'1px solid #dbe4ee'}}><strong style={{fontSize:11,color:'#64748b'}}>{item.role==='user'?'You':'Paralegal'}</strong><div>{item.content}</div></div>)}</div>}
