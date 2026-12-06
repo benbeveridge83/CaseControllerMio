@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createToolRegistry } from '../lib/paralegal/registry.js'
-import { resolveModel, assertConfidentiality, toAnthropicTools, parseAnthropicResponse, describeConfig, resolveAuth } from '../lib/paralegal/providers.js'
-import { runAgentLoop, buildInitialMessages } from '../lib/paralegal/agent.js'
+import { resolveModel, resolveConfig, assertConfidentiality, toAnthropicTools, parseAnthropicResponse, describeConfig, resolveAuth } from '../lib/paralegal/providers.js'
+import { runAgentLoop, buildInitialMessages, sanitizeSnapshotForSynthetic } from '../lib/paralegal/agent.js'
 
 function jsonResponse(data, ok = true, status = 200) {
   return { ok, status, json: async () => data }
@@ -119,6 +119,20 @@ test('buildInitialMessages bounds history and appends snapshot', () => {
   assert.match(messages[2].content, /hello/)
   assert.match(messages[2].content, /"id":"1"/)
 })
+
+test('synthetic data mode redacts matter names by default', () => {
+  const sanitized = sanitizeSnapshotForSynthetic([{ id: '1', matterId: 'abc-123', matterName: 'Smith v. Jones', step: 'waiting' }])
+  assert.notEqual(sanitized[0].matterName, 'Smith v. Jones')
+  assert.match(sanitized[0].matterName, /Matter/)
+  assert.equal(sanitized[0].step, 'waiting')
+})
+
+test('resolveConfig defaults to synthetic data mode; live only when opted in', () => {
+  assert.equal(resolveConfig({ env: {} }).dataMode, 'synthetic')
+  assert.equal(resolveConfig({ env: { PARALEGAL_DATA_MODE: 'live' } }).dataMode, 'live')
+  assert.equal(resolveConfig({ env: { PARALEGAL_DATA_MODE: 'LIVE' } }).dataMode, 'live')
+})
+
 
 test('describeConfig returns a secret-free summary', () => {
   const desc = describeConfig({ env: { AI_GATEWAY_API_KEY: 'SECRET', AI_ZERO_DATA_RETENTION: 'true', PARALEGAL_MODEL: 'anthropic/claude-sonnet-5.5' } })

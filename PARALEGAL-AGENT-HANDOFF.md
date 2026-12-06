@@ -64,22 +64,27 @@ so client-portal accounts cannot create monitoring jobs via the database API.
 
 ## Environment variables (server-side only)
 
-- `AI_GATEWAY_API_KEY` or `VERCEL_OIDC_TOKEN` — AI Gateway auth (preferred).
+- `AI_GATEWAY_API_KEY` — AI Gateway auth. **LIVE: confirmed working in Preview
+  (~1330ms latency for `anthropic/claude-sonnet-5.5`).** Takes precedence over OIDC.
+- OIDC via `OIDC_TOKEN_URL` — runtime-injected by Vercel when OIDC is enabled; the
+  code fetches the token at runtime (mirrors `@vercel/oidc`'s `getVercelOidcToken`).
 - `ANTHROPIC_API_KEY` — optional direct Anthropic fallback.
-- `PARALEGAL_MODEL` (or `ANTHROPIC_MODEL`) — model id, e.g. `anthropic/claude-sonnet-5.5`.
-- `AI_ZERO_DATA_RETENTION=true` — requires an approved provider (allowlist).
-  Refuses to run (503) against a provider that is not in `CONFIDENTIAL_PROVIDERS`.
+- `PARALEGAL_DATA_MODE` — `synthetic` (default) redacts client matter names before
+  the model sees them; set `live` only after confidentiality is verified.
+- `AI_ZERO_DATA_RETENTION=true` — client-side gate that requires an approved
+  provider (allowlist). The actual ZDR toggle is configured on the AI Gateway
+  model in the Vercel dashboard.
 - `PARALEGAL_MAX_TOKENS`, `PARALEGAL_MAX_STEPS`, `PARALEGAL_MAX_REQUESTS`,
   `PARALEGAL_REQUEST_TIMEOUT_MS` — spending/latency limits.
 - `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_ANON_KEY` — as existing.
 - `COURT_CREDENTIAL_ENCRYPTION_KEY` — AES-256-GCM key for court credentials
-  (falls back to the service-role key if unset). Set via Vercel env; never commit it.
+  (required; no service-role fallback). Set via Vercel env; never commit it.
 
 ## Tests
 
 ```
-node --test tests/paralegal*.test.mjs tests/court*.test.mjs   # 104 tests green
-npm run build                                                 # succeeds
+node --test tests/paralegal*.test.mjs tests/court*.test.mjs tests/credential-store.test.mjs   # 117 tests green
+npm run build                                                                                 # succeeds
 ```
 
 Key test files: `tests/paralegal-agent.test.mjs` (orchestration/loop),
@@ -90,9 +95,9 @@ CI: `.github/workflows/paralegal-preview-check.yml` (node --check + tests + buil
 
 ## Remaining work (priority order)
 
-1. **Verify OIDC/Gateway live** — confirm `/api/paralegal/provider-status` returns
-   `gatewayConfigured: true` in the Preview, and run one synthetic request through
-   `/api/paralegal/agent` with `AI_ZERO_DATA_RETENTION=true`.
+1. **Verify OIDC/Gateway live** — ✅ DONE: `AI_GATEWAY_API_KEY` works in Preview
+   (`anthropic/claude-sonnet-5.5`, ~1330ms). OIDC via `OIDC_TOKEN_URL` is also
+   implemented as a fallback path.
 2. **Real county adapters / Computer Use** — `lib/court/computerUseAdapter.js` is
    a gated seam; real retrieval needs portal credentials + automation approval.
 3. **Frontend**: model selector under settings, central dashboard, matter-dashboard
