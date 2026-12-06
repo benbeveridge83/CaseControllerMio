@@ -13,16 +13,19 @@ create table if not exists public.mio_court_portals (
   unique (county, clerk)
 );
 alter table public.mio_court_portals enable row level security;
+
+-- SELECT is restricted to the authenticated role (anonymous is denied).
+drop policy if exists "court portals readable by authenticated" on public.mio_court_portals;
 create policy "court portals readable by authenticated"
-  on public.mio_court_portals for select using (true);
+  on public.mio_court_portals for select to authenticated using (true);
 
 -- Seed the three supported counties (idempotent).
 insert into public.mio_court_portals (county, clerk, portal_type, auth_method)
 select v.county, v.clerk, v.portal_type, v.auth_method
 from (values
-  ('Brazoria', 'District Clerk', 'web', 'password'),
-  ('Harris', 'District Clerk', 'web', 'password'),
-  ('Galveston', 'District Clerk', 'web', 'password')
+  ('Brazoria County', 'District Clerk', 'web', 'password'),
+  ('Harris County', 'District Clerk', 'web', 'password'),
+  ('Galveston County', 'District Clerk', 'web', 'password')
 ) as v(county, clerk, portal_type, auth_method)
 where not exists (
   select 1 from public.mio_court_portals p where p.county = v.county and p.clerk = v.clerk
@@ -40,6 +43,8 @@ create table if not exists public.mio_court_portal_credentials (
   unique (user_id, portal_id)
 );
 alter table public.mio_court_portal_credentials enable row level security;
+revoke all on public.mio_court_portal_credentials from public, anon, authenticated;
+grant all on public.mio_court_portal_credentials to service_role;
 
 -- Retrieval history (owner-scoped reads; server writes via service role).
 create table if not exists public.mio_court_retrievals (
@@ -56,6 +61,7 @@ create table if not exists public.mio_court_retrievals (
   completed_at timestamptz
 );
 alter table public.mio_court_retrievals enable row level security;
+drop policy if exists "court retrievals owner select" on public.mio_court_retrievals;
 create policy "court retrievals owner select"
   on public.mio_court_retrievals for select using (auth.uid() = user_id);
 

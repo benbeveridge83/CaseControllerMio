@@ -16,6 +16,7 @@ create table if not exists public.mio_paralegal_actions (
 
 alter table public.mio_paralegal_actions enable row level security;
 
+drop policy if exists "paralegal actions owner select" on public.mio_paralegal_actions;
 create policy "paralegal actions owner select"
   on public.mio_paralegal_actions for select using (auth.uid() = user_id);
 
