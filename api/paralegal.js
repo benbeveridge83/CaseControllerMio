@@ -1,9 +1,9 @@
 /* global process */
-// Consolidated Paralegal API. One Vercel function dispatches:
-//   /api/paralegal                    -> default (Ask Paralegal, read-only)
-//   /api/paralegal/calendar-actions   -> ?action=calendar_actions (rewrite)
-//   /api/paralegal/email-actions      -> ?action=email_actions (rewrite)
-// All original URLs, methods, query strings, and bodies are preserved.
+// Consolidated Paralegal API. One Vercel function dispatches (to stay within the
+// Hobby plan's serverless-function limit). Routes are reached via ?action=.
+//   /api/paralegal                     -> Ask Paralegal (read-only)
+//   ?action=formspree_notification / calendar_actions / email_actions
+//   ?action=actions / status / agent / provider_status / connection_test / court
 import { createHash } from 'node:crypto'
 import { createClient } from '@supabase/supabase-js'
 import { requireParalegalUser } from '../lib/paralegal/auth.js'
@@ -15,14 +15,29 @@ import { createMicrosoftTokenStore } from '../lib/paralegal/microsoft/tokenStore
 import { sendMail } from '../lib/paralegal/microsoft/graph.js'
 import { refreshAccessToken, normalizeTokenResponse } from '../lib/paralegal/microsoft/oauth.js'
 import { deliverFormspreeNotification } from '../lib/formspreeNotifications.js'
+import { createEmailTokenStore } from '../lib/email/tokenStore.js'
+import { defaultToolRegistry } from '../lib/paralegal/registry.js'
+import { runAgentLoop } from '../lib/paralegal/agent.js'
+import { buildAgentContext } from '../lib/paralegal/context.js'
+import { resolveConfig, assertConfidentiality, buildAnthropicRequest, describeConfig } from '../lib/paralegal/providers.js'
+import { actionsRoute } from '../lib/paralegal/actionsRoute.js'
+import { courtRoute } from '../lib/court/courtRoute.js'
 import { PUBLIC_SUPABASE_URL, PUBLIC_SUPABASE_KEY } from '../src/mioSupabasePublic.js'
 
 export default async function handler(req, res) {
   const action = String(req.query?.action || '')
-  if (action === 'formspree_notification') return formspreeNotification(req, res)
-  if (action === 'calendar_actions') return calendarActions(req, res)
-  if (action === 'email_actions') return emailActions(req, res)
-  return askParalegal(req, res)
+  switch (action) {
+    case 'formspree_notification': return formspreeNotification(req, res)
+    case 'calendar_actions': return calendarActions(req, res)
+    case 'email_actions': return emailActions(req, res)
+    case 'actions': return actionsRoute(req, res)
+    case 'status': return statusRoute(req, res)
+    case 'agent': return agentRoute(req, res)
+    case 'provider_status': return providerStatusRoute(req, res)
+    case 'connection_test': return connectionTestRoute(req, res)
+    case 'court': return courtRoute(req, res)
+    default: return askParalegal(req, res)
+  }
 }
 
 async function formspreeNotification(req,res){
@@ -213,4 +228,79 @@ async function sendEmail(req, res, user, body) {
     },
   })
   return res.status(200).json({ ok: true, status, note: 'Accepted for sending; delivery is confirmed by the provider separately.' })
+}
+
+async function statusRoute(req, res) {
+  res.setHeader('Cache-Control', 'no-store')
+  try {
+    const user = await requireParalegalUser(req)
+    const ai = Boolean(process.env.AI_GATEWAY_API_KEY || process.env.VERCEL_OIDC_TOKEN || process.env.ANTHROPIC_API_KEY || process.env.OPENAI_API_KEY)
+    let outlook = false
+    try { outlook = (await createEmailTokenStore().listForUser(user.id)).length > 0 } catch { outlook = false }
+    let database = false
+    let calendar = false
+    try {
+      const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || PUBLIC_SUPABASE_URL
+      const key = process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || PUBLIC_SUPABASE_KEY
+      const db = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } })
+      const { error } = await db.from('calendar_events').select('id').limit(1)
+      if (!error) { database = true; calendar = true }
+    } catch { /* leave false */ }
+    return res.status(200).json({ ok: true, status: { ai, outlook, calendar, database } })
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({ ok: false, error: error.message || 'Status check failed.' })
+  }
+}
+
+async function agentRoute(req, res) {
+  res.setHeader('Cache-Control', 'no-store')
+  if (req.method !== 'POST') return res.status(405).json({ ok: false, error: 'Method not allowed.' })
+  try {
+    const user = await requireParalegalUser(req)
+    const body = req.body || {}
+    const ctx = buildAgentContext({ user, req, body })
+    const result = await runAgentLoop({
+      message: body.message,
+      history: body.history,
+      snapshot: body.snapshot,
+      registry: defaultToolRegistry,
+      ctx,
+      config: { env: process.env, model: body.model || '' },
+    })
+    return res.status(200).json({ ok: true, mode: 'agent', ...result })
+  } catch (error) {
+    const status = error.statusCode || (error.code === 'INVALID_MESSAGE' ? 400 : (error.code === 'PROVIDER_NOT_CONFIGURED' || error.code === 'PROVIDER_CONFIDENTIALITY_REJECTED') ? 503 : 500)
+    return res.status(status).json({ ok: false, error: error.message || 'Paralegal agent failed.' })
+  }
+}
+
+async function providerStatusRoute(req, res) {
+  res.setHeader('Cache-Control', 'no-store')
+  try {
+    await requireParalegalUser(req)
+    if (req.method !== 'GET') return res.status(405).json({ ok: false, error: 'Method not allowed.' })
+    const status = describeConfig({ env: process.env })
+    return res.status(200).json({ ok: true, status })
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({ ok: false, error: error.message || 'Provider status failed.' })
+  }
+}
+
+async function connectionTestRoute(req, res) {
+  res.setHeader('Cache-Control', 'no-store')
+  try {
+    await requireParalegalUser(req)
+    if (req.method !== 'GET' && req.method !== 'POST') return res.status(405).json({ ok: false, error: 'Method not allowed.' })
+    const cfg = assertConfidentiality(resolveConfig({ env: process.env }))
+    if (!cfg.gatewayKey && !cfg.directKey) return res.status(503).json({ ok: false, error: 'The AI provider is not configured for this environment.' })
+    const { url, headers, body } = buildAnthropicRequest({ config: cfg, system: 'Ping', messages: [{ role: 'user', content: 'Reply with the single word: ok' }], maxTokens: 8 })
+    const started = Date.now()
+    const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(cfg.timeoutMs) })
+    const latencyMs = Date.now() - started
+    const data = await response.json().catch(() => ({}))
+    if (!response.ok) return res.status(502).json({ ok: false, error: data?.error?.message || `Provider returned ${response.status || 'unknown'}.`, latencyMs })
+    return res.status(200).json({ ok: true, latencyMs, model: cfg.gatewayModel, provider: cfg.provider, confidentialityApproved: cfg.zeroRetention ? true : 'not-required' })
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({ ok: false, error: error.message || 'Connection test failed.' })
+  }
 }

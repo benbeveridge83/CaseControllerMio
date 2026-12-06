@@ -78,6 +78,30 @@
       "destination": "/api/paralegal.js?action=email_actions"
     },
     {
+      "source": "/api/paralegal/actions",
+      "destination": "/api/paralegal.js?action=actions"
+    },
+    {
+      "source": "/api/paralegal/status",
+      "destination": "/api/paralegal.js?action=status"
+    },
+    {
+      "source": "/api/paralegal/agent",
+      "destination": "/api/paralegal.js?action=agent"
+    },
+    {
+      "source": "/api/paralegal/provider-status",
+      "destination": "/api/paralegal.js?action=provider_status"
+    },
+    {
+      "source": "/api/paralegal/connection-test",
+      "destination": "/api/paralegal.js?action=connection_test"
+    },
+    {
+      "source": "/api/court",
+      "destination": "/api/paralegal.js?action=court"
+    },
+    {
       "source": "/api/formspree-notifications",
       "destination": "/api/paralegal.js?action=formspree_notification"
     }

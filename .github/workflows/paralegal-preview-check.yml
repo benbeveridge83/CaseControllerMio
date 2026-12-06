@@ -69,15 +69,12 @@ jobs:
           node --check lib/paralegal/actionHistory.js
           node --check lib/paralegal/emailActions.js
           node --check lib/paralegal/incoming.js
-          node --check api/paralegal/actions.js
-          node --check api/paralegal/status.js
+          node --check lib/paralegal/actionsRoute.js
           node --check lib/paralegal/registry.js
           node --check lib/paralegal/providers.js
           node --check lib/paralegal/agent.js
           node --check lib/paralegal/context.js
           node --check lib/paralegal/matterAccess.js
-          node --check api/paralegal/agent.js
-          node --check api/paralegal/provider-status.js
           node --check lib/court/credentialStore.js
           node --check lib/court/portalRegistry.js
           node --check lib/court/parties.js
@@ -88,7 +85,7 @@ jobs:
           node --check lib/court/retrievals.js
           node --check lib/court/monitoring.js
           node --check lib/court/computerUseAdapter.js
-          node --check api/court/index.js
+          node --check lib/court/courtRoute.js
       - name: Require all Paralegal behavior tests
         run: node --test tests/paralegal*.test.mjs tests/court*.test.mjs
       - name: Verify the application still builds
