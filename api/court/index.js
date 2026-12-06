@@ -14,6 +14,7 @@ import { extractLitigationParties } from '../../lib/court/parties.js'
 import { proposePartyChanges, applyApprovedChanges } from '../../lib/court/partyWrite.js'
 import { dedupeFilings } from '../../lib/court/filings.js'
 import { dispatchCourtTool } from '../../lib/court/tools.js'
+import { assertMatterAccess } from '../../lib/paralegal/matterAccess.js'
 import { PUBLIC_SUPABASE_URL } from '../../src/mioSupabasePublic.js'
 
 function serviceDb(env = process.env) {
@@ -78,6 +79,7 @@ async function post(req, res, user) {
     listPortals: async () => registry.list(),
     retrieveDocket: async (args) => {
       try {
+        await assertMatterAccess(serviceDb(), args.matterId)
         const docket = await adapter.retrieveDocket(args)
         const entries = Array.isArray(docket?.entries) ? docket.entries : []
         let fresh = entries
@@ -106,7 +108,7 @@ async function post(req, res, user) {
       return { parties: next }
     },
     listMonitoring: async () => monitoring.list(user.id),
-    saveMonitoring: async (args) => monitoring.save(user.id, args),
+    saveMonitoring: async (args) => { await assertMatterAccess(serviceDb(), args.matterId); return monitoring.save(user.id, args) },
     removeMonitoring: async (id) => monitoring.remove(user.id, id),
   }
 
@@ -126,6 +128,7 @@ async function readMatterLitigationParties(matterId) {
 async function writeMatterLitigationParties(matterId, parties) {
   if (!matterId) throw Object.assign(new Error('A matter id is required to apply party changes.'), { code: 'COURT_MATTER_ID_REQUIRED' })
   const db = serviceDb()
+  await assertMatterAccess(db, matterId)
   const { data, error: readError } = await db.from('matters').select('extra_info').eq('id', matterId).maybeSingle()
   if (readError) throw Object.assign(new Error('Could not read matter before party write.'), { code: 'COURT_MATTER_READ_FAILED', cause: readError })
   const current = data?.extra_info || {}

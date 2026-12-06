@@ -7,15 +7,14 @@
 -- (grantee = 'PUBLIC'), never by passing the PUBLIC pseudo-role to has_table_privilege.
 -- =====================================================================
 
--- A) Portal registry SELECT policy targets authenticated only (not anon/public).
-select 'A: portal SELECT -> authenticated only' as check,
+-- A) Portal registry SELECT policy is staff-only (authenticated role + staff gate).
+select 'A: portal SELECT -> staff-only' as check,
   case when exists (
     select 1 from pg_policies
     where schemaname = 'public' and tablename = 'mio_court_portals'
-      and policyname = 'court portals readable by authenticated'
       and roles @> array['authenticated']::name[]
       and not roles @> array['anon']::name[]
-      and not roles @> array['public']::name[]
+      and qual::text like '%is_firm_staff%'
   ) then 'PASS' else 'FAIL' end as result;
 
 -- B) Credentials: RLS enabled + zero policies (service-role only).
@@ -92,3 +91,29 @@ select grantee, privilege_type
 from information_schema.table_privileges
 where table_schema = 'public' and table_name = 'mio_court_portal_credentials'
 order by grantee, privilege_type;
+
+-- ===== Final state after the authorization-hardening migration =====
+
+-- L) Staff gate function exists.
+select 'L: is_firm_staff function exists' as check,
+  case when exists (select 1 from pg_proc where proname = 'is_firm_staff') then 'PASS' else 'FAIL' end as result;
+
+-- M) Owner-scoped tables are staff-gated (is_firm_staff in the qualifier).
+select 'M: owner-scoped policies are staff-gated' as check,
+  case when (
+    select count(*) from pg_policies
+    where schemaname='public' and tablename in ('mio_paralegal_actions','mio_court_retrievals')
+      and qual::text like '%is_firm_staff%'
+  ) = 2 then 'PASS' else 'FAIL' end as result;
+
+-- N) Docket monitoring is service-role only (no policies, no authenticated grants).
+select 'N: monitoring has no policies' as check,
+  case when (select count(*) from pg_policies where schemaname='public' and tablename='mio_court_monitoring')=0
+    then 'PASS' else 'FAIL' end as result;
+
+select 'N: monitoring not granted to anon/authenticated/public' as check,
+  case when exists (
+    select 1 from information_schema.role_table_grants
+    where table_schema='public' and table_name='mio_court_monitoring'
+      and grantee in ('anon','authenticated','public')
+  ) then 'FAIL' else 'PASS' end as result;

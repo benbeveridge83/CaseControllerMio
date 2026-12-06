@@ -49,13 +49,18 @@ the same model-identifier convention).
 - `supabase/migrations/20261205100000_paralegal_actions_v1.sql`
 - `supabase/migrations/20261205110000_court_records_v1.sql`
 - `supabase/migrations/20261205120000_court_monitoring_v1.sql`
+- `supabase/migrations/20261205130000_paralegal_authz_v1.sql` (staff gate + service-role monitoring)
+- `supabase/migrations/consolidated_paralegal_court.sql` (4 steps, transaction-wrapped)
 - `supabase/migrations/verify_paralegal_court_rls.sql` (independent RLS verification)
 
 All are idempotent (create if not exists / drop policy if exists / guarded seed)
 and wrapped with explicit grants (`revoke … from public, anon, authenticated`;
 `grant … to authenticated`/`service_role`). The portals seed uses canonical
 county names and normalizes any earlier short-name rows via guarded UPDATE
-(preserving portal ids and credentials).
+(preserving portal ids and credentials). A DB-level `is_firm_staff()` function
+mirrors the server-side staff gate, and docket monitoring is service-role only
+so client-portal accounts cannot create monitoring jobs via the database API.
+
 
 ## Environment variables (server-side only)
 
