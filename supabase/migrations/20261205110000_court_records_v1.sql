@@ -19,6 +19,18 @@ drop policy if exists "court portals readable by authenticated" on public.mio_co
 create policy "court portals readable by authenticated"
   on public.mio_court_portals for select to authenticated using (true);
 
+-- Normalize any earlier short-name seed rows to canonical names (preserves
+-- portal ids and any saved credentials). Guarded so it never collides.
+update public.mio_court_portals set county = 'Brazoria County', updated_at = now()
+  where county = 'Brazoria'
+    and not exists (select 1 from public.mio_court_portals p where p.county = 'Brazoria County');
+update public.mio_court_portals set county = 'Harris County', updated_at = now()
+  where county = 'Harris'
+    and not exists (select 1 from public.mio_court_portals p where p.county = 'Harris County');
+update public.mio_court_portals set county = 'Galveston County', updated_at = now()
+  where county = 'Galveston'
+    and not exists (select 1 from public.mio_court_portals p where p.county = 'Galveston County');
+
 -- Seed the three supported counties (idempotent).
 insert into public.mio_court_portals (county, clerk, portal_type, auth_method)
 select v.county, v.clerk, v.portal_type, v.auth_method
@@ -67,3 +79,12 @@ create policy "court retrievals owner select"
 
 create index if not exists mio_court_retrievals_user_idx on public.mio_court_retrievals (user_id);
 create index if not exists mio_court_retrievals_created_idx on public.mio_court_retrievals (created_at desc);
+
+-- Explicit grants (deterministic; independent of default privileges).
+revoke all on public.mio_court_portals from public, anon, authenticated;
+grant select on public.mio_court_portals to authenticated;
+grant all on public.mio_court_portals to service_role;
+
+revoke all on public.mio_court_retrievals from public, anon, authenticated;
+grant select on public.mio_court_retrievals to authenticated;
+grant all on public.mio_court_retrievals to service_role;

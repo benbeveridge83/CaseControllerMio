@@ -32,3 +32,8 @@ create policy "mio_court_monitoring_update_own" on public.mio_court_monitoring
 drop policy if exists "mio_court_monitoring_delete_own" on public.mio_court_monitoring;
 create policy "mio_court_monitoring_delete_own" on public.mio_court_monitoring
   for delete using (auth.uid() = user_id);
+
+-- Explicit grants (deterministic; independent of default privileges).
+revoke all on public.mio_court_monitoring from public, anon, authenticated;
+grant select, insert, update, delete on public.mio_court_monitoring to authenticated;
+grant all on public.mio_court_monitoring to service_role;

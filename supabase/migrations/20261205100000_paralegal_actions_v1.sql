@@ -22,3 +22,8 @@ create policy "paralegal actions owner select"
 
 create index if not exists mio_paralegal_actions_user_idx on public.mio_paralegal_actions (user_id);
 create index if not exists mio_paralegal_actions_created_idx on public.mio_paralegal_actions (created_at desc);
+
+-- Explicit grants (deterministic; independent of default privileges).
+revoke all on public.mio_paralegal_actions from public, anon, authenticated;
+grant select on public.mio_paralegal_actions to authenticated;
+grant all on public.mio_paralegal_actions to service_role;
