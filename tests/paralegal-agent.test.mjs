@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createToolRegistry } from '../lib/paralegal/registry.js'
-import { resolveModel, assertConfidentiality, toAnthropicTools, parseAnthropicResponse } from '../lib/paralegal/providers.js'
+import { resolveModel, assertConfidentiality, toAnthropicTools, parseAnthropicResponse, describeConfig } from '../lib/paralegal/providers.js'
 import { runAgentLoop, buildInitialMessages } from '../lib/paralegal/agent.js'
 
 function jsonResponse(data, ok = true, status = 200) {
@@ -119,4 +119,14 @@ test('buildInitialMessages bounds history and appends snapshot', () => {
   assert.match(messages[2].content, /hello/)
   assert.match(messages[2].content, /"id":"1"/)
 })
+
+test('describeConfig returns a secret-free summary', () => {
+  const desc = describeConfig({ env: { AI_GATEWAY_API_KEY: 'SECRET', AI_ZERO_DATA_RETENTION: 'true', PARALEGAL_MODEL: 'anthropic/claude-sonnet-5.5' } })
+  assert.equal(desc.gatewayConfigured, true)
+  assert.equal(desc.model, 'anthropic/claude-sonnet-5.5')
+  assert.equal(desc.zeroDataRetention, true)
+  assert.equal(desc.confidentialityApproved, true)
+  assert.ok(!JSON.stringify(desc).includes('SECRET'))
+})
+
 
