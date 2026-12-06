@@ -3,6 +3,7 @@ import { defaultReliefFilterGroups, normalizeReliefFilterGroups, normalizeApplic
 import { ReliefApplicabilityFields, ReliefFilterGroupSettings, ReliefInlineRowEditor, ReliefContextSummary } from './ReliefApplicability.jsx'
 import React, { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import ParalegalPanel from './paralegal/ParalegalPanel.jsx'
+import ParalegalDashboard from './paralegal/ParalegalDashboard.jsx'
 import { createPortal } from 'react-dom'
 import { supabase } from './supabaseClient'
 import * as XLSX from 'xlsx'
@@ -1199,6 +1200,7 @@ const appPages = [
   { value: 'calendar', label: 'Calendar' },
   { value: 'checklist', label: 'Checklist' },
   { value: 'need_to_set', label: 'Need to Set' },
+  { value: 'paralegal', label: 'Paralegal' },
   { value: 'orders', label: 'Orders' },
   { value: 'setting_center', label: 'Setting Center' },
   { value: 'discovery', label: 'Discovery' },
@@ -60209,6 +60211,12 @@ create index if not exists clio_financial_snapshots_clio_matter_idx
           </a>
         )}
 
+        {canOpenPage('paralegal') && (
+          <a href="#paralegal" onClick={(e) => { if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0) return; e.preventDefault(); setPage('paralegal') }} style={{ display: 'block', marginBottom: 10, fontWeight: page === 'paralegal' ? 900 : undefined, color: page === 'paralegal' ? '#1d4ed8' : undefined }}>
+            Paralegal
+          </a>
+        )}
+
         {canOpenPage('orders') && (
           <a href="#orders" onClick={(e) => { if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0) return; e.preventDefault(); setPage('orders') }} style={{ display: 'block', marginBottom: 10, fontWeight: page === 'orders' ? 900 : undefined, color: page === 'orders' ? '#1d4ed8' : undefined }}>
             Orders
@@ -62559,6 +62567,10 @@ create index if not exists clio_financial_snapshots_clio_matter_idx
           </Modal>
         )}
 
+
+        {page === 'paralegal' && canOpenPage('paralegal') && (
+          <ParalegalDashboard getSnapshot={needToSetParalegalSnapshot} />
+        )}
 
         {page === 'need_to_set' && canOpenPage('need_to_set') && (
           <>

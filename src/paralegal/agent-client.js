@@ -1,0 +1,30 @@
+// Frontend client for the unified Paralegal agent + provider status endpoints.
+import { supabase } from '../supabaseClient.js'
+import { normalizeNeedToSetSnapshot } from './need-to-set-snapshot.js'
+
+async function token() {
+  const { data } = await supabase.auth.getSession()
+  return data?.session?.access_token || ''
+}
+
+export const paralegalAgent = {
+  async ask({ message, history = [], snapshot = [], model = '', signal }) {
+    const accessToken = await token()
+    const res = await fetch('/api/paralegal/agent', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message, history, snapshot: normalizeNeedToSetSnapshot(snapshot), model }),
+      signal,
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok || !data.ok) throw Object.assign(new Error(data.error || 'Paralegal agent failed.'), { statusCode: res.status })
+    return data
+  },
+  async providerStatus() {
+    const accessToken = await token()
+    const res = await fetch('/api/paralegal/provider-status', { headers: { Authorization: `Bearer ${accessToken}` } })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw Object.assign(new Error(data.error || 'Provider status failed.'), { statusCode: res.status })
+    return data.status || {}
+  },
+}
