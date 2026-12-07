@@ -44,8 +44,8 @@
   min-height: 44px;
 }
 
-body:has(.mio-event-modal) .mio-lead-mini,
 body:has(.mio-event-modal) :is(
+  .mio-alert-stack, [aria-label="Cloud save status"],
   .mio-version-badge, .mio-mobile-header, .mio-daily-billing-fab,
   .mio-idea-fab, .mio-workflow-quicklink, .mio-workflow-mobile-toggle
 ) {
