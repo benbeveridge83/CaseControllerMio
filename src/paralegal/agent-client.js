@@ -34,4 +34,16 @@ export const paralegalAgent = {
     if (!res.ok) throw Object.assign(new Error(data.error || 'Connection test failed.'), { statusCode: res.status })
     return data
   },
+  async computerUse({ task, url, domains, maxSteps, signal }) {
+    const accessToken = await token()
+    const res = await fetch('/api/paralegal/computer-use', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ task, url, domains, maxSteps }),
+      signal,
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok || !data.ok) throw Object.assign(new Error(data.error || 'Computer Use failed.'), { statusCode: res.status })
+    return data
+  },
 }

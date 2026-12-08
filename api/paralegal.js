@@ -22,6 +22,7 @@ import { buildAgentContext } from '../lib/paralegal/context.js'
 import { resolveConfig, assertConfidentiality, buildAnthropicRequest, describeConfig, resolveAuth } from '../lib/paralegal/providers.js'
 import { actionsRoute } from '../lib/paralegal/actionsRoute.js'
 import { courtRoute } from '../lib/court/courtRoute.js'
+import { computerUseRoute } from '../lib/court/computerUseRoute.js'
 import { PUBLIC_SUPABASE_URL, PUBLIC_SUPABASE_KEY } from '../src/mioSupabasePublic.js'
 
 export default async function handler(req, res) {
@@ -36,6 +37,7 @@ export default async function handler(req, res) {
     case 'provider_status': return providerStatusRoute(req, res)
     case 'connection_test': return connectionTestRoute(req, res)
     case 'court': return courtRoute(req, res)
+    case 'computer_use': return computerUseRoute(req, res)
     default: return askParalegal(req, res)
   }
 }

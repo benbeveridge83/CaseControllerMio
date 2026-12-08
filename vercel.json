@@ -102,6 +102,10 @@
       "destination": "/api/paralegal.js?action=court"
     },
     {
+      "source": "/api/paralegal/computer-use",
+      "destination": "/api/paralegal.js?action=computer_use"
+    },
+    {
       "source": "/api/formspree-notifications",
       "destination": "/api/paralegal.js?action=formspree_notification"
     }

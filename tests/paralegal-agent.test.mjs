@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createToolRegistry } from '../lib/paralegal/registry.js'
 import { resolveModel, resolveConfig, assertConfidentiality, toAnthropicTools, parseAnthropicResponse, describeConfig, resolveAuth } from '../lib/paralegal/providers.js'
-import { runAgentLoop, buildInitialMessages, sanitizeSnapshotForSynthetic } from '../lib/paralegal/agent.js'
+import { runAgentLoop, buildInitialMessages, sanitizeSnapshotForSynthetic, redactSensitive } from '../lib/paralegal/agent.js'
 
 function jsonResponse(data, ok = true, status = 200) {
   return { ok, status, json: async () => data }
@@ -129,11 +129,19 @@ test('buildInitialMessages bounds history and appends snapshot', () => {
   assert.match(messages[2].content, /"id":"1"/)
 })
 
-test('synthetic data mode redacts matter names by default', () => {
-  const sanitized = sanitizeSnapshotForSynthetic([{ id: '1', matterId: 'abc-123', matterName: 'Smith v. Jones', step: 'waiting' }])
-  assert.notEqual(sanitized[0].matterName, 'Smith v. Jones')
-  assert.match(sanitized[0].matterName, /Matter/)
-  assert.equal(sanitized[0].step, 'waiting')
+test('synthetic data mode returns placeholders (no real snapshot data)', () => {
+  const sanitized = sanitizeSnapshotForSynthetic()
+  assert.equal(sanitized.length, 2)
+  assert.match(sanitized[0].matterName, /synthetic/)
+  assert.match(sanitized[1].matterName, /synthetic/)
+})
+
+test('redactSensitive strips emails, phones, case numbers, and long text', () => {
+  const out = redactSensitive({ to: 'client@example.com', phone: '555-123-4567', cause: '12345-DR', body: 'x'.repeat(300) })
+  assert.equal(out.to, '[redacted email]')
+  assert.equal(out.phone, '[redacted phone]')
+  assert.equal(out.cause, '[redacted case #]')
+  assert.match(out.body, /truncated/)
 })
 
 test('resolveConfig defaults to synthetic data mode; live only when opted in', () => {

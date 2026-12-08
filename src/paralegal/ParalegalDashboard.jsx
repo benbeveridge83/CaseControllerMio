@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { paralegalAgent } from './agent-client.js'
+import ComputerUsePanel from './ComputerUsePanel.jsx'
 
 const QUICK_PROMPTS = [
   'What matters need my attention?',
@@ -106,5 +107,6 @@ export default function ParalegalDashboard({ getSnapshot }) {
         {busy && <button type="button" onClick={stop} style={{ background: '#b91c1c', color: '#fff', fontWeight: 800 }}>Stop</button>}
       </div>
     </div>
+    <ComputerUsePanel />
   </section>
 }
