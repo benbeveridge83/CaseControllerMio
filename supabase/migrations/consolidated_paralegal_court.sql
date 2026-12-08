@@ -1,6 +1,6 @@
 ﻿begin;
 
--- Consolidated Paralegal + Court Records migration (4 steps, idempotent).
+-- Consolidated Paralegal + Court Records migration (5 steps, idempotent).
 
 -- ===== 20261205100000_paralegal_actions_v1.sql =====
 -- Paralegal action history (Phase 2). Owner-scoped reads via RLS; writes are
@@ -216,6 +216,36 @@ drop policy if exists "mio_court_monitoring_update_own" on public.mio_court_moni
 drop policy if exists "mio_court_monitoring_delete_own" on public.mio_court_monitoring;
 revoke all on public.mio_court_monitoring from public, anon, authenticated;
 grant all on public.mio_court_monitoring to service_role;
+
+
+-- ===== 20261205140000_court_documents_v1.sql =====
+-- Downloaded court filings (retrieved from a district clerk portal and saved to a
+-- matter folder). Distinct from mio_efiling_filing_receipts, which stores e-filing
+-- clerk/fee/file-stamped/rejection receipts â€” downloaded pleadings are NOT receipts.
+create table if not exists public.mio_court_documents (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references auth.users(id) on delete cascade,
+  matter_id text,
+  cause_number text,
+  document_key text,
+  title text,
+  file_name text,
+  storage_path text,
+  sha256 text,
+  source text not null default 'court',
+  retrieved_at timestamptz not null default now()
+);
+create index if not exists mio_court_documents_owner_idx on public.mio_court_documents (owner_id, retrieved_at desc);
+
+alter table public.mio_court_documents enable row level security;
+revoke all on public.mio_court_documents from public, anon, authenticated;
+grant select on public.mio_court_documents to authenticated;
+grant all on public.mio_court_documents to service_role;
+
+drop policy if exists "court documents owner read" on public.mio_court_documents;
+create policy "court documents owner read" on public.mio_court_documents
+  for select to authenticated
+  using (owner_id = (select auth.uid()) and public.is_firm_staff());
 
 
 commit;

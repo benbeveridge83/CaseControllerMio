@@ -40,9 +40,11 @@ the same model-identifier convention).
   retrievals,monitoring,adapter,computerUseAdapter,tools}.js`.
 - Computer Use (new): `lib/court/computerUse.js` (computer_20250124 tool + actions),
   `lib/court/browserDriver.js` (Playwright driver with domain allowlist),
-  `lib/court/computerUseLoop.js` (Claude drives the browser). Demo page at
-  `public/synthetic-court.html`. Not wired to the agent route yet; run via a mock
-  driver in `tests/computer-use.test.mjs` until the Vercel Sandbox is provisioned.
+  `lib/court/computerUseLoop.js` (Claude drives the browser),
+  `lib/court/sandboxDriver.js` (Vercel Sandbox provisioning + private-network/metadata
+  blocking + spending limits), `lib/court/computerUseRoute.js` (route). Demo page at
+  `public/synthetic-court.html`. Testing panel at `src/paralegal/ComputerUsePanel.jsx`.
+  Real remote operation requires the Vercel Sandbox (see account config below).
 - OneDrive tools (new): `lib/paralegal/onedriveTools.js` (find/list/search schemas
   + dispatcher; Graph-backed implementation injected).
 - Frontend: `src/paralegal/{ParalegalPanel,CourtPortals,court-client,paralegal-actions-client,
@@ -90,8 +92,8 @@ so client-portal accounts cannot create monitoring jobs via the database API.
 ## Tests
 
 ```
-node --test tests/paralegal*.test.mjs tests/court*.test.mjs tests/computer-use.test.mjs tests/credential-store.test.mjs   # 123 tests green
-npm run build                                                                                                        # succeeds
+node --test tests/paralegal*.test.mjs tests/court*.test.mjs tests/computer-use.test.mjs tests/credential-store.test.mjs tests/filing-storage.test.mjs tests/sandbox-driver.test.mjs   # 131 tests green
+npm run build                                                                                                                         # succeeds
 ```
 
 Key test files: `tests/paralegal-agent.test.mjs` (orchestration/loop),

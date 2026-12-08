@@ -178,5 +178,20 @@ test('resolveAuth resolves OIDC at runtime and distinguishes failure modes', asy
   assert.match(none.error, /not configured/)
 })
 
+test('synthetic mode blocks real-record tools at the execution layer', async () => {
+  const registry = createToolRegistry()
+  let searchCalls = 0
+  const ctx = { searchEmail: async () => { searchCalls++; return [{ subject: 'real email' }] } }
+  const responses = [
+    jsonResponse({ stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'e1', name: 'email_search', input: {} }], usage: { input_tokens: 5, output_tokens: 2 }, model: 'anthropic/claude-sonnet-5.5' }),
+    jsonResponse({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'done' }], usage: { input_tokens: 5, output_tokens: 2 }, model: 'anthropic/claude-sonnet-5.5' }),
+  ]
+  let i = 0
+  const fetchImpl = async () => responses[i++]
+  await runAgentLoop({ message: 'search email', snapshot: [], registry, ctx, fetchImpl, config: { env: { AI_GATEWAY_API_KEY: 'k', AI_ZERO_DATA_RETENTION: 'true', PARALEGAL_DATA_MODE: 'synthetic' } } })
+  assert.equal(searchCalls, 0)
+})
+
+
 
 
