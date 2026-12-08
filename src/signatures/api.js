@@ -11,8 +11,14 @@ export async function signatureRequest(action, values = {}, { staff = false, sig
     method: 'POST', credentials: 'omit', referrerPolicy: 'no-referrer',
     headers, body: JSON.stringify({ action, ...values }), signal,
   })
-  const body = await response.json().catch(() => ({}))
-  if (!response.ok) throw Object.assign(new Error(body.error || 'Mio could not access the signature request. Try again.'),
+  const body = await response.json().catch(() => null)
+  if (!response.ok) throw Object.assign(new Error(body?.error || 'Mio could not access the signature request. Try again.'),
     { status: response.status })
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw new Error('Mio received an invalid signature response. Try again.')
+  }
+  if (action === 'list' && !Array.isArray(body.requests)) {
+    throw new Error('Mio could not read the list of signature requests. Try refreshing the list.')
+  }
   return body
 }
