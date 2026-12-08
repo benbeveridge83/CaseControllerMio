@@ -1,16 +1,19 @@
 import { useEffect, useState } from 'react'
 import { signatureRequest } from './api.js'
 import SignaturePdf from './SignaturePdf.jsx'
+import SignaturePad from './SignaturePad.jsx'
+import { validSignatureDrawing } from './signatureDrawing.js'
 import './signatures.css'
 
 export default function SignDocument({ id, signerId, token }) {
   const [request, setRequest] = useState(null)
-  const [name, setName] = useState('')
+  const [drawing, setDrawing] = useState([])
   const [consent, setConsent] = useState(false)
   const [ready, setReady] = useState(false)
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
+  const hasSignature = validSignatureDrawing(drawing)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -23,12 +26,12 @@ export default function SignDocument({ id, signerId, token }) {
 
   async function sign(event) {
     event.preventDefault()
-    if (busy || !ready || !consent || name.trim().length < 2) return
+    if (busy || !ready || !consent || !hasSignature) return
     setBusy(true)
     setError('')
     try {
       setRequest(await signatureRequest('sign', {
-        id, signer_id: signerId, token, name, consent, date: request.date, original_sha256: request.original_sha256,
+        id, signer_id: signerId, token, drawing, consent, date: request.date, original_sha256: request.original_sha256,
       }))
     } catch (problem) {
       setError(problem.message)
@@ -58,18 +61,15 @@ export default function SignDocument({ id, signerId, token }) {
       {request?.status === 'awaiting_signature' && <>
         <p>Prepared for {request.name} ({request.email}). Review the document before signing.</p>
         <SignaturePdf source={request.document_url} fields={request.fields} onReady={setReady}
-          values={{ name: request.name, email: request.email, date: request.date, signature: name }} />
+          values={{ name: request.name, email: request.email, date: request.date, drawing: hasSignature ? drawing : null }} />
         <form onSubmit={sign}>
           <fieldset disabled={busy}>
-            <label className="mio-sign-label">Type your full name to sign
-              <input type="text" required minLength={2} maxLength={120} autoComplete="name" value={name}
-                onChange={event => setName(event.target.value)} />
-            </label>
+            <SignaturePad strokes={drawing} onChange={setDrawing} disabled={busy} />
             <label className="mio-sign-check">
               <input type="checkbox" required checked={consent} onChange={event => setConsent(event.target.checked)} />
               <span>{request.consent}</span>
             </label>
-            <button className="mio-sign-primary" disabled={!ready || !consent || name.trim().length < 2}>
+            <button className="mio-sign-primary" disabled={!ready || !consent || !hasSignature}>
               {busy ? 'Signing…' : 'Sign document'}
             </button>
           </fieldset>
