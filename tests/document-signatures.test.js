@@ -1,13 +1,20 @@
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import test from 'node:test'
-import { PDFDocument, degrees } from 'pdf-lib'
+import { PDFArray, PDFDocument, decodePDFRawStream, degrees } from 'pdf-lib'
 import { createDocumentSignatureHandler } from '../lib/documentSignatures.js'
 import { SIGNATURE_BUCKET } from '../src/signatures/model.js'
 
 const owner = { id: randomUUID(), email: 'staff@beveridgelawfirm.com' }
 const otherOwner = { id: randomUUID(), email: 'other@beveridgelawfirm.com' }
 const matterId = randomUUID()
+const drawing = [[80, 140, 130, 65, 165, 138, 220, 94, 258, 118], [125, 105, 205, 109]]
+
+function pageOperators(pdf, index) {
+  const contents = pdf.getPage(index).node.Contents()
+  const streams = contents instanceof PDFArray ? contents.asArray().map(ref => pdf.context.lookup(ref)) : [contents]
+  return streams.map(stream => Buffer.from(decodePDFRawStream(stream).decode()).toString()).join('\n')
+}
 
 function fixture() {
   const storage = new Map()
@@ -137,9 +144,14 @@ test('client request sends the reviewed message once and produces a downloadable
   assert.equal(loaded.name, 'Example Client')
   assert.equal(loaded.email, body.email)
   assert.equal(loaded.fields.length, 4)
-  const sign = { ...link, action: 'sign', name: 'Example Client', date: loaded.date,
+  assert.match(loaded.consent, /signature I draw/)
+  const sign = { ...link, action: 'sign', drawing, date: loaded.date,
     original_sha256: loaded.original_sha256, consent: true }
   assert.equal((await scenario.call({ ...sign, consent: false }, null)).status, 400)
+  assert.equal((await scenario.call({ ...sign, drawing: undefined, name: 'Example Client' }, null)).status, 400)
+  assert.equal((await scenario.call({ ...sign, drawing: [[100, 100, 100, 100]] }, null)).status, 400)
+  assert.equal((await scenario.call({ ...sign, drawing: [[0, 0, 641, 100]] }, null)).status, 400)
+  assert.equal((await scenario.call({ ...sign, drawing: [Array(3602).fill(0)] }, null)).status, 400)
   assert.equal((await scenario.call({ ...sign, date: '01/01/2001' }, null)).status, 409)
   const signed = await Promise.all([scenario.call(sign, null), scenario.call(sign, null)])
   assert.equal(signed[0].download_url, signed[1].download_url)
@@ -148,9 +160,12 @@ test('client request sends the reviewed message once and produces a downloadable
   assert.equal(scenario.storage.size, 2)
   const row = scenario.rows[0]
   const actual = new Uint8Array(await scenario.storage.get(row.signed_file).arrayBuffer())
-  assert.equal((await PDFDocument.load(actual)).getPageCount(), 3)
+  const signedPdf = await PDFDocument.load(actual)
+  assert.equal(signedPdf.getPageCount(), 3)
+  assert.match(pageOperators(signedPdf, 0), /1 J\n(?:.*\n)*?[^\n]+ l\nS/)
   assert.equal(row.signed_sha256, createHash('sha256').update(actual).digest('hex'))
-  assert.equal(row.evidence.typed_name, 'Example Client')
+  assert.deepEqual(row.evidence.drawing, drawing)
+  assert.equal(row.evidence.typed_name, undefined)
   assert.equal((await scenario.call({ action: 'download', id: link.id }, otherOwner)).status, 404)
   assert.equal((await scenario.call({ action: 'download', id: link.id })).download_url, signed[0].download_url)
 })
@@ -175,7 +190,7 @@ async function groupFixture(scenario) {
   const alice = { id: randomUUID(), recipient_kind: 'client', first_name: 'Example', last_name: 'Client', email: 'client@example.test' }
   const bob = { id: randomUUID(), recipient_kind: 'party', name: 'Listed Party', email: 'party@example.test' }
   const fields = draft.fields.map((field, index) => ({ ...field, signer_id: index % 2 ? bob.id : alice.id }))
-  fields.push({ ...fields[0], signer_id: bob.id, y: 0.37 })
+  fields.push({ ...fields[0], signer_id: bob.id, page: 1, y: 0.45 })
   return { ...draft, signers: [alice, bob], fields, subject: 'Please sign' }
 }
 
@@ -184,8 +199,8 @@ function groupLink(mail) {
   return { ...publicLink(mail), signer_id: url.searchParams.get('signer') }
 }
 
-const submission = (link, loaded, name) => ({
-  ...link, action: 'sign', name, date: loaded.date, original_sha256: loaded.original_sha256, consent: true,
+const submission = (link, loaded) => ({
+  ...link, action: 'sign', drawing, date: loaded.date, original_sha256: loaded.original_sha256, consent: true,
 })
 
 test('all invitations are sent together and out-of-order signatures produce one PDF', async () => {
@@ -216,13 +231,13 @@ test('all invitations are sent together and out-of-order signatures produce one 
   assert.equal(lastLoaded.name, 'Listed Party')
   assert.ok(lastLoaded.fields.every(field => field.signer_id === lastLink.signer_id))
   assert.equal(lastLoaded.signers, undefined)
-  const partial = await scenario.call(submission(lastLink, lastLoaded, 'Listed Party'), null)
+  const partial = await scenario.call(submission(lastLink, lastLoaded), null)
   assert.equal(partial.status, 'signature_received')
   assert.equal(partial.download_url, undefined)
   assert.equal(scenario.notices.length, 0)
   assert.equal((await scenario.call({ action: 'download', id: body.id })).status, 409)
   const firstLoaded = await scenario.call({ ...firstLink, action: 'load' }, null)
-  const sign = submission(firstLink, firstLoaded, 'Example Client')
+  const sign = submission(firstLink, firstLoaded)
   const finals = await Promise.all([scenario.call(sign, null), scenario.call(sign, null)])
   assert.equal(finals[0].status, 'signed')
   assert.equal(finals[0].download_url, finals[1].download_url)
@@ -231,7 +246,10 @@ test('all invitations are sent together and out-of-order signatures produce one 
   assert.equal(scenario.storage.size, 2)
   assert.equal(scenario.rows[0].evidence.signers.length, 2)
   const storedPdf = await scenario.storage.get(scenario.rows[0].signed_file).arrayBuffer()
-  assert.equal((await PDFDocument.load(storedPdf)).getPageCount(), 4)
+  const signedPdf = await PDFDocument.load(storedPdf)
+  assert.equal(signedPdf.getPageCount(), 4)
+  assert.match(pageOperators(signedPdf, 0), /1 J/)
+  assert.match(pageOperators(signedPdf, 1), /1 J/)
   const list = await scenario.call({ action: 'list', matter_id: matterId })
   assert.equal(list.requests.length, 1)
   assert.equal(list.requests[0].status, 'signed')
@@ -256,4 +274,23 @@ test('a failed signer invitation can be retried independently and void disables 
   for (const mail of scenario.mail) {
     assert.equal((await scenario.call({ ...groupLink(mail), action: 'load' }, null)).status, 404)
   }
+})
+
+test('a partly signed request can finish with a previously recorded typed signature and a new drawing', async () => {
+  const scenario = fixture()
+  const body = await groupFixture(scenario)
+  assert.equal((await scenario.call(body)).status, 200)
+  const row = scenario.rows[0]
+  const previous = row.signers[0]
+  previous.signed_at = new Date().toISOString()
+  previous.evidence = { id: row.id, signer_id: previous.id, signed_at: previous.signed_at, recipient_email: previous.recipient_email,
+    typed_name: previous.recipient_name, original_sha256: row.original_sha256,
+    consent: 'I agree to use electronic records and signatures. I intend my typed name to be my signature.' }
+  const link = groupLink(scenario.mail[1])
+  const loaded = await scenario.call({ ...link, action: 'load' }, null)
+  assert.equal((await scenario.call(submission(link, loaded), null)).status, 'signed')
+  assert.equal(row.evidence.signers[0].typed_name, previous.recipient_name)
+  assert.deepEqual(row.evidence.signers[1].drawing, drawing)
+  const signedPdf = await PDFDocument.load(await scenario.storage.get(row.signed_file).arrayBuffer())
+  assert.match(pageOperators(signedPdf, 1), /1 J/)
 })
