@@ -16,7 +16,7 @@ test('email reader, matter navigation, time defaults and partial bulk moves pres
   globalThis.__emailTestClient = emailClient; globalThis.__emailTestSupabase = supabase
   const ben = 'ben@beveridgelawfirm.com', service = 'service@beveridgelawfirm.com'
   const messages = [ben, service].map(accountEmail => ({ id: 'same-id', accountEmail, subject: 'Proposed order', from: 'client@example.test', bodyPreview: 'Please see attached order', receivedDateTime: '2026-12-03T14:00:00Z' }))
-  const matters = [{ id: 'm1', name: 'Divorce 12345', clients: { first_name: 'Muhammed', last_name: 'Sallah', email: 'client@example.test' } }]
+  const matters = [{ id: 'm1', name: 'Divorce 12345', extra_info: { opposing_parties: [{ counsel: { name: 'Counsel', email: 'counsel@example.test' } }] }, clients: { first_name: 'Muhammed', last_name: 'Sallah', email: 'client@example.test' } }]
   const moved = [], billed = []
   Object.assign(emailClient, {
     status: async () => ({ accounts: [{ accountEmail: ben }] }), folders: async () => ({ folders: [] }), getSettings: async () => ({ settings: {} }), resolutions: async () => ({ resolutions: {} }), messages: async () => ({ messages }),
@@ -77,6 +77,18 @@ test('email reader, matter navigation, time defaults and partial bulk moves pres
     assert.match(document.querySelector('.mio-email-row').textContent, /Ideas for a smoother workday/)
     assert.match(document.querySelector('.mio-email-row').textContent, /Optional informational article/)
     assert.equal(button('Classify more…'), undefined, 'Read review does not require category classification')
+    messages.push({ id: 'opposing-email', accountEmail: ben, subject: 'Opposing counsel update', from: 'counsel@example.test', to: ['client@example.test'] })
+    messages.push({ id: 'firm-email', accountEmail: ben, subject: 'Sent to client', from: ben, to: ['client@example.test'], cc: ['counsel@example.test'] })
+    await act(async () => button('Refresh emails').click())
+    await act(async () => button('From clients').click())
+    assert.equal(document.querySelectorAll('.mio-email-row').length, 2)
+    assert.ok(!document.querySelector('.mio-email-list').textContent.includes('Sent to client'))
+    await act(async () => button('From opposing counsel').click())
+    assert.equal(document.querySelectorAll('.mio-email-row').length, 1)
+    assert.match(document.querySelector('.mio-email-row').textContent, /Opposing counsel update/)
+    assert.ok(document.querySelector('.mio-email-row').textContent.includes('Move to Read'))
+    assert.ok(document.querySelector('.mio-email-row').textContent.includes('Time'))
+
 
   } finally {
     await act(async () => root.unmount())

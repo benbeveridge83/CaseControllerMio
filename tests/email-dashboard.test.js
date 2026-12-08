@@ -121,7 +121,7 @@ test('email dashboard mount adds a staff-only page, nav, and route', async () =>
   assert.ok(code.includes("canOpenPage('email') && isFirmStaffMember()"))
   assert.ok(code.includes("page === 'email' && canOpenPage('email') && isFirmStaffMember()"))
   assert.ok(code.includes("const MioEmailDashboard = emailLazy(() => import('./email/EmailDashboard.jsx'))"))
-  assert.ok(code.includes("<MioEmailDashboard key={session.user.id} userId={session.user.id} onAddTime={openBillingWindow} />"))
+  assert.ok(code.includes("<MioEmailDashboard key={session.user.id} userId={session.user.id} onAddTime={openBillingWindow} matterExtraInfoById={matterExtraInfoById} attorneyDirectory={attorneyDirectory} />"))
   assert.ok(code.includes("page === 'discovery' && canOpenPage('discovery')"))
   assert.throws(() => applyEmailDashboardMount(code), /already mounted/)
 })

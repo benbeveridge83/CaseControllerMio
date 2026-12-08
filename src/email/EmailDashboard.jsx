@@ -14,15 +14,15 @@ import { supabase } from '../supabaseClient.js'
 import { EMAIL_CATEGORIES, CATEGORY_LABELS, normalizeCategories, labelFor, keywordCategories } from '../../lib/email/categories.js'
 import { loadCategories,saveCategories } from './categoryCache.js'
 import { messageKey as emailMessageKey } from '../dashboard/model.js'
-import { buildMatterIndex, matchMessageToMatters, matterDisplayName, matterContactEmails } from '../../lib/email/matching.js'
+import { buildMatterIndex, matchMessageToMatters, matterDisplayName, matterContactEmails, senderRolesForMessage } from '../../lib/email/matching.js'
 import { categoryStatesFor, setResolved } from '../../lib/email/resolution.js'
 import './emailDashboard.css'
 
 const DEFAULT_MAILBOXES = ['ben@beveridgelawfirm.com', 'service@beveridgelawfirm.com', 'office@beveridgelawfirm.com', 'billing@beveridgelawfirm.com']
-const VIEWS=['folders','configuration','settings','orders','drafts','service','general','suggested','bymatter']
+const VIEWS=['folders','configuration','settings','orders','drafts','service','general','clients','opposing','suggested','bymatter']
 
 
-export default function EmailDashboard({ userId, onAddTime }) {
+export default function EmailDashboard({ userId, onAddTime, matterExtraInfoById = {}, attorneyDirectory = [] }) {
   const [view, setView] = useState('orders')
   const [status, setStatus] = useState({ accounts: [], available: [], categories: EMAIL_CATEGORIES })
   const [folders, setFolders] = useState([])
@@ -120,22 +120,24 @@ export default function EmailDashboard({ userId, onAddTime }) {
 
   useEffect(() => { refresh() }, [userId])
 
-  const matterIndex = useMemo(() => buildMatterIndex(matters), [matters])
+  const matchingMatters = useMemo(() => matters.map(m => ({ ...m, extra_info: matterExtraInfoById[m.id] || m.extra_info || m.extraInfo || {} })), [matters, matterExtraInfoById])
+  const matterIndex = useMemo(() => buildMatterIndex(matchingMatters, attorneyDirectory), [matchingMatters, attorneyDirectory])
 
   const categorized = useMemo(() => {
     return (view === 'folders' ? browserMessages : messages).map((message) => {
       const entry = catCache[emailMessageKey(message)] || {}
       return {
         ...message,
+        senderRoles: senderRolesForMessage(message, matterIndex),
         readReview: readReviews[emailMessageKey(message)]?.fingerprint === reviewFingerprint(message) ? readReviews[emailMessageKey(message)] : null,
         categories: normalizeCategories([...(entry.categories||keywordCategories(message.subject,message.bodyPreview)),...(message.isDraft?['drafts']:[])]),
         topics: entry.topics || {},
         matterHint: entry.matterHint || '',
         ai: Boolean(entry.ai),
-        matches: matchMessageToMatters(message, matters, matterIndex).map(match => ({ ...match, clientName: clientNameFor(matters.find(m => String(m.id) === match.matterId)) })),
+        matches: matchMessageToMatters(message, matchingMatters, matterIndex).map(match => ({ ...match, clientName: clientNameFor(matters.find(m => String(m.id) === match.matterId)) })),
       }
     })
-  }, [messages, browserMessages, view, catCache, matters, matterIndex, readReviews])
+  }, [messages, browserMessages, view, catCache, matters, matchingMatters, matterIndex, readReviews])
 
   async function reviewEmails(force = false) {
     if (reviewLock.current) return
@@ -287,6 +289,8 @@ export default function EmailDashboard({ userId, onAddTime }) {
   }, [categorized, filters])
 
   function messagesForCategory(category) {
+    if (category === 'clients') return filtered.filter(m => m.senderRoles.isClient)
+    if (category === 'opposing') return filtered.filter(m => m.senderRoles.isOpposingCounsel)
     if (category === 'suggested') return filtered.filter(m => readSuggestion(m, resolutions))
     return filtered.filter((m) => m.categories.includes(category))
   }
@@ -338,7 +342,7 @@ export default function EmailDashboard({ userId, onAddTime }) {
         <div className="mio-email-tabs" role="tablist">
           {VIEWS.map((v) => (
             <button key={v} role="tab" aria-selected={view === v} className={view === v ? 'active' : ''} onClick={() => setView(v)}>
-              {v === 'folders' ? 'Browse folders' : v === 'suggested' ? 'Suggested for Read' : v === 'bymatter' ? 'By Matter' : v==='configuration'?'Mailbox settings':v==='settings'?'Need to set':CATEGORY_LABELS[v] || v}
+              {v === 'clients' ? 'From clients' : v === 'opposing' ? 'From opposing counsel' : v === 'folders' ? 'Browse folders' : v === 'suggested' ? 'Suggested for Read' : v === 'bymatter' ? 'By Matter' : v==='configuration'?'Mailbox settings':v==='settings'?'Need to set':CATEGORY_LABELS[v] || v}
             </button>
           ))}
         </div>
@@ -408,7 +412,7 @@ export default function EmailDashboard({ userId, onAddTime }) {
                   drafts={drafts}
                   onDraft={draftFor}
                   onClassifyMore={() => classifyPending()}
-                  pendingCount={view === 'suggested' ? 0 : pendingCount}
+                  pendingCount={['suggested', 'clients', 'opposing'].includes(view) ? 0 : pendingCount}
                 />
               )}
             </>
@@ -519,9 +523,10 @@ function CategoryView({ reviewPending, rowActions, category, items, resolutions,
   return (
     <div className="mio-email-list">
       <div className="mio-email-list-head">
-        <span>{category === 'suggested' ? 'Suggested for Read' : CATEGORY_LABELS[category] || category} ({items.length})</span>
+        <span>{category === 'clients' ? 'From clients' : category === 'opposing' ? 'From opposing counsel' : category === 'suggested' ? 'Suggested for Read' : CATEGORY_LABELS[category] || category} ({items.length})</span>
         {pendingCount > 0 && <button onClick={onClassifyMore}>Classify more…</button>}
       </div>
+      {['clients', 'opposing'].includes(category) && <p className="mio-email-help">Matches the sender’s address to {category === 'clients' ? 'your clients' : 'opposing attorneys'} linked to your matters. Add missing addresses in the client record or Litigation Parties by Matter.</p>}
       {category === 'suggested' && <p className="mio-email-help">Read means no action needed. Review the reasons below; nothing moves until you choose Move to Read.</p>}
       {!items.length && <p className="mio-email-empty">{category === 'suggested' ? reviewPending ? 'Reviewing loaded emails for Read…' : 'No clear no-action candidates in the loaded emails. Use Review emails again to recheck.' : 'No messages in this section.'}</p>}
       {items.map((message) => (
