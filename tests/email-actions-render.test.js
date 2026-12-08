@@ -5,6 +5,7 @@ import { transformWithOxc } from 'vite'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
+import { fallbackReviews } from '../lib/email/readSuggestions.js'
 import { emailDocument } from '../src/email/presentation.js'
 
 test('email reader, matter navigation, time defaults and partial bulk moves preserve mailbox identity', async () => {
@@ -24,9 +25,12 @@ test('email reader, matter navigation, time defaults and partial bulk moves pres
     moveToRead: async (id, accountEmail) => { moved.push([id, accountEmail]); if (accountEmail === service) throw new Error('Reconnect Service') },
   })
   supabase.from = () => ({ select: () => ({ order: async () => ({ data: matters }) }) })
+  const folderPath = new URL('../src/email/.email-folder-actions-test.mjs', import.meta.url)
+  const folderSource = await fs.readFile(new URL('../src/email/FolderBrowser.jsx', import.meta.url), 'utf8')
+  await fs.writeFile(folderPath, (await transformWithOxc(folderSource.replace("import { emailClient } from './emailClient.js'", 'const emailClient = globalThis.__emailTestClient'), 'FolderBrowser.jsx', { jsx: { runtime: 'automatic' } })).code)
   const componentPath = new URL('../src/email/.email-actions-test.mjs', import.meta.url)
   const source = await fs.readFile(new URL('../src/email/EmailDashboard.jsx', import.meta.url), 'utf8')
-  await fs.writeFile(componentPath, (await transformWithOxc(source.replace("import './emailDashboard.css'", '').replace("import { emailClient } from './emailClient.js'", 'const emailClient = globalThis.__emailTestClient').replace("import { supabase } from '../supabaseClient.js'", 'const supabase = globalThis.__emailTestSupabase'), 'EmailDashboard.jsx', { jsx: { runtime: 'automatic' } })).code)
+  await fs.writeFile(componentPath, (await transformWithOxc(source.replace("import './emailDashboard.css'", '').replace("import FolderBrowser from './FolderBrowser.jsx'", "import FolderBrowser from './.email-folder-actions-test.mjs'").replace("import { emailClient } from './emailClient.js'", 'const emailClient = globalThis.__emailTestClient').replace("import { supabase } from '../supabaseClient.js'", 'const supabase = globalThis.__emailTestSupabase'), 'EmailDashboard.jsx', { jsx: { runtime: 'automatic' } })).code)
   const root = createRoot(document.getElementById('root'))
   try {
     const { default: Dashboard } = await import(componentPath.href)
@@ -63,10 +67,22 @@ test('email reader, matter navigation, time defaults and partial bulk moves pres
     assert.match(document.querySelector('.mio-email-row').textContent, /Service/)
     assert.equal(document.querySelector('.mio-email-row-select').checked, true)
     assert.match(document.querySelector('[role=alert]').textContent, /Reconnect Service/)
+    messages.push({ id: 'optional', accountEmail: ben, subject: 'Ideas for a smoother workday', from: 'ideas@example.test', bodyPreview: 'A brief article with optional suggestions.' })
+    let reviews = 0
+    emailClient.reviewRead = async batch => { reviews++; return { reviews: fallbackReviews(batch).map(r => r.id === 'optional' ? { ...r, reason: 'Optional informational article; no reply requested.', ai: true } : r) } }
+    await act(async () => button('Refresh emails').click())
+    await act(async () => button('Suggested for Read').click())
+    assert.ok(reviews > 0, 'Suggested for Read invokes the separate AI review')
+    assert.equal(document.querySelectorAll('.mio-email-row').length, 1)
+    assert.match(document.querySelector('.mio-email-row').textContent, /Ideas for a smoother workday/)
+    assert.match(document.querySelector('.mio-email-row').textContent, /Optional informational article/)
+    assert.equal(button('Classify more…'), undefined, 'Read review does not require category classification')
+
   } finally {
     await act(async () => root.unmount())
     delete globalThis.__emailTestClient; delete globalThis.__emailTestSupabase
     await fs.unlink(componentPath)
+    await fs.unlink(folderPath)
     dom.window.close()
   }
 })

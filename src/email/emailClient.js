@@ -26,6 +26,9 @@ async function request(action, { method = 'GET', body, params } = {}) {
 
 export const emailClient = {
   moveToRead: (id, accountEmail) => request('move_to_read', { method: 'POST', body: { id, accountEmail } }),
+  browseFolders: (accountEmail, parentId = '') => request('browse_folders', { params: { accountEmail, parentId } }),
+  browseMessages: (accountEmail, folderId, nextPage = '') => request('browse_messages', { params: { accountEmail, folderId, nextPage } }),
+  reviewRead: messages => request('review_read', { method: 'POST', body: { messages } }),
   status: () => request('status'),
   connectStart: (account) => request('connect_start', { method: 'POST', body: { account } }),
   disconnect: (account) => request('disconnect', { method: 'POST', body: { account } }),

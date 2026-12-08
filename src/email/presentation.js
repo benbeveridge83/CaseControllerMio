@@ -1,3 +1,4 @@
+import { quickReadSuggestion, needsAction } from '../../lib/email/readSuggestions.js'
 export function clientNameFor(matter = {}) {
   const client = Array.isArray(matter.clients) ? matter.clients[0] : matter.clients
   return [client?.first_name, client?.last_name].filter(Boolean).join(' ') || matter.client_name || 'Client not linked'
@@ -11,14 +12,11 @@ export function emailTimeContext(message, matterId = '') {
   return { entry_type: 'time', matter_id: matterId || (matches.length === 1 ? matches[0].matterId : ''), billing_time: 0.1, description: 'Respond to matter email' }
 }
 export function readSuggestion(message, resolutions = {}) {
-  const text = `${message.subject || ''}\n${message.bodyPreview || ''}`
-  if (message.isDraft) return ''
-  if (/\b(action required|payment failed|credit card failure|deadline|due date|please (respond|sign|review)|hearing|trial|mediation)\b/i.test(text)) return ''
+  if (needsAction(message)) return ''
   const states = (message.categories || []).map(c => resolutions[`${message.id}::${c}`])
   if (states.length && states.every(s => s?.resolved === true || s === true)) return 'All email categories are resolved.'
-  if (/\b(unsubscribe|newsletter|special offer|weekly digest|promotional)\b/i.test(text)) return 'Newsletter or promotional email; review before moving.'
-  if (/\b(thank you|thanks|received with thanks|receipt acknowledged)\b[.!\s]*$/i.test(text.trim()) && !message.hasAttachments) return 'Acknowledgment with no apparent next step; review before moving.'
-  return ''
+  if (message.readReview) return message.readReview.reason || ''
+  return quickReadSuggestion(message)
 }
 // Untrusted email HTML is isolated in a script-free sandbox with network loads
 // blocked. Strip active elements, remote images and unsafe links as well.

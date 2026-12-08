@@ -24,7 +24,9 @@ import { createEmailTokenStore } from '../../lib/email/tokenStore.js'
 import { usableEmailToken } from '../../lib/email/connection.js'
 import { moveMessageToRead } from '../../lib/email/readFolder.js'
 import * as graphMail from '../../lib/email/graphMail.js'
-import { classifyEmail, draftReply } from '../../lib/email/classify.js'
+import { browseFolderPage, browseFolders } from '../../lib/email/browse.js'
+import { reviewReadCandidates } from '../../lib/email/readSuggestions.js'
+import { classifyEmail, draftReply, openAiText, aiConfigured } from '../../lib/email/classify.js'
 import { EMAIL_CATEGORIES, normalizeCategories } from '../../lib/email/categories.js'
 import { toIndex } from '../../lib/email/resolution.js'
 import { normalizeFolderSettings } from '../../lib/email/folders.js'
@@ -66,6 +68,7 @@ function normalizeMessage(raw, accountEmail, folderId) {
   return {
     id: String(raw.id || ''),
     subject: String(raw.subject || ''),
+    fromName: String(raw.from?.emailAddress?.name || ''),
     from: raw.from?.emailAddress?.address || raw.from?.address || '',
     to: (raw.toRecipients || []).map((r) => r.emailAddress?.address).filter(Boolean),
     cc: (raw.ccRecipients || []).map((r) => r.emailAddress?.address).filter(Boolean),
@@ -102,6 +105,9 @@ export default async function handler(req, res) {
     switch (action) {
       case 'status': return status(req, res, user)
       case 'disconnect': return disconnect(req, res, user)
+      case 'browse_folders': return await folderBrowser(req, res, user, false)
+      case 'browse_messages': return await folderBrowser(req, res, user, true)
+      case 'review_read': return await reviewRead(req, res, user)
       case 'folders': return folders(req, res, user)
       case 'messages': return messages(req, res, user)
       case 'message': return message(req, res, user)
@@ -363,4 +369,27 @@ async function moveToRead(req, res, user) {
     if ([401,403].includes(Number(err.statusCode))) return res.status(409).json({ error: `Reconnect ${accountEmail} with mail write access in Mailbox settings. Shared mailboxes also require Microsoft 365 permission.` })
     throw err
   }
+}
+
+async function folderBrowser(req, res, user, includeMessages) {
+  if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed.' })
+  const accountEmail = String(req.query?.accountEmail || '').trim().toLowerCase()
+  const folderId = String(req.query?.folderId || 'inbox'), parentId = String(req.query?.parentId || ''), nextPage = String(req.query?.nextPage || '')
+  if (!DEFAULT_MAILBOXES.includes(accountEmail) || folderId.length > 2048 || parentId.length > 2048 || nextPage.length > 16000) return res.status(400).json({ error: 'A valid mailbox and folder are required.' })
+  const connection = await tokenForMailbox(createEmailTokenStore(), user.id, accountEmail)
+  if (!connection) return res.status(409).json({ error: `Connect ${accountEmail} in Mailbox settings first.` })
+  const options = { accessToken: connection.token.accessToken, accountEmail }
+  if (includeMessages) {
+    const page = await browseFolderPage({ ...options, folderId, nextPage })
+    return res.status(200).json({ ok: true, messages: page.items.map(raw => normalizeMessage(raw, accountEmail, folderId)), nextPage: page.nextPage })
+  }
+  const items = await browseFolders({ ...options, parentId })
+  return res.status(200).json({ ok: true, folders: items.map(f => ({ id: f.id, name: f.displayName, childFolderCount: f.childFolderCount || 0, totalItemCount: f.totalItemCount || 0 })) })
+}
+async function reviewRead(req, res, _user) {
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed.' })
+  const messages = req.body?.messages
+  if (!Array.isArray(messages) || !messages.length || messages.length > 20 || messages.some(m => !m || !m.id || !DEFAULT_MAILBOXES.includes(m.accountEmail))) return res.status(400).json({ error: 'Review between 1 and 20 emails from connected firm mailboxes.' })
+  const result = await reviewReadCandidates(messages, { generate: aiConfigured() ? openAiText : undefined })
+  return res.status(200).json({ ok: true, ...result, ...(!aiConfigured() ? { warning: 'AI review is not configured. Showing rule-based suggestions.' } : {}) })
 }

@@ -4,6 +4,8 @@
 // and AI categorizations itself. Messages keep their source identity across
 // categories; resolution is tracked per (message, category).
 
+import FolderBrowser from './FolderBrowser.jsx'
+import { REVIEW_VERSION, reviewFingerprint, fallbackReviews } from '../../lib/email/readSuggestions.js'
 import { createPortal } from 'react-dom'
 import { clientNameFor, mailboxLabel, emailTimeContext, readSuggestion, emailDocument } from './presentation.js'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -17,7 +19,7 @@ import { categoryStatesFor, setResolved } from '../../lib/email/resolution.js'
 import './emailDashboard.css'
 
 const DEFAULT_MAILBOXES = ['ben@beveridgelawfirm.com', 'service@beveridgelawfirm.com', 'office@beveridgelawfirm.com', 'billing@beveridgelawfirm.com']
-const VIEWS=['configuration','settings','orders','drafts','service','general','suggested','bymatter']
+const VIEWS=['folders','configuration','settings','orders','drafts','service','general','suggested','bymatter']
 
 
 export default function EmailDashboard({ userId, onAddTime }) {
@@ -47,6 +49,13 @@ export default function EmailDashboard({ userId, onAddTime }) {
   const [notice, setNotice] = useState('')
   const [timeMessage, setTimeMessage] = useState(null)
   const openRef = useRef(0)
+  const [browserMessages, setBrowserMessages] = useState([])
+  const [readReviews, setReadReviews] = useState(() => { try { return JSON.parse(localStorage.getItem(`mio-email-read-reviews-v2:${userId}`) || '{}') } catch { return {} } })
+  const [reviewing, setReviewing] = useState(false)
+  const reviewLock = useRef(false)
+  const [reviewProgress, setReviewProgress] = useState('')
+  const [reviewWarning, setReviewWarning] = useState('')
+
 
   function toggleSelected(message, checked) {
     setSelectedKeys(current => { const next = new Set(current); checked ? next.add(emailMessageKey(message)) : next.delete(emailMessageKey(message)); return next })
@@ -62,6 +71,7 @@ export default function EmailDashboard({ userId, onAddTime }) {
         await emailClient.moveToRead(message.id, message.accountEmail)
         const key = emailMessageKey(message); moved.add(key)
         setMessages(current => current.filter(m => emailMessageKey(m) !== key))
+        setBrowserMessages(current => current.filter(m => emailMessageKey(m) !== key))
         setSelectedKeys(current => new Set([...current].filter(k => k !== key)))
         setSelectedMessage(current => current && emailMessageKey(current) === key ? null : current)
       } catch (err) { failures.push(`${mailboxLabel(message.accountEmail)} — ${message.subject || '(no subject)'}: ${err.message}`) }
@@ -113,10 +123,11 @@ export default function EmailDashboard({ userId, onAddTime }) {
   const matterIndex = useMemo(() => buildMatterIndex(matters), [matters])
 
   const categorized = useMemo(() => {
-    return messages.map((message) => {
+    return (view === 'folders' ? browserMessages : messages).map((message) => {
       const entry = catCache[emailMessageKey(message)] || {}
       return {
         ...message,
+        readReview: readReviews[emailMessageKey(message)]?.fingerprint === reviewFingerprint(message) ? readReviews[emailMessageKey(message)] : null,
         categories: normalizeCategories([...(entry.categories||keywordCategories(message.subject,message.bodyPreview)),...(message.isDraft?['drafts']:[])]),
         topics: entry.topics || {},
         matterHint: entry.matterHint || '',
@@ -124,7 +135,37 @@ export default function EmailDashboard({ userId, onAddTime }) {
         matches: matchMessageToMatters(message, matters, matterIndex).map(match => ({ ...match, clientName: clientNameFor(matters.find(m => String(m.id) === match.matterId)) })),
       }
     })
-  }, [messages, catCache, matters, matterIndex])
+  }, [messages, browserMessages, view, catCache, matters, matterIndex, readReviews])
+
+  async function reviewEmails(force = false) {
+    if (reviewLock.current) return
+    const pending = categorized.filter(m => force || !m.readReview || m.readReview.version !== REVIEW_VERSION)
+    if (!pending.length) return
+    reviewLock.current = true; setReviewing(true); setReviewWarning('')
+    let reviewed = 0
+    try {
+      for (let i = 0; i < pending.length; i += 20) {
+        const batch = pending.slice(i, i + 20)
+        setReviewProgress(`Reviewing ${i + 1}–${Math.min(i + 20, pending.length)} of ${pending.length} emails…`)
+        let result
+        try { result = await emailClient.reviewRead(batch) }
+        catch { result = { reviews: fallbackReviews(batch), warning: 'AI review could not be reached. Showing rule-based suggestions; review again to retry.' } }
+        if (result.warning) setReviewWarning(result.warning)
+        const updates = Object.fromEntries((result.reviews || []).map(r => [emailMessageKey(r), r]))
+        setReadReviews(current => {
+          const next = { ...current, ...updates }
+          try { localStorage.setItem(`mio-email-read-reviews-v2:${userId}`, JSON.stringify(next)) } catch {}
+          return next
+        })
+        reviewed += batch.length
+      }
+      setReviewProgress(`Reviewed ${reviewed} emails for Read. Suggestions use subject, sender and preview.`)
+    } finally { reviewLock.current = false; setReviewing(false) }
+  }
+  const unreviewedCount = categorized.filter(m => !m.readReview || m.readReview.version !== REVIEW_VERSION).length
+  useEffect(() => {
+    if (view === 'suggested' && !loading && unreviewedCount && !reviewLock.current) reviewEmails()
+  }, [view, loading, messages])
 
   async function classifyPending() {
     const pending = categorized.filter((m) => !catCache[emailMessageKey(m)])
@@ -272,12 +313,22 @@ export default function EmailDashboard({ userId, onAddTime }) {
     return [...groups.values()].map((g) => ({ key: g.key, name: g.name, clientName: g.clientName, topics: [...g.topics.entries()].map(([topic, items]) => ({ topic, items })) }))
   }, [filtered])
 
-  const visibleMessages = view === 'bymatter' ? filtered : messagesForCategory(view)
+  const visibleMessages = view === 'folders' ? categorized : view === 'bymatter' ? filtered : messagesForCategory(view)
   const visibleKeys = new Set(visibleMessages.map(emailMessageKey))
   const selectedMessages = categorized.filter(m => selectedKeys.has(emailMessageKey(m)))
   const selectionSummary = Object.entries(selectedMessages.reduce((out, m) => { const label = mailboxLabel(m.accountEmail); out[label] = (out[label] || 0) + 1; return out }, {})).map(([label, count]) => `${label}: ${count}`).join(' · ')
   const rowActions = { onMove: m => moveMessages([m]), onTime: addTime, moving, selectedKeys, onSelect: toggleSelected }
   const pendingCount = categorized.filter((m) => !catCache[emailMessageKey(m)]).length
+
+  const bulkControls = (
+<div className="mio-email-bulk">
+                <label><input type="checkbox" aria-label="Select all visible emails" disabled={moving || !visibleKeys.size} checked={!!visibleKeys.size && [...visibleKeys].every(k => selectedKeys.has(k))} onChange={e => setSelectedKeys(current => { const next = new Set(current); for (const key of visibleKeys) e.target.checked ? next.add(key) : next.delete(key); return next })} /> Select visible</label>
+                <span>{selectedMessages.length} selected {selectionSummary && `(${selectionSummary})`}</span>
+                <button disabled={moving || !selectedMessages.length} onClick={() => moveMessages(selectedMessages)}>Move selected to Read</button>
+                {!!selectedKeys.size && <button disabled={moving} onClick={() => setSelectedKeys(new Set())}>Clear selection</button>}
+                <small>Each selected copy moves to Read in its own mailbox.</small>
+              </div>
+  )
 
   return (
     <div className="mio-email-dashboard">
@@ -287,7 +338,7 @@ export default function EmailDashboard({ userId, onAddTime }) {
         <div className="mio-email-tabs" role="tablist">
           {VIEWS.map((v) => (
             <button key={v} role="tab" aria-selected={view === v} className={view === v ? 'active' : ''} onClick={() => setView(v)}>
-              {v === 'suggested' ? 'Suggested for Read' : v === 'bymatter' ? 'By Matter' : v==='configuration'?'Mailbox settings':v==='settings'?'Need to set':CATEGORY_LABELS[v] || v}
+              {v === 'folders' ? 'Browse folders' : v === 'suggested' ? 'Suggested for Read' : v === 'bymatter' ? 'By Matter' : v==='configuration'?'Mailbox settings':v==='settings'?'Need to set':CATEGORY_LABELS[v] || v}
             </button>
           ))}
         </div>
@@ -318,15 +369,11 @@ export default function EmailDashboard({ userId, onAddTime }) {
               onDisconnect={disconnect}
               onSave={saveFolderSelections}
             />
+          ) : view === 'folders' ? (
+            <>{bulkControls}<FolderBrowser accounts={DEFAULT_MAILBOXES} messages={browserMessages} onMessages={setBrowserMessages} onContextChange={() => setSelectedKeys(new Set())} renderRow={message => <MessageRow {...rowActions} key={emailMessageKey(message)} message={categorized.find(m => emailMessageKey(m) === emailMessageKey(message)) || { ...message, categories: [] }} showCategories={false} resolutions={resolutions} onOpen={openMessage} onToggle={resolveCategory} />} /></>
           ) : (
             <>
-              <div className="mio-email-bulk">
-                <label><input type="checkbox" aria-label="Select all visible emails" disabled={moving || !visibleKeys.size} checked={!!visibleKeys.size && [...visibleKeys].every(k => selectedKeys.has(k))} onChange={e => setSelectedKeys(current => { const next = new Set(current); for (const key of visibleKeys) e.target.checked ? next.add(key) : next.delete(key); return next })} /> Select visible</label>
-                <span>{selectedMessages.length} selected {selectionSummary && `(${selectionSummary})`}</span>
-                <button disabled={moving || !selectedMessages.length} onClick={() => moveMessages(selectedMessages)}>Move selected to Read</button>
-                {!!selectedKeys.size && <button disabled={moving} onClick={() => setSelectedKeys(new Set())}>Clear selection</button>}
-                <small>Each selected copy moves to Read in its own mailbox.</small>
-              </div>
+              {bulkControls}
               <div className="mio-email-filters">
                 <select aria-label="Filter mailbox" value={filters.mailbox} onChange={e => setFilters(f => ({ ...f, mailbox: e.target.value }))}><option value="">All mailboxes</option>{DEFAULT_MAILBOXES.map(account => <option key={account} value={account}>{mailboxLabel(account)} — {account}</option>)}</select>
                 <select value={filters.matter} onChange={(e) => setFilters((f) => ({ ...f, matter: e.target.value }))}>
@@ -342,15 +389,17 @@ export default function EmailDashboard({ userId, onAddTime }) {
                   {filterOptions.counsel.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                 </select>
                 <span className="mio-email-note">
-                  {!messages.length ? 'No emails loaded' : classifying ? 'Classifying…' : pendingCount ? `${pendingCount} unclassified — classifying…` : 'AI classification up to date'}
+                  {view === 'suggested' ? (reviewing ? reviewProgress : reviewProgress || (unreviewedCount ? `${unreviewedCount} emails not yet reviewed for Read` : 'All loaded emails reviewed for Read')) : !messages.length ? 'No emails loaded' : classifying ? 'Classifying…' : pendingCount ? `${pendingCount} not classified` : 'Email categories up to date'}
                 </span>
               </div>
 
+              {view === 'suggested' && <div className="mio-email-read-review"><button disabled={reviewing || !categorized.length} onClick={() => reviewEmails(true)}>{reviewing ? 'Reviewing emails…' : 'Review emails again'}</button><p role="status">{reviewProgress || 'Checking which emails need no action.'}</p>{reviewWarning && <p className="mio-email-warn" role="status">{reviewWarning}</p>}</div>}
               {view === 'bymatter' ? (
                 <ByMatterView groups={matterGroups} resolutions={resolutions} onOpen={openMessage} onToggle={resolveCategory} rowActions={rowActions} />
               ) : (
                 <CategoryView
                   rowActions={rowActions}
+                  reviewPending={reviewing}
                   category={view}
                   items={messagesForCategory(view)}
                   resolutions={resolutions}
@@ -359,7 +408,7 @@ export default function EmailDashboard({ userId, onAddTime }) {
                   drafts={drafts}
                   onDraft={draftFor}
                   onClassifyMore={() => classifyPending()}
-                  pendingCount={pendingCount}
+                  pendingCount={view === 'suggested' ? 0 : pendingCount}
                 />
               )}
             </>
@@ -466,15 +515,15 @@ function SettingsView({ status, folders, settings, onConnect, onDisconnect, onSa
   )
 }
 
-function CategoryView({ rowActions, category, items, resolutions, onOpen, onToggle, drafts, onDraft, onClassifyMore, pendingCount }) {
+function CategoryView({ reviewPending, rowActions, category, items, resolutions, onOpen, onToggle, drafts, onDraft, onClassifyMore, pendingCount }) {
   return (
     <div className="mio-email-list">
       <div className="mio-email-list-head">
         <span>{category === 'suggested' ? 'Suggested for Read' : CATEGORY_LABELS[category] || category} ({items.length})</span>
         {pendingCount > 0 && <button onClick={onClassifyMore}>Classify more…</button>}
       </div>
-      {category === 'suggested' && <p className="mio-email-help">Suggestions are for your review. Nothing moves until you choose Move to Read.</p>}
-      {!items.length && <p className="mio-email-empty">No messages in this section.</p>}
+      {category === 'suggested' && <p className="mio-email-help">Read means no action needed. Review the reasons below; nothing moves until you choose Move to Read.</p>}
+      {!items.length && <p className="mio-email-empty">{category === 'suggested' ? reviewPending ? 'Reviewing loaded emails for Read…' : 'No clear no-action candidates in the loaded emails. Use Review emails again to recheck.' : 'No messages in this section.'}</p>}
       {items.map((message) => (
         <MessageRow {...rowActions} key={emailMessageKey(message)} message={message} resolutions={resolutions} onOpen={onOpen} onToggle={onToggle} drafts={drafts} onDraft={onDraft} />
       ))}
@@ -526,7 +575,7 @@ function messageDate(value) {
   return Number.isNaN(date.getTime()) ? value || '—' : date.toLocaleString('en-US', { timeZone: 'America/Chicago', dateStyle: 'medium', timeStyle: 'short' })
 }
 
-function MessageRow({ message, resolutions, onOpen, onToggle, onDraft, onMove, onTime, moving, selectedKeys, onSelect }) {
+function MessageRow({ message, resolutions, onOpen, onToggle, onDraft, onMove, onTime, moving, selectedKeys, onSelect, showCategories = true }) {
   const reason = readSuggestion(message, resolutions)
   return <div className="mio-email-row">
     <input type="checkbox" className="mio-email-row-select" aria-label={`Select ${message.subject || '(no subject)'} in ${mailboxLabel(message.accountEmail)}`} checked={selectedKeys?.has(emailMessageKey(message)) || false} disabled={moving} onChange={e => onSelect(message, e.target.checked)} />
@@ -537,7 +586,7 @@ function MessageRow({ message, resolutions, onOpen, onToggle, onDraft, onMove, o
       {reason && <small className="mio-email-suggestion">Suggested for Read: {reason}</small>}
     </button>
     <div className="mio-email-row-actions">
-      <CategoryBadges message={message} resolutions={resolutions} onToggle={onToggle} />
+      {showCategories && <CategoryBadges message={message} resolutions={resolutions} onToggle={onToggle} />}
       <div className="mio-email-action-buttons"><button disabled={moving} onClick={() => onMove(message)} title={`Move only this copy to ${message.accountEmail} → Read`}>Move to Read</button><button onClick={() => onTime(message)}>◷ Time</button>{onDraft && <button onClick={() => onDraft(message)}>Draft reply</button>}</div>
     </div>
   </div>

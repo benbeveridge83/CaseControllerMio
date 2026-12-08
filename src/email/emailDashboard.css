@@ -90,3 +90,14 @@
 .mio-email-time-picker select { display:block; width:100%; margin:8px 0 18px; padding:9px; }
 @media(max-width:1000px){.mio-email-matter-layout{grid-template-columns:190px minmax(0,1fr)}.mio-email-row{flex-wrap:wrap}.mio-email-row-main{flex-basis:75%}.mio-email-row-actions{width:100%;align-items:flex-start}.mio-email-action-buttons{justify-content:flex-start}}
 @media(max-width:700px){.mio-email-matter-layout{grid-template-columns:1fr}.mio-email-matter-index{position:static;max-height:230px}.mio-email-detail{padding:8px}.mio-email-reader-header,.mio-email-reader-meta,.mio-email-reader-tools{padding:12px}.mio-email-reader-content{padding:8px}.mio-email-reader-header h2{font-size:18px}}
+
+.mio-email-folder-browser{display:grid;grid-template-columns:260px minmax(0,1fr);gap:20px;align-items:start;margin-top:16px}
+.mio-email-folder-sidebar{position:sticky;top:80px;padding:14px;border:1px solid #d2dfdc;border-radius:9px;background:#f7faf9;max-height:78vh;overflow:auto}
+.mio-email-folder-sidebar select{width:100%;padding:9px;margin:8px 0 16px;font:inherit}
+.mio-email-folder-nav-row{display:flex;gap:4px;align-items:center;margin:3px 0}
+.mio-email-folder-nav-row>button:last-child{flex:1;display:flex;justify-content:space-between;gap:8px;text-align:left;min-width:0;overflow-wrap:anywhere}
+.mio-email-folder-nav-row button[aria-current=page]{background:#17675e;color:white;border-color:#17675e}
+.mio-email-folder-spacer{width:25px;flex-shrink:0}
+.mio-email-folder-content{min-width:0}.mio-email-folder-content>header{display:flex;justify-content:space-between;gap:12px;align-items:center}.mio-email-folder-content h3{margin:0}.mio-email-folder-content header p{font-size:12px;color:#62737c}
+.mio-email-read-review{padding:12px;background:#f1f7fb;border:1px solid #d3e2eb;border-radius:8px;margin:8px 0 16px}.mio-email-read-review p{margin:8px 0 0}
+@media(max-width:800px){.mio-email-folder-browser{grid-template-columns:1fr}.mio-email-folder-sidebar{position:static;max-height:280px}}
