@@ -17,6 +17,8 @@
 //   resolve          POST   set per-category resolution
 //   resolutions      GET    read resolution state
 
+import { createReplyService } from '../../lib/email/replyService.js'
+import { replyRepository } from '../../lib/email/replyRepository.js'
 import { requireParalegalUser } from '../../lib/paralegal/auth.js'
 import { buildAuthorizationUrl } from '../../lib/paralegal/microsoft/oauth.js'
 import { signOAuthState } from '../../lib/paralegal/microsoft/state.js'
@@ -37,10 +39,10 @@ const PRIMARY_MAILBOX = 'ben@beveridgelawfirm.com'
 export const DEFAULT_MAILBOXES = ['ben@beveridgelawfirm.com', 'service@beveridgelawfirm.com', 'office@beveridgelawfirm.com', 'billing@beveridgelawfirm.com']
 
 // Read/write is required for explicit moves to Read in own/shared mailboxes.
-// Calendar and OneDrive context remain read-only; no send scope is requested.
+// Sending is explicit in the reply composer. Calendar and files remain read-only.
 const EMAIL_GRAPH_SCOPES = [
   'openid', 'profile', 'email', 'offline_access',
-  'Mail.ReadWrite', 'Mail.ReadWrite.Shared',
+  'Mail.ReadWrite', 'Mail.ReadWrite.Shared', 'Mail.Send', 'Mail.Send.Shared',
   'Calendars.Read', 'Files.Read.All',
 ]
 
@@ -103,7 +105,8 @@ export default async function handler(req, res) {
   const action = String((req.query && req.query.action) || 'status')
   try {
     const user = await requireParalegalUser(req)
-    if (action === 'connect_start') return connectStart(req, res, user)
+    if (action === 'connect_start') return await connectStart(req, res, user)
+    if (action.startsWith('reply_')) return await replyAction(req, res, user, action)
     switch (action) {
       case 'status': return status(req, res, user)
       case 'disconnect': return disconnect(req, res, user)
@@ -129,7 +132,7 @@ export default async function handler(req, res) {
 
 function missingScopes(scopes = []) {
   const have = new Set((scopes || []).map((s) => s.toLowerCase()))
-  const required = ['Mail.ReadWrite', 'Mail.ReadWrite.Shared', 'Calendars.Read', 'Files.Read.All']
+  const required = ['Mail.ReadWrite', 'Mail.ReadWrite.Shared', 'Mail.Send', 'Mail.Send.Shared', 'Calendars.Read', 'Files.Read.All']
   return required.filter((s) => !have.has(s.toLowerCase()) && !(s === 'Mail.Read' && have.has('mail.readwrite')))
 }
 
@@ -399,4 +402,17 @@ async function reviewRead(req, res, _user) {
   if (!Array.isArray(messages) || !messages.length || messages.length > 20 || messages.some(m => !m || !m.id || !DEFAULT_MAILBOXES.includes(m.accountEmail))) return res.status(400).json({ error: 'Review between 1 and 20 emails from connected firm mailboxes.' })
   const result = await reviewReadCandidates(messages, { generate: aiConfigured() ? openAiText : undefined })
   return res.status(200).json({ ok: true, ...result, ...(!aiConfigured() ? { warning: 'AI review is not configured. Showing rule-based suggestions.' } : {}) })
+}
+
+const replyMethods = { reply_prepare: 'prepare', reply_status: 'status', reply_save: 'save', reply_send: 'send', reply_discard: 'discard', reply_attachment: 'addAttachment', reply_upload_start: 'beginUpload', reply_upload_chunk: 'uploadChunk', reply_upload_cancel: 'cancelUpload', reply_attachment_delete: 'removeAttachment' }
+async function replyAction(req, res, user, action) {
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST for Outlook replies.' })
+  const method = replyMethods[action]
+  if (!method) return res.status(400).json({ error: 'Unknown reply action.' })
+  const db = serverSupabase()
+  if (!db) return res.status(503).json({ error: 'Outlook reply storage is unavailable.' })
+  const store = createEmailTokenStore()
+  const service = createReplyService({ repository: replyRepository(db), accounts: DEFAULT_MAILBOXES, getConnection: (userId, mailbox) => tokenForMailbox(store, userId, mailbox) })
+  try { return res.status(200).json(await service[method](req.body || {}, user.id)) }
+  catch (err) { return res.status(err.statusCode || 400).json({ error: err.message || 'Outlook reply request failed.', code: err.code }) }
 }

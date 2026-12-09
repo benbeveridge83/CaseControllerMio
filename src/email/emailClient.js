@@ -25,6 +25,7 @@ async function request(action, { method = 'GET', body, params } = {}) {
 }
 
 export const emailClient = {
+  reply: (action, body) => request(`reply_${action}`, { method: 'POST', body }),
   moveToRead: (id, accountEmail, destinationId) => request('move_to_read', { method: 'POST', body: { id, accountEmail, destinationId } }),
   browseFolders: (accountEmail, parentId = '') => request('browse_folders', { params: { accountEmail, parentId } }),
   browseMessages: (accountEmail, folderId, nextPage = '') => request('browse_messages', { params: { accountEmail, folderId, nextPage } }),

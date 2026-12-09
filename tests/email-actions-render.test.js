@@ -29,9 +29,11 @@ test('email reader, matter navigation, time defaults and partial bulk moves pres
   const folderPath = new URL('../src/email/.email-folder-actions-test.mjs', import.meta.url)
   const folderSource = await fs.readFile(new URL('../src/email/FolderBrowser.jsx', import.meta.url), 'utf8')
   await fs.writeFile(folderPath, (await transformWithOxc(folderSource.replace("import { emailClient } from './emailClient.js'", 'const emailClient = globalThis.__emailTestClient'), 'FolderBrowser.jsx', { jsx: { runtime: 'automatic' } })).code)
+  const floatingPath = new URL('../src/email/.email-floating-test.mjs', import.meta.url)
+  await fs.writeFile(floatingPath, (await transformWithOxc(await fs.readFile(new URL('../src/email/FloatingContents.jsx', import.meta.url), 'utf8'), 'FloatingContents.jsx', { jsx: { runtime: 'automatic' } })).code)
   const componentPath = new URL('../src/email/.email-actions-test.mjs', import.meta.url)
   const source = await fs.readFile(new URL('../src/email/EmailDashboard.jsx', import.meta.url), 'utf8')
-  await fs.writeFile(componentPath, (await transformWithOxc(source.replace("import './emailDashboard.css'", '').replace("import FolderBrowser from './FolderBrowser.jsx'", "import FolderBrowser from './.email-folder-actions-test.mjs'").replace("import { emailClient } from './emailClient.js'", 'const emailClient = globalThis.__emailTestClient').replace("import { supabase } from '../supabaseClient.js'", 'const supabase = globalThis.__emailTestSupabase'), 'EmailDashboard.jsx', { jsx: { runtime: 'automatic' } })).code)
+  await fs.writeFile(componentPath, (await transformWithOxc(source.replace("import './emailDashboard.css'", '').replace("import FloatingContents, { contentsJump } from './FloatingContents.jsx'", "import FloatingContents, { contentsJump } from './.email-floating-test.mjs'").replace("import ReplyComposer from './ReplyComposer.jsx'", 'const ReplyComposer = () => null').replace("import FolderBrowser from './FolderBrowser.jsx'", "import FolderBrowser from './.email-folder-actions-test.mjs'").replace("import { emailClient } from './emailClient.js'", 'const emailClient = globalThis.__emailTestClient').replace("import { supabase } from '../supabaseClient.js'", 'const supabase = globalThis.__emailTestSupabase'), 'EmailDashboard.jsx', { jsx: { runtime: 'automatic' } })).code)
   const root = createRoot(document.getElementById('root'))
   try {
     const { default: Dashboard } = await import(componentPath.href)
@@ -111,13 +113,32 @@ test('email reader, matter navigation, time defaults and partial bulk moves pres
     await act(async () => document.querySelector('.mio-email-row-main').click())
     assert.ok(document.querySelector('[aria-label="Edit suggested reply"]').value.includes('Reply draft'))
     assert.equal(JSON.parse(localStorage.getItem('mio-email-reply-drafts-v1:u1') || '{}')[`${ben}::same-id`], `Reply draft for ${ben}`)
+    await act(async () => button('Close').click())
+    messages.push({ id: 'efile', accountEmail: service, subject: 'Filing Submitted for Case 143042-F', from: 'no-reply@efilingmail.tylertech.cloud' })
+    messages.push({ id: 'research', accountEmail: ben, subject: 'Daily Case Activity Summary', from: 'no-reply@research.txcourts.gov' })
+    await act(async () => button('Refresh emails').click())
+    await act(async () => button('E-filing and Research').click())
+    assert.equal(document.querySelectorAll('.mio-email-system-section').length, 2)
+    assert.equal(document.querySelectorAll('.mio-email-system-section .mio-email-row').length, 2)
+    const systemIndex = document.querySelector('nav[aria-label="E-filing and Research contents"]')
+    assert.equal(systemIndex.querySelectorAll('a').length, 2)
+    assert.match(document.getElementById('email-system-efile').textContent, /Filing Submitted/)
+    assert.match(document.getElementById('email-system-research').textContent, /Daily Case Activity/)
+    let jumped = false
+    document.getElementById('email-system-research').scrollIntoView = () => { jumped = true }
+    await act(async () => systemIndex.querySelectorAll('a')[1].click())
+    assert.equal(jumped, true)
+    assert.equal(window.location.hash, '#email')
+    await act(async () => systemIndex.querySelector('button').click())
+    assert.equal(systemIndex.querySelector('button').getAttribute('aria-expanded'), 'false')
+
 
 
 
   } finally {
     await act(async () => root.unmount())
     delete globalThis.__emailTestClient; delete globalThis.__emailTestSupabase
-    await fs.unlink(componentPath)
+    await fs.unlink(floatingPath).catch(() => {}); await fs.unlink(componentPath)
     await fs.unlink(folderPath)
     dom.window.close()
   }

@@ -111,3 +111,36 @@
 .mio-email-reply textarea{width:100%;box-sizing:border-box;min-height:180px;padding:14px;border:1px solid #b9cbd6;border-radius:6px;font:15px/1.6 system-ui;resize:vertical}
 @media(min-width:1450px){.mio-email-row{grid-template-columns:20px minmax(260px,1fr) 190px 140px 280px;grid-template-areas:"select main account folder actions"}.mio-email-row-actions{flex-direction:column;align-items:flex-end}}
 @media(max-width:850px){.mio-email-row{grid-template-columns:20px minmax(0,1fr) minmax(0,1fr);grid-template-areas:"select main main" ". account folder" ". actions actions"}.mio-email-row-main{min-width:0}.mio-email-row-actions{width:auto;align-items:flex-start;justify-content:flex-start}}
+
+/* Floating indexes stay accessible as the main page scrolls. */
+.mio-email-matter-layout,.mio-email-system-layout { display:block; padding-bottom:120px; }
+.mio-email-floating-contents { position:fixed; z-index:900; bottom:72px; right:28px; width:245px; max-width:calc(100vw - 24px); filter:drop-shadow(0 5px 16px #1233); }
+.mio-email-floating-contents .mio-email-matter-index { position:static; max-height:55vh; background:#fff; padding:10px; overflow:auto; border:1px solid #98b9b2; }
+.mio-email-matter-index header { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+.mio-email-matter-index header h3 { font-size:14px; margin:0; }
+.mio-email-matter-index header button { padding:2px 9px; }
+.mio-email-floating-contents.collapsed { width:auto; min-width:140px; }
+.mio-email-system-section { scroll-margin-top:80px; margin:18px 0 40px; }
+.mio-email-system-section>h3 { text-align:left; border-bottom:2px solid #17675e; padding:12px 0; }
+.mio-compose-backdrop { position:fixed; inset:0; z-index:10020; background:#10212b88; display:flex; align-items:center; justify-content:center; padding:20px; }
+.mio-compose { width:min(1120px,100%); height:calc(100dvh - 40px); max-height:900px; min-height:0; display:flex; flex-direction:column; background:white; border-radius:10px; overflow:hidden; text-align:left; color:#20323d; box-shadow:0 12px 50px #0004; font-size:14px; }
+.mio-compose button { cursor:pointer; border:1px solid #b7c4cd; border-radius:5px; background:white; color:#20323d; padding:8px 12px; }
+.mio-compose button:disabled { cursor:default; opacity:.5; }
+.mio-compose-header { padding:16px 20px; display:flex; align-items:center; justify-content:space-between; background:#f2f6fa; border-bottom:1px solid #dae1e7; flex-shrink:0; }
+.mio-compose-header h2 { margin:0 0 6px; font-size:20px; }
+.mio-compose-scroll { padding:16px 22px; overflow:auto; flex:1; min-height:0; overscroll-behavior:contain; }
+.mio-compose-field { display:flex; align-items:center; gap:12px; border-bottom:1px solid #dce2e7; padding:5px 0; }
+.mio-compose-field>span { width:58px; flex-shrink:0; color:#4e6577; }
+.mio-compose-field input { border:0; min-width:0; flex:1; padding:10px 6px; font:inherit; color:inherit; background:transparent; }
+.mio-compose-format { display:flex; flex-wrap:wrap; gap:5px; margin:12px 0; background:#f4f6f8; padding:8px; border-radius:6px; }
+.mio-compose-format button { padding:5px 9px; font-size:12px; }
+.mio-compose-editor { min-height:235px; padding:16px; border:1px solid #bdcbd7; border-radius:5px; line-height:1.55; overflow-wrap:anywhere; outline-color:#17675e; }
+.mio-compose-editor:empty:before { content:'Write your reply…'; color:#76828e; }
+.mio-compose-file { padding:8px; margin:5px 0; background:#f3f7fa; border:1px solid #d9e2e8; border-radius:5px; }
+.mio-compose-file button { margin-left:12px; padding:4px 8px; }
+.mio-compose-quote { margin:20px 0; }
+.mio-compose-quote iframe { width:100%; min-height:250px; border:1px solid #dce2e7; }
+.mio-compose-footer { display:flex; align-items:center; flex-wrap:wrap; gap:9px; padding:14px 20px; border-top:1px solid #dce2e7; background:#f5f8fb; flex-shrink:0; }
+.mio-compose-footer .mio-compose-send { background:#17675e; color:white; border-color:#17675e; padding-left:26px; padding-right:26px; }
+.mio-compose-footer>span { font-size:12px; margin-left:auto; }
+@media(max-width:700px) { .mio-compose-backdrop{padding:4px}.mio-compose{height:calc(100dvh - 8px);border-radius:5px}.mio-compose-header,.mio-compose-scroll,.mio-compose-footer{padding:10px}.mio-compose-footer>span{width:100%;margin:0;overflow-wrap:anywhere}.mio-email-floating-contents{right:12px;bottom:70px;width:210px}.mio-email-floating-contents .mio-email-matter-index{max-height:38vh} }

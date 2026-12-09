@@ -1,0 +1,148 @@
+import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { emailClient } from './emailClient.js'
+import { emailDocument } from './presentation.js'
+import { attachmentMeta, composerPatch, cleanReplyHtml, plainReplyHtml, replyText, MAX_ATTACHMENT_BYTES, DIRECT_ATTACHMENT_BYTES, UPLOAD_CHUNK_BYTES } from '../../lib/email/replyModel.js'
+
+const terminal = state => ['accepted','sending','uncertain'].includes(state)
+async function base64(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192))
+  return btoa(binary)
+}
+export default function ReplyComposer({ userId, message, replyAll, initialText, onConnect, onClose, onSubmitted }) {
+  const storageKey = `mio-outlook-compose-v1:${userId}:${message.accountEmail}:${message.id}:${replyAll}`
+  const [snapshot] = useState(() => { try { return JSON.parse(sessionStorage.getItem(storageKey) || 'null') } catch { return null } })
+  const draftKey = useRef(snapshot?.draftKey || crypto.randomUUID())
+  const sendKey = useRef(crypto.randomUUID())
+  const preparePromise = useRef(null)
+  const [draft, setDraft] = useState(null)
+  const [fields, setFields] = useState(snapshot?.fields || { to: '', cc: '', bcc: '', subject: '' })
+  const [html, setHtml] = useState(snapshot?.html ?? plainReplyHtml(initialText))
+  const [busy, setBusy] = useState('Preparing Outlook reply…')
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [pending, setPending] = useState(null)
+  const [reconnect, setReconnect] = useState(false)
+  const [link, setLink] = useState('')
+  const [showLink, setShowLink] = useState(false)
+  const editor = useRef(null), panel = useRef(null), uploadInput = useRef(null), lock = useRef(false)
+  const locked = !!busy || terminal(draft?.state)
+  const api = (action, body = {}) => emailClient.reply(action, { draftKey: draftKey.current, ...body })
+  useEffect(() => {
+    if (!preparePromise.current) preparePromise.current = api('prepare', { accountEmail: message.accountEmail, sourceId: message.id, replyAll })
+    let active = true
+    preparePromise.current.then(data => {
+      if (!active) return
+      setDraft(data)
+      if (data.pendingUploads?.length) setPending(data.pendingUploads[0])
+      if (!snapshot?.ready) setFields({ to: (data.to || []).join('; '), cc: (data.cc || []).join('; '), bcc: (data.bcc || []).join('; '), subject: data.subject || '' })
+      if (!snapshot && !initialText && data.replyHtml) setHtml(data.replyHtml)
+      setReconnect(!data.canSend)
+      if (data.error) setError(data.error)
+    }).catch(err => { if (active) { setError(err.message); setReconnect(err.code === 'EMAIL_RECONNECT_REQUIRED') } }).finally(() => { if (active) setBusy('') })
+    return () => { active = false }
+  }, [])
+  useEffect(() => {
+    try { sessionStorage.setItem(storageKey, JSON.stringify({ draftKey: draftKey.current, fields, html, ready: !!draft })) } catch {}
+  }, [fields, html, storageKey, !!draft])
+  useEffect(() => { if (editor.current && document.activeElement !== editor.current) editor.current.innerHTML = cleanReplyHtml(html) }, [html, !!draft])
+  useEffect(() => {
+    const previous = document.activeElement, overflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'; panel.current?.focus()
+    const trap = event => {
+      if (event.key !== 'Tab') return
+      const controls = [...panel.current.querySelectorAll('button:not(:disabled),input:not(:disabled),[contenteditable=true],a[href],summary')].filter(el => el.getClientRects().length)
+      if (!controls.length) return
+      if (event.shiftKey && (document.activeElement === controls[0] || document.activeElement === panel.current)) { event.preventDefault(); controls.at(-1).focus() }
+      else if (!event.shiftKey && document.activeElement === controls.at(-1)) { event.preventDefault(); controls[0].focus() }
+    }
+    panel.current.addEventListener('keydown', trap)
+    const element = panel.current
+    return () => { element.removeEventListener('keydown', trap); document.body.style.overflow = overflow; previous?.focus?.() }
+  }, [])
+  async function run(label, operation) {
+    if (lock.current) return
+    lock.current = true; setBusy(label); setError(''); setNotice('')
+    try { return await operation() }
+    catch (err) { setError(err.message); if (err.code === 'EMAIL_RECONNECT_REQUIRED') setReconnect(true); return false }
+    finally { lock.current = false; setBusy('') }
+  }
+  function fail(message) { throw new Error(message) }
+  async function save() {
+    const body = { ...fields, html: cleanReplyHtml(editor.current?.innerHTML ?? html) }
+    composerPatch(body)
+    if (pending) fail('Remove the unfinished attachment before saving or sending.')
+    await api('save', body)
+    setHtml(body.html)
+    setNotice('Saved in this mailbox’s Outlook Drafts.')
+    return body
+  }
+  async function send() {
+    const body = await save(), patch = composerPatch(body)
+    if (!patch.toRecipients.length) fail('Enter at least one To recipient.')
+    if (!replyText(patch.html) && !(draft.attachments || []).some(f => !f.isInline)) fail('Add a message or attachment before sending.')
+    // A failed transport after clicking Send must never trigger an automatic resend.
+    setDraft(current => ({ ...current, state: 'sending' }))
+    let result
+    try { result = await api('send', { confirmed: true, sendRequestId: sendKey.current }) }
+    catch (err) {
+      try { result = await api('status') } catch { result = { state: 'uncertain', error: 'Could not confirm submission. Check Outlook Sent Items before sending another reply.' } }
+      setDraft(current => ({ ...current, ...result }))
+      if (!terminal(result.state)) throw err
+    }
+    setDraft(current => ({ ...current, ...result }))
+    if (result.state === 'accepted') { sessionStorage.removeItem(storageKey); onSubmitted() }
+    else setError(result.error || 'Outlook is processing this reply. Check its status or Sent Items before composing another reply.')
+  }
+  async function attach(files) {
+    for (const file of files) {
+      const meta = attachmentMeta({ name: file.name, size: file.size, contentType: file.type || 'application/octet-stream' })
+      if ((draft.attachments || []).reduce((sum, f) => sum + f.size, 0) + meta.size > MAX_ATTACHMENT_BYTES) fail('Keep total attachments at or below 25 MB.')
+      if (file.size < DIRECT_ATTACHMENT_BYTES) {
+        const result = await api('attachment', { ...meta, contentBytes: await base64(file) })
+        setDraft(current => ({ ...current, attachments: result.attachments }))
+      } else {
+        const session = await api('upload_start', meta)
+        setPending({ uploadKey: session.uploadKey, name: file.name })
+        let offset = 0
+        while (offset < file.size) {
+          setBusy(`Attaching ${file.name} · ${Math.round(offset / file.size * 100)}%`)
+          const chunk = file.slice(offset, Math.min(offset + UPLOAD_CHUNK_BYTES, file.size))
+          const result = await api('upload_chunk', { uploadKey: session.uploadKey, offset, contentBytes: await base64(chunk) })
+          offset = result.offset
+          if (result.complete) { setDraft(current => ({ ...current, attachments: result.attachments })); setPending(null) }
+        }
+      }
+    }
+    setNotice('Attachments added to this Outlook draft.')
+  }
+  function format(command, value) { editor.current?.focus(); document.execCommand(command, false, value); setHtml(editor.current.innerHTML) }
+  const field = (key, title) => <label className="mio-compose-field"><span>{title}</span><input aria-label={title} value={fields[key]} disabled={locked} placeholder={key === 'subject' ? 'Subject' : 'Separate addresses with semicolons'} onChange={event => setFields(current => ({ ...current, [key]: event.target.value }))} /></label>
+  return createPortal(<div className="mio-compose-backdrop"><section ref={panel} tabIndex={-1} role="dialog" aria-modal="true" aria-label={replyAll ? 'Reply all composer' : 'Reply composer'} className="mio-compose">
+    <header className="mio-compose-header"><div><h2>{replyAll ? 'Reply all' : 'Reply'}</h2><span>From: {message.accountEmail}</span></div><button disabled={!!busy} onClick={() => terminal(draft?.state) || !draft ? onClose() : run('Saving draft…', async () => { await save(); onClose() })}>Close</button></header>
+    <div className="mio-compose-scroll">
+      {error && <div className="mio-email-error" role="alert">{error} <button disabled={!!busy} onClick={onClose}>Keep local changes and close</button></div>}
+      {notice && <p className="mio-email-notice" role="status">{notice}</p>}
+      {busy && <p role="status">{busy}</p>}
+      {reconnect && !terminal(draft?.state) && <div className="mio-email-connection">Outlook needs sending permission. Shared accounts also require Send As or Send on behalf access.<button disabled={!!busy} onClick={() => run('Saving before reconnect…', async () => { if (draft) await save(); await onConnect(message.accountEmail) })}>Reconnect Outlook to enable Send</button></div>}
+      {terminal(draft?.state) ? <section><p>{draft.state === 'accepted' ? 'Submitted to Outlook.' : 'Submission is pending or uncertain. Check Outlook Sent Items before sending another reply.'}</p><button disabled={!!busy} onClick={() => run('Checking submission…', async () => { const result = await api('status'); setDraft(current => ({ ...current, ...result })); if (result.state === 'accepted') { sessionStorage.removeItem(storageKey); onSubmitted() } })}>Check submission status</button><a href="https://outlook.office.com/mail/sentitems" target="_blank" rel="noreferrer">Open Outlook Sent Items</a></section> : <>
+        {field('to', 'To')}{field('cc', 'Cc')}{field('bcc', 'Bcc')}{field('subject', 'Subject')}
+        <div className="mio-compose-format" role="toolbar" aria-label="Message formatting">
+          {[['bold','Bold'],['italic','Italic'],['underline','Underline'],['insertUnorderedList','Bullets'],['insertOrderedList','Numbering'],['undo','Undo'],['redo','Redo']].map(([command, label]) => <button key={command} disabled={locked || !draft} onMouseDown={e => e.preventDefault()} onClick={() => format(command)}>{label}</button>)}
+          <button disabled={locked || !draft} onMouseDown={e => e.preventDefault()} onClick={() => setShowLink(!showLink)}>Link</button>
+          <button disabled={locked || !draft} onClick={() => uploadInput.current.click()}>Attach files</button>
+          <input ref={uploadInput} hidden type="file" multiple onChange={event => { const files = [...event.target.files]; event.target.value = ''; run('Attaching files…', () => attach(files)) }} />
+        </div>
+        {showLink && <div className="mio-compose-link"><label>Link URL <input type="url" aria-label="Link URL" value={link} onChange={event => setLink(event.target.value)} placeholder="https://example.com" /></label><button disabled={locked || !/^https?:\/\//i.test(link)} onClick={() => { format('insertHTML', `<a href="${link.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;')}">${link.replaceAll('&','&amp;').replaceAll('<','&lt;')}</a>`); setShowLink(false); setLink('') }}>Insert link</button></div>}
+        <div className="mio-compose-editor" ref={editor} role="textbox" aria-label="Reply message" aria-multiline="true" contentEditable={!locked && !!draft} suppressContentEditableWarning onInput={event => setHtml(event.currentTarget.innerHTML)} onPaste={event => { event.preventDefault(); document.execCommand('insertHTML', false, event.clipboardData.getData('text/html') ? cleanReplyHtml(event.clipboardData.getData('text/html')) : plainReplyHtml(event.clipboardData.getData('text/plain'))); setHtml(editor.current.innerHTML) }} />
+        <p className="mio-email-note">Attachments: up to 25 MB total. Closing saves the reply in Outlook Drafts.</p>
+        {(draft?.attachments || []).map(file => <div className="mio-compose-file" key={file.id}>{file.name} · {Math.ceil(file.size / 1024)} KB <button disabled={locked} aria-label={`Remove attachment ${file.name}`} onClick={() => run('Removing attachment…', async () => { const result = await api('attachment_delete', { attachmentId: file.id }); setDraft(current => ({ ...current, attachments: result.attachments })) })}>Remove</button></div>)}
+        {pending && <p role="alert">Unfinished attachment: {pending.name} <button disabled={!!busy} onClick={() => run('Removing unfinished upload…', async () => { const result = await api('upload_cancel', { uploadKey: pending.uploadKey }); setDraft(current => ({ ...current, attachments: result.attachments })); setPending(null) })}>Remove unfinished upload</button></p>}
+        {draft?.quoteHtml && <details className="mio-compose-quote"><summary>Original conversation</summary><iframe title="Original conversation" sandbox="" srcDoc={emailDocument(draft.quoteHtml)} /></details>}
+      </>}
+    </div>
+    <footer className="mio-compose-footer"><button className="mio-compose-send" disabled={locked || !draft || reconnect || !!pending} onClick={() => run('Sending reply…', send)}>Send</button><button disabled={locked || !draft || !!pending} onClick={() => run('Saving draft…', save)}>Save draft</button><button disabled={locked || !draft} onClick={() => run('Discarding draft…', async () => { await api('discard'); sessionStorage.removeItem(storageKey); onClose() })}>Discard draft</button><span>{message.accountEmail}</span></footer>
+  </section></div>, document.body)
+}
