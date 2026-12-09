@@ -144,3 +144,14 @@
 .mio-compose-footer .mio-compose-send { background:#17675e; color:white; border-color:#17675e; padding-left:26px; padding-right:26px; }
 .mio-compose-footer>span { font-size:12px; margin-left:auto; }
 @media(max-width:700px) { .mio-compose-backdrop{padding:4px}.mio-compose{height:calc(100dvh - 8px);border-radius:5px}.mio-compose-header,.mio-compose-scroll,.mio-compose-footer{padding:10px}.mio-compose-footer>span{width:100%;margin:0;overflow-wrap:anywhere}.mio-email-floating-contents{right:12px;bottom:70px;width:210px}.mio-email-floating-contents .mio-email-matter-index{max-height:38vh} }
+
+.mio-email-billing-backdrop { position:fixed; inset:0; z-index:10030; background:#10212b88; display:flex; align-items:center; justify-content:center; padding:18px; }
+.mio-email-billing-review { width:min(1550px,100%); max-height:calc(100dvh - 36px); display:flex; flex-direction:column; min-height:0; background:#fff; border-radius:10px; color:#20323d; box-shadow:0 12px 50px #0004; text-align:left; }
+.mio-email-billing-review>header,.mio-email-billing-review>footer { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:16px; background:#f3f7fa; flex-shrink:0; flex-wrap:wrap; }
+.mio-email-billing-review h2 { margin:0; font-size:21px; }.mio-email-billing-review header p { margin:5px 0 0; font-size:13px; }
+.mio-email-billing-scroll { overflow:auto; padding:12px; min-height:0; }.mio-email-billing-review table { width:100%; min-width:1350px; border-collapse:collapse; font-size:13px; }
+.mio-email-billing-review th,.mio-email-billing-review td { padding:9px; border-bottom:1px solid #dae4e9; vertical-align:top; text-align:left; }.mio-email-billing-review th { background:#edf4f5; }
+.mio-email-billing-review td small { display:block; max-width:210px; overflow-wrap:anywhere; color:#536978; margin-top:5px; }.mio-email-billing-review td strong { display:block; max-width:210px; }
+.mio-email-billing-review select { width:230px; }.mio-email-billing-review input[type=number] { width:75px; }.mio-email-billing-review textarea { width:230px; min-height:75px; }.mio-email-billing-review input,.mio-email-billing-review select,.mio-email-billing-review textarea { padding:6px; border:1px solid #bdcbd7; border-radius:4px; font:inherit; }
+.mio-email-billing-review button { padding:7px 11px; border:1px solid #9ab5b1; border-radius:5px; background:#fff; color:#17675e; cursor:pointer; }.mio-email-billing-review td button { display:block; margin-bottom:7px; white-space:nowrap; }.mio-email-billing-review footer button:first-of-type { background:#17675e; color:#fff; }.mio-email-billing-review button:disabled { opacity:.5; cursor:default; }.mio-email-billing-review [role=alert] { color:#a32d33; max-width:190px; }
+@media(max-width:700px) { .mio-email-billing-backdrop{padding:4px}.mio-email-billing-review{max-height:calc(100dvh - 8px)}.mio-email-billing-review>header,.mio-email-billing-review>footer{padding:10px} }

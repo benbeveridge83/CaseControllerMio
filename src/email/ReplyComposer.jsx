@@ -93,7 +93,7 @@ export default function ReplyComposer({ userId, message, replyAll, initialText, 
       if (!terminal(result.state)) throw err
     }
     setDraft(current => ({ ...current, ...result }))
-    if (result.state === 'accepted') { sessionStorage.removeItem(storageKey); onSubmitted() }
+    if (result.state === 'accepted') { sessionStorage.removeItem(storageKey); onSubmitted({ draftKey: draftKey.current }) }
     else setError(result.error || 'Outlook is processing this reply. Check its status or Sent Items before composing another reply.')
   }
   async function attach(files) {
@@ -127,7 +127,7 @@ export default function ReplyComposer({ userId, message, replyAll, initialText, 
       {notice && <p className="mio-email-notice" role="status">{notice}</p>}
       {busy && <p role="status">{busy}</p>}
       {reconnect && !terminal(draft?.state) && <div className="mio-email-connection">Outlook needs sending permission. Shared accounts also require Send As or Send on behalf access.<button disabled={!!busy} onClick={() => run('Saving before reconnect…', async () => { if (draft) await save(); await onConnect(message.accountEmail) })}>Reconnect Outlook to enable Send</button></div>}
-      {terminal(draft?.state) ? <section><p>{draft.state === 'accepted' ? 'Submitted to Outlook.' : 'Submission is pending or uncertain. Check Outlook Sent Items before sending another reply.'}</p><button disabled={!!busy} onClick={() => run('Checking submission…', async () => { const result = await api('status'); setDraft(current => ({ ...current, ...result })); if (result.state === 'accepted') { sessionStorage.removeItem(storageKey); onSubmitted() } })}>Check submission status</button><a href="https://outlook.office.com/mail/sentitems" target="_blank" rel="noreferrer">Open Outlook Sent Items</a></section> : <>
+      {terminal(draft?.state) ? <section><p>{draft.state === 'accepted' ? 'Submitted to Outlook.' : 'Submission is pending or uncertain. Check Outlook Sent Items before sending another reply.'}</p><button disabled={!!busy} onClick={() => run('Checking submission…', async () => { const result = await api('status'); setDraft(current => ({ ...current, ...result })); if (result.state === 'accepted') { sessionStorage.removeItem(storageKey); onSubmitted({ draftKey: draftKey.current }) } })}>Check submission status</button><a href="https://outlook.office.com/mail/sentitems" target="_blank" rel="noreferrer">Open Outlook Sent Items</a></section> : <>
         {field('to', 'To')}{field('cc', 'Cc')}{field('bcc', 'Bcc')}{field('subject', 'Subject')}
         <div className="mio-compose-format" role="toolbar" aria-label="Message formatting">
           {[['bold','Bold'],['italic','Italic'],['underline','Underline'],['insertUnorderedList','Bullets'],['insertOrderedList','Numbering'],['undo','Undo'],['redo','Redo']].map(([command, label]) => <button key={command} disabled={locked || !draft} onMouseDown={e => e.preventDefault()} onClick={() => format(command)}>{label}</button>)}

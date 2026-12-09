@@ -4,6 +4,8 @@
 // and AI categorizations itself. Messages keep their source identity across
 // categories; resolution is tracked per (message, category).
 
+import EmailBillingReview from './EmailBillingReview.jsx'
+import { emailBillingProposals, mergeEmailBillingProposals, emailBillingStorageKey } from './billingReview.js'
 import { systemEmailSection } from '../../lib/email/systemEmails.js'
 import FloatingContents, { contentsJump } from './FloatingContents.jsx'
 import ReplyComposer from './ReplyComposer.jsx'
@@ -25,7 +27,15 @@ const DEFAULT_MAILBOXES = ['ben@beveridgelawfirm.com', 'service@beveridgelawfirm
 const VIEWS=['folders','configuration','settings','orders','drafts','service','general','clients','opposing','suggested','system','bymatter']
 
 
-export default function EmailDashboard({ userId, onAddTime, matterExtraInfoById = {}, attorneyDirectory = [] }) {
+export default function EmailDashboard({ userId, onAddTime, onApproveBilling, billingDefaultsFor = () => ({}), matterExtraInfoById = {}, attorneyDirectory = [] }) {
+  const [billingRows, setBillingRows] = useState(() => { try { const rows = JSON.parse(localStorage.getItem(emailBillingStorageKey(userId)) || '[]'); return Array.isArray(rows) ? rows : [] } catch { return [] } })
+  const [showBillingReview, setShowBillingReview] = useState(false)
+  useEffect(() => { try { localStorage.setItem(emailBillingStorageKey(userId), JSON.stringify(billingRows)) } catch { setError('Email billing review could not be saved for later. Keep this page open until you approve or skip its entries.') } }, [billingRows, userId])
+  function queueEmailBilling(items, action, eventKey = '') {
+    const proposals = emailBillingProposals(items, action, billingDefaultsFor, eventKey)
+    if (!proposals.length) return
+    setBillingRows(current => mergeEmailBillingProposals(current, proposals)); setShowBillingReview(true)
+  }
   const [view, setView] = useState('orders')
   const [status, setStatus] = useState({ accounts: [], available: [], categories: EMAIL_CATEGORIES })
   const [folders, setFolders] = useState([])
@@ -102,6 +112,7 @@ export default function EmailDashboard({ userId, onAddTime, matterExtraInfoById 
     setNotice(`${moved.size} email${moved.size === 1 ? '' : 's'} moved to Read in their source mailbox${moved.size === 1 ? '' : 'es'}.${failures.length ? ` ${failures.length} could not be moved; failed selections are kept.` : ''}`)
     if (failures.length) setError(failures.join(' • '))
     moveLock.current = false; setMoving(false)
+    queueEmailBilling(unique.filter(message => moved.has(emailMessageKey(message))), 'move')
   }
   function addTime(message, matterId = '') {
     const context = emailTimeContext(message, matterId)
@@ -399,6 +410,7 @@ export default function EmailDashboard({ userId, onAddTime, matterExtraInfoById 
       </div>
 
       <p className="mio-email-note">Tab counts show loaded emails with the current dashboard filters. Browse folders shows the selected folder’s total.</p>
+      {billingRows.some(row => row.status === 'pending') && <p><button onClick={() => setShowBillingReview(true)}>Review email billing ({billingRows.filter(row => row.status === 'pending').length})</button></p>}
       {error && <div className="mio-email-error" role="alert">{error}</div>}
       {!loading && (status.accounts || []).filter(a => (a.missingScopes || []).some(scope => scope.toLowerCase().startsWith('mail.readwrite'))).map(a => <div key={a.accountEmail} className="mio-email-connection">Enable Move to Read for {mailboxLabel(a.accountEmail)}: <button disabled={connecting} onClick={() => connect(a.accountEmail)}>Reconnect Outlook with move permission</button></div>)}
       {Object.entries(readFolderChoices).map(([account, choices]) => <ReadFolderChoice key={account} account={account} choices={choices} onSave={folder => saveReadDestination(account, folder)} />)}
@@ -473,7 +485,8 @@ export default function EmailDashboard({ userId, onAddTime, matterExtraInfoById 
         </>
       )}
 
-      {composing && <ReplyComposer userId={userId} message={composing.message} replyAll={composing.replyAll} initialText={drafts[emailMessageKey(composing.message)] || ''} onConnect={connect} onClose={() => setComposing(null)} onSubmitted={() => { const key = emailMessageKey(composing.message); setDrafts(current => { const next = { ...current }; delete next[key]; return next }); setComposing(null); setNotice(`Reply submitted to Outlook from ${composing.message.accountEmail}. Check Sent Items for its status.`) }} />}
+      {composing && <ReplyComposer userId={userId} message={composing.message} replyAll={composing.replyAll} initialText={drafts[emailMessageKey(composing.message)] || ''} onConnect={connect} onClose={() => setComposing(null)} onSubmitted={result => { queueEmailBilling([composing.message], 'reply', result?.draftKey || ''); const key = emailMessageKey(composing.message); setDrafts(current => { const next = { ...current }; delete next[key]; return next }); setComposing(null); setNotice(`Reply submitted to Outlook from ${composing.message.accountEmail}. Check Sent Items for its status.`) }} />}
+      {showBillingReview && <EmailBillingReview rows={billingRows} matters={matchingMatters} onChange={setBillingRows} onApprove={onApproveBilling} defaultsFor={billingDefaultsFor} onClose={() => setShowBillingReview(false)} />}
       {timeMessage && <MatterTimePicker message={timeMessage} matters={matchingMatters} onClose={() => setTimeMessage(null)} onChoose={matterId => { addTime(timeMessage, matterId); setTimeMessage(null) }} />}
       {selectedMessage && (
         <MessageDetail
