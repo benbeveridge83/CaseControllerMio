@@ -11,12 +11,15 @@ async function base64(blob) {
   for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192))
   return btoa(binary)
 }
-export default function ReplyComposer({ userId, message, replyAll, initialText, onConnect, onClose, onSubmitted }) {
+export default function ReplyComposer({ composeNew = false, contacts = [], userId, message, replyAll, initialText, onConnect, onClose, onSubmitted }) {
   const storageKey = `mio-outlook-compose-v1:${userId}:${message.accountEmail}:${message.id}:${replyAll}`
   const [snapshot] = useState(() => { try { return JSON.parse(sessionStorage.getItem(storageKey) || 'null') } catch { return null } })
   const draftKey = useRef(snapshot?.draftKey || crypto.randomUUID())
   const sendKey = useRef(crypto.randomUUID())
   const preparePromise = useRef(null)
+  const [instructions, setInstructions] = useState(snapshot?.instructions || '')
+  const [listening, setListening] = useState(false)
+  const recognition = useRef(null)
   const [draft, setDraft] = useState(null)
   const [fields, setFields] = useState(snapshot?.fields || { to: '', cc: '', bcc: '', subject: '' })
   const [html, setHtml] = useState(snapshot?.html ?? plainReplyHtml(initialText))
@@ -28,10 +31,10 @@ export default function ReplyComposer({ userId, message, replyAll, initialText, 
   const [link, setLink] = useState('')
   const [showLink, setShowLink] = useState(false)
   const editor = useRef(null), panel = useRef(null), uploadInput = useRef(null), lock = useRef(false)
-  const locked = !!busy || terminal(draft?.state)
+  const locked = !!busy || listening || terminal(draft?.state)
   const api = (action, body = {}) => emailClient.reply(action, { draftKey: draftKey.current, ...body })
   useEffect(() => {
-    if (!preparePromise.current) preparePromise.current = api('prepare', { accountEmail: message.accountEmail, sourceId: message.id, replyAll })
+    if (!preparePromise.current) preparePromise.current = api('prepare', { accountEmail: message.accountEmail, sourceId: message.id, replyAll, composeNew })
     let active = true
     preparePromise.current.then(data => {
       if (!active) return
@@ -45,8 +48,8 @@ export default function ReplyComposer({ userId, message, replyAll, initialText, 
     return () => { active = false }
   }, [])
   useEffect(() => {
-    try { sessionStorage.setItem(storageKey, JSON.stringify({ draftKey: draftKey.current, fields, html, ready: !!draft })) } catch {}
-  }, [fields, html, storageKey, !!draft])
+    try { sessionStorage.setItem(storageKey, JSON.stringify({ draftKey: draftKey.current, fields, html, instructions, ready: !!draft })) } catch {}
+  }, [fields, html, instructions, storageKey, !!draft])
   useEffect(() => { if (editor.current && document.activeElement !== editor.current) editor.current.innerHTML = cleanReplyHtml(html) }, [html, !!draft])
   useEffect(() => {
     const previous = document.activeElement, overflow = document.body.style.overflow
@@ -93,7 +96,7 @@ export default function ReplyComposer({ userId, message, replyAll, initialText, 
       if (!terminal(result.state)) throw err
     }
     setDraft(current => ({ ...current, ...result }))
-    if (result.state === 'accepted') { sessionStorage.removeItem(storageKey); onSubmitted({ draftKey: draftKey.current }) }
+    if (result.state === 'accepted') { sessionStorage.removeItem(storageKey); onSubmitted({ draftKey: draftKey.current, subject: fields.subject, to: fields.to.split(/[;,]/).map(value => value.trim()).filter(Boolean), cc: fields.cc.split(/[;,]/).map(value => value.trim()).filter(Boolean), bodyText: replyText(html) }) }
     else setError(result.error || 'Outlook is processing this reply. Check its status or Sent Items before composing another reply.')
   }
   async function attach(files) {
@@ -119,15 +122,33 @@ export default function ReplyComposer({ userId, message, replyAll, initialText, 
     setNotice('Attachments added to this Outlook draft.')
   }
   function format(command, value) { editor.current?.focus(); document.execCommand(command, false, value); setHtml(editor.current.innerHTML) }
+  useEffect(() => () => recognition.current?.abort(), [])
+  function dictate() {
+    if (listening) { recognition.current?.stop(); return }
+    const Speech = window.SpeechRecognition || window.webkitSpeechRecognition
+    if (!Speech) { setError('Voice input is not available in this browser. Type your instructions below, or use microphone dictation on your keyboard.'); return }
+    const speech = new Speech(); recognition.current = speech; speech.lang = 'en-US'; speech.continuous = true; speech.interimResults = false
+    speech.onresult = event => { const text = Array.from(event.results).slice(event.resultIndex).filter(result => result.isFinal).map(result => result[0].transcript).join(' '); setInstructions(current => `${current} ${text}`.trim()) }
+    speech.onerror = event => { setError(`Voice input stopped (${event.error}). Your instructions are preserved; you can type or try the microphone again.`); setListening(false) }
+    speech.onend = () => setListening(false)
+    try { speech.start(); setListening(true) } catch { setError('Could not start the microphone. Check this site’s microphone permission.'); setListening(false) }
+  }
+  async function generateDraft() {
+    const result = await emailClient.composeInstructions(instructions, contacts)
+    setFields({ to: result.to.join('; '), cc: result.cc.join('; '), bcc: result.bcc.join('; '), subject: result.subject })
+    const body = plainReplyHtml(result.body); setHtml(body); if (editor.current) editor.current.innerHTML = body
+    setNotice(result.warnings?.length ? `Draft ready. Review recipients: ${result.warnings.join(' ')}` : 'Draft ready for your review. Check recipients and edit the message before sending.')
+  }
   const field = (key, title) => <label className="mio-compose-field"><span>{title}</span><input aria-label={title} value={fields[key]} disabled={locked} placeholder={key === 'subject' ? 'Subject' : 'Separate addresses with semicolons'} onChange={event => setFields(current => ({ ...current, [key]: event.target.value }))} /></label>
-  return createPortal(<div className="mio-compose-backdrop"><section ref={panel} tabIndex={-1} role="dialog" aria-modal="true" aria-label={replyAll ? 'Reply all composer' : 'Reply composer'} className="mio-compose">
-    <header className="mio-compose-header"><div><h2>{replyAll ? 'Reply all' : 'Reply'}</h2><span>From: {message.accountEmail}</span></div><button disabled={!!busy} onClick={() => terminal(draft?.state) || !draft ? onClose() : run('Saving draft…', async () => { await save(); onClose() })}>Close</button></header>
+  return createPortal(<div className="mio-compose-backdrop"><section ref={panel} tabIndex={-1} role="dialog" aria-modal="true" aria-label={composeNew ? 'New email composer' : replyAll ? 'Reply all composer' : 'Reply composer'} className="mio-compose">
+    <header className="mio-compose-header"><div><h2>{composeNew ? 'New email' : replyAll ? 'Reply all' : 'Reply'}</h2><span>From: {message.accountEmail}</span></div><button disabled={!!busy} onClick={() => terminal(draft?.state) || !draft ? onClose() : run('Saving draft…', async () => { await save(); onClose() })}>Close</button></header>
     <div className="mio-compose-scroll">
       {error && <div className="mio-email-error" role="alert">{error} <button disabled={!!busy} onClick={onClose}>Keep local changes and close</button></div>}
       {notice && <p className="mio-email-notice" role="status">{notice}</p>}
       {busy && <p role="status">{busy}</p>}
       {reconnect && !terminal(draft?.state) && <div className="mio-email-connection">Outlook needs sending permission. Shared accounts also require Send As or Send on behalf access.<button disabled={!!busy} onClick={() => run('Saving before reconnect…', async () => { if (draft) await save(); await onConnect(message.accountEmail) })}>Reconnect Outlook to enable Send</button></div>}
-      {terminal(draft?.state) ? <section><p>{draft.state === 'accepted' ? 'Submitted to Outlook.' : 'Submission is pending or uncertain. Check Outlook Sent Items before sending another reply.'}</p><button disabled={!!busy} onClick={() => run('Checking submission…', async () => { const result = await api('status'); setDraft(current => ({ ...current, ...result })); if (result.state === 'accepted') { sessionStorage.removeItem(storageKey); onSubmitted({ draftKey: draftKey.current }) } })}>Check submission status</button><a href="https://outlook.office.com/mail/sentitems" target="_blank" rel="noreferrer">Open Outlook Sent Items</a></section> : <>
+      {terminal(draft?.state) ? <section><p>{draft.state === 'accepted' ? 'Submitted to Outlook.' : 'Submission is pending or uncertain. Check Outlook Sent Items before sending another reply.'}</p><button disabled={!!busy} onClick={() => run('Checking submission…', async () => { const result = await api('status'); setDraft(current => ({ ...current, ...result })); if (result.state === 'accepted') { sessionStorage.removeItem(storageKey); onSubmitted({ draftKey: draftKey.current, subject: fields.subject, to: fields.to.split(/[;,]/).map(value => value.trim()).filter(Boolean), cc: fields.cc.split(/[;,]/).map(value => value.trim()).filter(Boolean), bodyText: replyText(html) }) } })}>Check submission status</button><a href="https://outlook.office.com/mail/sentitems" target="_blank" rel="noreferrer">Open Outlook Sent Items</a></section> : <>
+        <details className="mio-compose-instructions" open={composeNew ? true : undefined}><summary>Describe or dictate a draft</summary><p>Tell Mio who to email, who to CC, and what you want to say. Mio will turn your instructions into a polished draft for review.</p><textarea aria-label="Email drafting instructions" placeholder="Email Mr. Smith and CC his paralegal. Tell them…" value={instructions} disabled={!!busy || terminal(draft?.state)} onChange={event => setInstructions(event.target.value)} /><div><button disabled={!!busy || terminal(draft?.state)} onClick={dictate}>{listening ? 'Stop dictation' : 'Dictate instructions'}</button><button disabled={locked || !instructions.trim() || !draft} onClick={() => run('Drafting from your instructions…', generateDraft)}>Draft from instructions</button></div></details>
         {field('to', 'To')}{field('cc', 'Cc')}{field('bcc', 'Bcc')}{field('subject', 'Subject')}
         <div className="mio-compose-format" role="toolbar" aria-label="Message formatting">
           {[['bold','Bold'],['italic','Italic'],['underline','Underline'],['insertUnorderedList','Bullets'],['insertOrderedList','Numbering'],['undo','Undo'],['redo','Redo']].map(([command, label]) => <button key={command} disabled={locked || !draft} onMouseDown={e => e.preventDefault()} onClick={() => format(command)}>{label}</button>)}

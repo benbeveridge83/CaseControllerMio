@@ -16,6 +16,7 @@ test('email reader, matter navigation, time defaults and partial bulk moves pres
   globalThis.__emailTestClient = emailClient; globalThis.__emailTestSupabase = supabase
   const ben = 'ben@beveridgelawfirm.com', service = 'service@beveridgelawfirm.com'
   const messages = [ben, service].map(accountEmail => ({ id: 'same-id', accountEmail, folderId: 'inbox', folderName: 'Inbox', subject: 'Proposed order', from: 'client@example.test', bodyPreview: 'Please see attached order', receivedDateTime: '2026-12-03T14:00:00Z' }))
+  messages[0].responseSentAt = '2026-12-04T15:00:00Z'
   const matters = [{ id: 'm1', name: 'Divorce 12345', extra_info: { opposing_parties: [{ counsel: { name: 'Counsel', email: 'counsel@example.test' } }] }, clients: { first_name: 'Muhammed', last_name: 'Sallah', email: 'client@example.test' } }]
   const moved = [], billed = [], drafted = [], destinations = []
   Object.assign(emailClient, {
@@ -43,6 +44,7 @@ test('email reader, matter navigation, time defaults and partial bulk moves pres
     assert.equal(document.querySelector('.mio-email-account-column span').textContent, ben)
     assert.equal(document.querySelector('.mio-email-folder-column span').textContent, 'Inbox')
     const button = (label, parent = document) => [...parent.querySelectorAll('button')].find(b => b.textContent === label || (b.getAttribute('role') === 'tab' && b.textContent.replace(/ \((?:\d+|…)\)$/, '') === label))
+    assert.match(document.querySelector('.mio-email-response-stamp').textContent, /Response sent on Dec 4, 2026.*9:00 AM Central/)
     assert.equal(button('Orders').textContent, 'Orders (2)')
     assert.equal(button('By Matter').textContent, 'By Matter (2)')
     await act(async () => button('Reply').click())
@@ -50,6 +52,11 @@ test('email reader, matter navigation, time defaults and partial bulk moves pres
     await act(async () => globalThis.__emailReplyProps.onSubmitted({ draftKey: 'accepted-reply-test' }))
     const replyBilling = JSON.parse(localStorage.getItem('mio-email-billing-review-v1:u1') || '[]')
     assert.equal(replyBilling.length, 1); assert.equal(replyBilling[0].action, 'reply'); assert.equal(replyBilling[0].matter_id, 'm1')
+    await act(async () => button('New email').click())
+    assert.equal(globalThis.__emailReplyProps.composeNew, true)
+    await act(async () => globalThis.__emailReplyProps.onSubmitted({ draftKey: 'new-mail-draft', subject: 'New client email', bodyText: 'Please review', to: ['client@example.test'], cc: [] }))
+    const newBilling = JSON.parse(localStorage.getItem('mio-email-billing-review-v1:u1') || '[]').find(row => row.action === 'new')
+    assert.equal(newBilling.matter_id, 'm1'); assert.equal(newBilling.minutes, 6)
     const mailboxFilter = document.querySelector('[aria-label="Filter mailbox"]')
     await act(async () => { mailboxFilter.value = service; mailboxFilter.dispatchEvent(new Event('change', { bubbles: true })) })
     assert.equal(button('Orders').textContent, 'Orders (1)')
@@ -159,6 +166,12 @@ test('email reader, matter navigation, time defaults and partial bulk moves pres
     assert.equal(window.location.hash, '#email')
     await act(async () => systemIndex.querySelector('button').click())
     assert.equal(systemIndex.querySelector('button').getAttribute('aria-expanded'), 'false')
+    messages.push({ id: 'voicemail', accountEmail: ben, subject: 'PBX Voicemail Notification: 101', from: 'pbx@example.test' })
+    await act(async () => button('Refresh emails').click())
+    assert.equal(button('Voicemails').textContent, 'Voicemails (1)')
+    await act(async () => button('Voicemails').click())
+    assert.equal(document.querySelectorAll('.mio-email-row').length, 1)
+    assert.match(document.querySelector('.mio-email-row').textContent, /PBX Voicemail/)
 
 
 

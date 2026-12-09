@@ -5,11 +5,12 @@ export const EMAIL_BILLING_DESCRIPTIONS = {
   read: 'Received/read email related to matter',
   move: 'Received/read/dispose of matter email',
   reply: 'Received/read/reply to matter email',
+  new: 'Draft/send matter email',
 }
 export function emailBillingProposals(messages, action, defaultsFor = () => ({}), eventKey = '', now = new Date()) {
   const unique = [...new Map(messages.map(message => [messageKey(message), message])).values()]
-  return unique.filter(message => message.matches?.length).map(message => {
-    const matches = [...new Map(message.matches.map(match => [String(match.matterId), match])).values()]
+  return unique.filter(message => message.matches?.length || ['reply','new'].includes(action)).map(message => {
+    const matches = [...new Map((message.matches || []).map(match => [String(match.matterId), match])).values()]
     const matterId = matches.length === 1 ? String(matches[0].matterId) : ''
     const defaults = defaultsFor(matterId) || {}
     return { id: crypto.randomUUID(), sourceKey: `${action}:${eventKey || messageKey(message)}`, action, sourceId: message.id, accountEmail: message.accountEmail, subject: message.subject || '(no subject)', matches, matter_id: matterId, date: firmDate(now), minutes: 6, rate: defaults.rate ?? '', description: EMAIL_BILLING_DESCRIPTIONS[action], checked: !!matterId, status: 'pending', error: '', created_at: now.toISOString() }

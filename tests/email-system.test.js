@@ -9,3 +9,10 @@ test('automated filing and research groups are independent of AI and matter matc
   for (const subject of ['Can you e-file this motion?', 'Research for our hearing','Support Case Updated - 123', 'Re: Their Order']) assert.equal(systemEmailSection({ subject }), '', subject)
   assert.equal(systemEmailSection({ from: 'no-reply@research.txcourts.gov.evil.test', subject: 'Offer' }), '')
 })
+
+test('PBX voicemail subjects are recognized independently of general categories', async () => {
+  const { isVoicemailEmail } = await import('../lib/email/systemEmails.js')
+  assert.equal(isVoicemailEmail({ subject: 'PBX Voicemail Notification - extension 101' }), true)
+  assert.equal(isVoicemailEmail({ subject: 'FW: PBXact voicemail notification' }), true)
+  assert.equal(isVoicemailEmail({ subject: 'ACTION REQUIRED: PBXact credit card failure' }), false)
+})

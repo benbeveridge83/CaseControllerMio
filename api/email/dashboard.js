@@ -17,6 +17,8 @@
 //   resolve          POST   set per-category resolution
 //   resolutions      GET    read resolution state
 
+import { nativeResponseSentAt, matchSentResponses, recentSentResponses } from '../../lib/email/responseStatus.js'
+import { draftFromInstructions } from '../../lib/email/newDraft.js'
 import { createReplyService } from '../../lib/email/replyService.js'
 import { replyRepository } from '../../lib/email/replyRepository.js'
 import { requireParalegalUser } from '../../lib/paralegal/auth.js'
@@ -68,6 +70,8 @@ function serverSupabase(env = process.env) {
 
 function normalizeMessage(raw, accountEmail, folderId, includeBody = true, folderName = '') {
   return {
+    responseSentAt: nativeResponseSentAt(raw),
+    internetMessageId: raw.internetMessageId || '',
     id: String(raw.id || ''),
     subject: String(raw.subject || ''),
     fromName: String(raw.from?.emailAddress?.name || ''),
@@ -106,6 +110,11 @@ export default async function handler(req, res) {
   try {
     const user = await requireParalegalUser(req)
     if (action === 'connect_start') return await connectStart(req, res, user)
+    if (action === 'response_status') return await responseStatus(req, res, user)
+    if (action === 'compose_instructions') {
+      if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' })
+      return res.status(200).json(await draftFromInstructions({ instructions: String(req.body?.instructions || ''), contacts: Array.isArray(req.body?.contacts) ? req.body.contacts : [], generate: openAiText }))
+    }
     if (action.startsWith('reply_')) return await replyAction(req, res, user, action)
     switch (action) {
       case 'status': return status(req, res, user)
@@ -415,4 +424,17 @@ async function replyAction(req, res, user, action) {
   const service = createReplyService({ repository: replyRepository(db), accounts: DEFAULT_MAILBOXES, getConnection: (userId, mailbox) => tokenForMailbox(store, userId, mailbox) })
   try { return res.status(200).json(await service[method](req.body || {}, user.id)) }
   catch (err) { return res.status(err.statusCode || 400).json({ error: err.message || 'Outlook reply request failed.', code: err.code }) }
+}
+
+async function responseStatus(req, res, user) {
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' })
+  const messages = (Array.isArray(req.body?.messages) ? req.body.messages : []).slice(0,250).filter(message => DEFAULT_MAILBOXES.includes(message.accountEmail) && message.id && message.internetMessageId)
+  if (!messages.length) return res.status(200).json({ statuses: {} })
+  const since = new Date(Math.min(...messages.map(message => Date.parse(message.receivedDateTime)).filter(Number.isFinite), Date.now())).toISOString()
+  const store = createEmailTokenStore()
+  const results = await Promise.allSettled(DEFAULT_MAILBOXES.map(async accountEmail => {
+    const connection = await tokenForMailbox(store, user.id, accountEmail)
+    return connection ? recentSentResponses({ accountEmail, accessToken: connection.token.accessToken, since }) : { messages: [] }
+  }))
+  return res.status(200).json({ statuses: matchSentResponses(messages, results.flatMap(result => result.status === 'fulfilled' ? result.value.messages : []), DEFAULT_MAILBOXES), incomplete: results.some(result => result.status === 'rejected' || result.value.truncated) })
 }

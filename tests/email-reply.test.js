@@ -84,3 +84,13 @@ test('large uploads are ordered, source-scoped and never forward bearer tokens t
   assert.ok(puts.every(c => !c.headers.Authorization))
   assert.equal((await service.status(input, 'owner')).attachments[0].name, 'large.pdf')
 })
+
+test('new composition creates a real draft in its selected mailbox without a source reply or automatic send', async () => {
+  const { service, input, calls } = fixture()
+  await service.prepare({ ...input, composeNew: true, sourceId: undefined }, 'owner')
+  const create = calls.find(call => call.method === 'POST')
+  assert.ok(create.path.endsWith('/messages'))
+  assert.ok(!create.path.includes('createReply'))
+  assert.deepEqual(create.body.toRecipients, [])
+  assert.equal(calls.some(call => call.path.endsWith('/send')), false)
+})

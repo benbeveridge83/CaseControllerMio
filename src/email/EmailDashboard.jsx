@@ -6,7 +6,7 @@
 
 import EmailBillingReview from './EmailBillingReview.jsx'
 import { emailBillingProposals, mergeEmailBillingProposals, emailBillingStorageKey } from './billingReview.js'
-import { systemEmailSection } from '../../lib/email/systemEmails.js'
+import { systemEmailSection, isVoicemailEmail } from '../../lib/email/systemEmails.js'
 import FloatingContents, { contentsJump } from './FloatingContents.jsx'
 import ReplyComposer from './ReplyComposer.jsx'
 import FolderBrowser from './FolderBrowser.jsx'
@@ -24,7 +24,7 @@ import { categoryStatesFor, setResolved } from '../../lib/email/resolution.js'
 import './emailDashboard.css'
 
 const DEFAULT_MAILBOXES = ['ben@beveridgelawfirm.com', 'service@beveridgelawfirm.com', 'office@beveridgelawfirm.com', 'billing@beveridgelawfirm.com']
-const VIEWS=['folders','configuration','settings','orders','drafts','service','general','clients','opposing','suggested','system','bymatter']
+const VIEWS=['folders','configuration','settings','orders','drafts','service','general','clients','opposing','suggested','voicemails','system','bymatter']
 
 
 export default function EmailDashboard({ userId, onAddTime, onApproveBilling, billingDefaultsFor = () => ({}), matterExtraInfoById = {}, attorneyDirectory = [] }) {
@@ -47,6 +47,9 @@ export default function EmailDashboard({ userId, onAddTime, onApproveBilling, bi
   const [drafts, setDrafts] = useState(() => { try { return JSON.parse(localStorage.getItem(`mio-email-reply-drafts-v1:${userId}`) || '{}') } catch { return {} } })
   const [selectedMessage, setSelectedMessage] = useState(null)
   const [composing, setComposing] = useState(null)
+  const [newEmailAccount, setNewEmailAccount] = useState(DEFAULT_MAILBOXES[0])
+  const [responseIndex, setResponseIndex] = useState({})
+  const [responseRevision, setResponseRevision] = useState(0)
   function openReply(message, replyAll = false) { ++openRef.current; setSelectedMessage(null); setComposing({ message, replyAll }) }
   const [filters, setFilters] = useState({ matter: '', client: '', counsel: '', mailbox: '' })
   const [loading, setLoading] = useState(true)
@@ -162,6 +165,7 @@ export default function EmailDashboard({ userId, onAddTime, onApproveBilling, bi
       const entry = catCache[emailMessageKey(message)] || {}
       return {
         ...message,
+        responseSentAt: responseIndex[emailMessageKey(message)]?.sentAt || message.responseSentAt || '',
         folderName: message.folderName || folders.find(f => f.accountEmail === message.accountEmail)?.folders?.find(f => f.id === message.folderId)?.name || (String(message.folderId || '').toLowerCase() === 'inbox' ? 'Inbox' : 'Unknown folder'),
         hasReplyDraft: Boolean(drafts[emailMessageKey(message)]),
         senderRoles: senderRolesForMessage(message, matterIndex),
@@ -174,8 +178,16 @@ export default function EmailDashboard({ userId, onAddTime, onApproveBilling, bi
       }
     })
     return { dashboardMessages: decorate(messages), browsedMessages: decorate(browserMessages) }
-  }, [messages, browserMessages, catCache, matters, matchingMatters, matterIndex, readReviews, folders, drafts])
+  }, [messages, browserMessages, catCache, matters, matchingMatters, matterIndex, readReviews, folders, drafts, responseIndex])
   const categorized = view === 'folders' ? browsedMessages : dashboardMessages
+  const responseSources = view === 'folders' ? browserMessages : messages
+  useEffect(() => {
+    const items = responseSources.filter(message => !message.responseSentAt && message.internetMessageId).map(({ id, accountEmail, internetMessageId, receivedDateTime }) => ({ id, accountEmail, internetMessageId, receivedDateTime }))
+    let active = true
+    if (items.length && emailClient.responseStatus) emailClient.responseStatus(items).then(result => { if (active) setResponseIndex(current => ({ ...current, ...result.statuses })) }).catch(() => {})
+    return () => { active = false }
+  }, [responseSources, responseRevision])
+  const composeContacts = matchingMatters.flatMap(matter => matterContactEmails(matter, attorneyDirectory).map(contact => ({ name: contact.name, email: contact.email, context: `${clientNameFor(matter)} — ${matterDisplayName(matter)}` }))).concat(messages.filter(message => message.from && message.fromName).map(message => ({ name: message.fromName, email: message.from, context: 'Email sender' })))
 
   async function reviewEmails(force = false) {
     if (reviewLock.current) return
@@ -341,6 +353,7 @@ export default function EmailDashboard({ userId, onAddTime, onApproveBilling, bi
   }, [dashboardMessages, filters])
 
   function messagesForCategory(category) {
+    if (category === 'voicemails') return filtered.filter(isVoicemailEmail)
     if (category === 'system') return filtered.filter(m => systemEmailSection(m))
     if (category === 'clients') return filtered.filter(m => m.senderRoles.isClient)
     if (category === 'opposing') return filtered.filter(m => m.senderRoles.isOpposingCounsel)
@@ -399,11 +412,12 @@ export default function EmailDashboard({ userId, onAddTime, onApproveBilling, bi
     <div className="mio-email-dashboard">
       <div className="mio-email-header">
         <h2>Email Dashboard</h2>
+        <label className="mio-email-new-from">New email from <select aria-label="New email from" value={newEmailAccount} onChange={event => setNewEmailAccount(event.target.value)}>{DEFAULT_MAILBOXES.map(account => <option key={account} value={account}>{account}</option>)}</select></label><button onClick={() => { setSelectedMessage(null); setComposing({ message: { id: 'new', accountEmail: newEmailAccount, subject: '', composeNew: true }, replyAll: false }) }}>New email</button>
         <button onClick={() => { setError(''); refresh() }} disabled={loading}>Refresh emails</button>
         <div className="mio-email-tabs" role="tablist">
           {VIEWS.map((v) => (
             <button key={v} role="tab" aria-selected={view === v} className={view === v ? 'active' : ''} title={v === 'configuration' ? 'Mailbox settings' : v === 'folders' ? 'Emails in the current browsed folder' : 'Loaded emails matching the current dashboard filters'} onClick={() => setView(v)}>
-              {v === 'system' ? 'E-filing and Research' : v === 'clients' ? 'From clients' : v === 'opposing' ? 'From opposing counsel' : v === 'folders' ? 'Browse folders' : v === 'suggested' ? 'Suggested for Read' : v === 'bymatter' ? 'By Matter' : v==='configuration'?'Mailbox settings':v==='settings'?'Need to set':CATEGORY_LABELS[v] || v}{tabCount(v) != null && ` (${tabCount(v)})`}
+              {v === 'voicemails' ? 'Voicemails' : v === 'system' ? 'E-filing and Research' : v === 'clients' ? 'From clients' : v === 'opposing' ? 'From opposing counsel' : v === 'folders' ? 'Browse folders' : v === 'suggested' ? 'Suggested for Read' : v === 'bymatter' ? 'By Matter' : v==='configuration'?'Mailbox settings':v==='settings'?'Need to set':CATEGORY_LABELS[v] || v}{tabCount(v) != null && ` (${tabCount(v)})`}
             </button>
           ))}
         </div>
@@ -477,7 +491,7 @@ export default function EmailDashboard({ userId, onAddTime, onApproveBilling, bi
                   drafts={drafts}
                   onDraft={draftFor}
                   onClassifyMore={() => classifyPending()}
-                  pendingCount={['suggested', 'clients', 'opposing'].includes(view) ? 0 : pendingCount}
+                  pendingCount={['suggested', 'clients', 'opposing', 'voicemails'].includes(view) ? 0 : pendingCount}
                 />
               )}
             </>
@@ -485,7 +499,7 @@ export default function EmailDashboard({ userId, onAddTime, onApproveBilling, bi
         </>
       )}
 
-      {composing && <ReplyComposer userId={userId} message={composing.message} replyAll={composing.replyAll} initialText={drafts[emailMessageKey(composing.message)] || ''} onConnect={connect} onClose={() => setComposing(null)} onSubmitted={result => { queueEmailBilling([composing.message], 'reply', result?.draftKey || ''); const key = emailMessageKey(composing.message); setDrafts(current => { const next = { ...current }; delete next[key]; return next }); setComposing(null); setNotice(`Reply submitted to Outlook from ${composing.message.accountEmail}. Check Sent Items for its status.`) }} />}
+      {composing && <ReplyComposer key={`${composing.message.accountEmail}:${composing.message.id}`} contacts={composeContacts} composeNew={!!composing.message.composeNew} userId={userId} message={composing.message} replyAll={composing.replyAll} initialText={drafts[emailMessageKey(composing.message)] || ''} onConnect={connect} onClose={() => setComposing(null)} onSubmitted={result => { const sentMessage = composing.message.composeNew ? { ...composing.message, id: result?.draftKey || composing.message.id, subject: result?.subject || '', bodyPreview: result?.bodyText || '', from: composing.message.accountEmail, to: result?.to || [], cc: result?.cc || [], matches: matchMessageToMatters({ subject: result?.subject || '', body: result?.bodyText || '', from: composing.message.accountEmail, to: result?.to || [], cc: result?.cc || [] }, matchingMatters, matterIndex) } : composing.message; queueEmailBilling([sentMessage], composing.message.composeNew ? 'new' : 'reply', result?.draftKey || ''); setTimeout(() => setResponseRevision(value => value + 1), 2000); const key = emailMessageKey(composing.message); setDrafts(current => { const next = { ...current }; delete next[key]; return next }); setComposing(null); setNotice(`Email submitted to Outlook from ${composing.message.accountEmail}. Check Sent Items for its status.`) }} />}
       {showBillingReview && <EmailBillingReview rows={billingRows} matters={matchingMatters} onChange={setBillingRows} onApprove={onApproveBilling} defaultsFor={billingDefaultsFor} onClose={() => setShowBillingReview(false)} />}
       {timeMessage && <MatterTimePicker message={timeMessage} matters={matchingMatters} onClose={() => setTimeMessage(null)} onChoose={matterId => { addTime(timeMessage, matterId); setTimeMessage(null) }} />}
       {selectedMessage && (
@@ -592,7 +606,7 @@ function CategoryView({ reviewPending, rowActions, category, items, resolutions,
   return (
     <div className="mio-email-list">
       <div className="mio-email-list-head">
-        <span>{category === 'clients' ? 'From clients' : category === 'opposing' ? 'From opposing counsel' : category === 'suggested' ? 'Suggested for Read' : CATEGORY_LABELS[category] || category} ({items.length})</span>
+        <span>{category === 'voicemails' ? 'Voicemails' : category === 'clients' ? 'From clients' : category === 'opposing' ? 'From opposing counsel' : category === 'suggested' ? 'Suggested for Read' : CATEGORY_LABELS[category] || category} ({items.length})</span>
         {pendingCount > 0 && <button onClick={onClassifyMore}>Classify more…</button>}
       </div>
       {['clients', 'opposing'].includes(category) && <p className="mio-email-help">Matches the sender’s address to {category === 'clients' ? 'your clients' : 'opposing attorneys'} linked to your matters. Add missing addresses in the client record or Litigation Parties by Matter.</p>}
@@ -657,6 +671,7 @@ function MessageRow({ onReply, message, resolutions, onOpen, onToggle, onDraft, 
       <span className="mio-email-meta">{message.from} · {messageDate(message.receivedDateTime)}</span>
       {message.bodyPreview && <span className="mio-email-preview">{message.bodyPreview}</span>}
       {message.matches?.length > 0 && <small className="mio-email-match">{message.matches.map(m => `${m.clientName} — ${m.matterName}${m.causeNumber ? ` · ${m.causeNumber}` : ''}`).join(' / ')}</small>}
+      {message.responseSentAt && <span className="mio-email-response-stamp" aria-label={`Response sent on ${messageDate(message.responseSentAt)} Central`}>✓ Response sent on {messageDate(message.responseSentAt)} Central</span>}
       {message.hasReplyDraft && <small className="mio-email-suggestion">Reply drafted — open to review</small>}
       {reason && <small className="mio-email-suggestion">Suggested for Read: {reason}</small>}
     </button>
