@@ -15,14 +15,15 @@ test('email reader, matter navigation, time defaults and partial bulk moves pres
   const emailClient = {}, supabase = {}
   globalThis.__emailTestClient = emailClient; globalThis.__emailTestSupabase = supabase
   const ben = 'ben@beveridgelawfirm.com', service = 'service@beveridgelawfirm.com'
-  const messages = [ben, service].map(accountEmail => ({ id: 'same-id', accountEmail, subject: 'Proposed order', from: 'client@example.test', bodyPreview: 'Please see attached order', receivedDateTime: '2026-12-03T14:00:00Z' }))
+  const messages = [ben, service].map(accountEmail => ({ id: 'same-id', accountEmail, folderId: 'inbox', folderName: 'Inbox', subject: 'Proposed order', from: 'client@example.test', bodyPreview: 'Please see attached order', receivedDateTime: '2026-12-03T14:00:00Z' }))
   const matters = [{ id: 'm1', name: 'Divorce 12345', extra_info: { opposing_parties: [{ counsel: { name: 'Counsel', email: 'counsel@example.test' } }] }, clients: { first_name: 'Muhammed', last_name: 'Sallah', email: 'client@example.test' } }]
-  const moved = [], billed = []
+  const moved = [], billed = [], drafted = [], destinations = []
   Object.assign(emailClient, {
     status: async () => ({ accounts: [{ accountEmail: ben }] }), folders: async () => ({ folders: [] }), getSettings: async () => ({ settings: {} }), resolutions: async () => ({ resolutions: {} }), messages: async () => ({ messages }),
     classify: async () => ({ categories: ['orders'], topics: {} }),
     message: async (id, accountEmail) => ({ message: { ...messages.find(m => m.accountEmail === accountEmail), bodyType: 'html', body: '<p>Hello Ben,<br>Please review.</p><script>alert(1)</script><img src="https://tracking.test/pixel">' } }),
-    moveToRead: async (id, accountEmail) => { moved.push([id, accountEmail]); if (accountEmail === service) throw new Error('Reconnect Service') },
+    moveToRead: async (id, accountEmail, destinationId) => { moved.push([id, accountEmail]); destinations.push(destinationId); if (accountEmail === service && !destinationId) throw Object.assign(new Error('Choose Service Read folder'), { code: 'READ_FOLDER_AMBIGUOUS', folders: [{ id: 'inbox-read', path: 'Inbox / Read' }, { id: 'archive-read', path: 'Archive / Read' }] }) },
+    draft: async message => { drafted.push(message); return { body: `Reply draft for ${message.accountEmail}` } },
   })
   supabase.from = () => ({ select: () => ({ order: async () => ({ data: matters }) }) })
   const folderPath = new URL('../src/email/.email-folder-actions-test.mjs', import.meta.url)
@@ -37,6 +38,8 @@ test('email reader, matter navigation, time defaults and partial bulk moves pres
     await act(async () => { root.render(React.createElement(Dashboard, { userId: 'u1', onAddTime: context => billed.push(context) })); await new Promise(r => setTimeout(r, 25)) })
     assert.equal(document.querySelectorAll('.mio-email-row').length, 2)
     assert.match(document.querySelectorAll('.mio-email-row')[0].textContent, /Ben/)
+    assert.equal(document.querySelector('.mio-email-account-column span').textContent, ben)
+    assert.equal(document.querySelector('.mio-email-folder-column span').textContent, 'Inbox')
     const button = (label, parent = document) => [...parent.querySelectorAll('button')].find(b => b.textContent === label)
     await act(async () => button('◷ Time').click())
     assert.deepEqual(billed.pop(), { entry_type: 'time', matter_id: 'm1', billing_time: .1, description: 'Respond to matter email' })
@@ -66,7 +69,16 @@ test('email reader, matter navigation, time defaults and partial bulk moves pres
     assert.equal(document.querySelectorAll('.mio-email-row').length, 1)
     assert.match(document.querySelector('.mio-email-row').textContent, /Service/)
     assert.equal(document.querySelector('.mio-email-row-select').checked, true)
-    assert.match(document.querySelector('[role=alert]').textContent, /Reconnect Service/)
+    assert.match(document.querySelector('[role=alert]').textContent, /Choose Service Read/)
+    const readChoice = document.querySelector('[aria-label="Read folder for Service"]')
+    assert.ok(readChoice)
+    assert.match(readChoice.textContent, /Inbox \/ Read/)
+    await act(async () => { readChoice.value = 'inbox-read'; readChoice.dispatchEvent(new Event('change', { bubbles: true })) })
+    await act(async () => button('Save Read destination').click())
+    await act(async () => button('Move selected to Read').click())
+    assert.equal(destinations.at(-1), 'inbox-read')
+    assert.equal(document.querySelectorAll('.mio-email-row').length, 0)
+
     messages.push({ id: 'optional', accountEmail: ben, subject: 'Ideas for a smoother workday', from: 'ideas@example.test', bodyPreview: 'A brief article with optional suggestions.' })
     let reviews = 0
     emailClient.reviewRead = async batch => { reviews++; return { reviews: fallbackReviews(batch).map(r => r.id === 'optional' ? { ...r, reason: 'Optional informational article; no reply requested.', ai: true } : r) } }
@@ -88,6 +100,18 @@ test('email reader, matter navigation, time defaults and partial bulk moves pres
     assert.match(document.querySelector('.mio-email-row').textContent, /Opposing counsel update/)
     assert.ok(document.querySelector('.mio-email-row').textContent.includes('Move to Read'))
     assert.ok(document.querySelector('.mio-email-row').textContent.includes('Time'))
+    await act(async () => button('From clients').click())
+    await act(async () => document.querySelector('[aria-label="Select all visible emails"]').click())
+    await act(async () => button('Draft replies to selected').click())
+    assert.equal(drafted.length, 2)
+    assert.ok(drafted.every(m => m.body.includes('Hello Ben')), 'drafts use full retrieved messages')
+    await act(async () => button('Email drafted').click())
+    assert.equal(document.querySelectorAll('.mio-email-row').length, 2)
+    assert.match(document.querySelector('.mio-email-row').textContent, /Reply drafted/)
+    await act(async () => document.querySelector('.mio-email-row-main').click())
+    assert.ok(document.querySelector('[aria-label="Edit suggested reply"]').value.includes('Reply draft'))
+    assert.equal(JSON.parse(localStorage.getItem('mio-email-reply-drafts-v1:u1') || '{}')[`${ben}::same-id`], `Reply draft for ${ben}`)
+
 
 
   } finally {

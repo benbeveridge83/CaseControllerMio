@@ -14,7 +14,7 @@ import { supabase } from '../supabaseClient.js'
 import { EMAIL_CATEGORIES, CATEGORY_LABELS, normalizeCategories, labelFor, keywordCategories } from '../../lib/email/categories.js'
 import { loadCategories,saveCategories } from './categoryCache.js'
 import { messageKey as emailMessageKey } from '../dashboard/model.js'
-import { buildMatterIndex, matchMessageToMatters, matterDisplayName, matterContactEmails, senderRolesForMessage } from '../../lib/email/matching.js'
+import { buildMatterIndex, matchMessageToMatters, matterDisplayName, matterContactEmails, senderRolesForMessage, isOpenEmailMatter, unmatchedEmailGroup } from '../../lib/email/matching.js'
 import { categoryStatesFor, setResolved } from '../../lib/email/resolution.js'
 import './emailDashboard.css'
 
@@ -31,7 +31,7 @@ export default function EmailDashboard({ userId, onAddTime, matterExtraInfoById 
   const [resolutions, setResolutions] = useState({})
   const [matters, setMatters] = useState([])
   const [catCache, setCatCache] = useState(()=>loadCategories(userId))
-  const [drafts, setDrafts] = useState({})
+  const [drafts, setDrafts] = useState(() => { try { return JSON.parse(localStorage.getItem(`mio-email-reply-drafts-v1:${userId}`) || '{}') } catch { return {} } })
   const [selectedMessage, setSelectedMessage] = useState(null)
   const [filters, setFilters] = useState({ matter: '', client: '', counsel: '', mailbox: '' })
   const [loading, setLoading] = useState(true)
@@ -49,6 +49,19 @@ export default function EmailDashboard({ userId, onAddTime, matterExtraInfoById 
   const [notice, setNotice] = useState('')
   const [timeMessage, setTimeMessage] = useState(null)
   const openRef = useRef(0)
+  const [drafting, setDrafting] = useState(false)
+  const draftLock = useRef(false)
+  const [readDestinations, setReadDestinations] = useState(() => { try { return JSON.parse(localStorage.getItem(`mio-email-read-destinations-v1:${userId}`) || '{}') } catch { return {} } })
+  const [readFolderChoices, setReadFolderChoices] = useState({})
+  useEffect(() => { try { localStorage.setItem(`mio-email-reply-drafts-v1:${userId}`, JSON.stringify(drafts)) } catch {} }, [drafts, userId])
+  function saveReadDestination(account, folder) {
+    const next = { ...readDestinations, [account]: folder }
+    setReadDestinations(next)
+    try { localStorage.setItem(`mio-email-read-destinations-v1:${userId}`, JSON.stringify(next)) } catch {}
+    setReadFolderChoices(current => { const copy = { ...current }; delete copy[account]; return copy })
+    setError(''); setNotice(`Read destination saved for ${mailboxLabel(account)}: ${folder.path}. Click Move selected to Read to retry the retained emails.`)
+  }
+
   const [browserMessages, setBrowserMessages] = useState([])
   const [readReviews, setReadReviews] = useState(() => { try { return JSON.parse(localStorage.getItem(`mio-email-read-reviews-v2:${userId}`) || '{}') } catch { return {} } })
   const [reviewing, setReviewing] = useState(false)
@@ -61,20 +74,23 @@ export default function EmailDashboard({ userId, onAddTime, matterExtraInfoById 
     setSelectedKeys(current => { const next = new Set(current); checked ? next.add(emailMessageKey(message)) : next.delete(emailMessageKey(message)); return next })
   }
   async function moveMessages(items) {
-    if (moveLock.current) return
+    if (moveLock.current || draftLock.current) return
     moveLock.current = true; setMoving(true); setError(''); setNotice('')
     const unique = [...new Map(items.map(m => [emailMessageKey(m), m])).values()]
     const moved = new Set(), failures = []
     for (const message of unique) {
       setNotice(`Moving ${moved.size + failures.length + 1} of ${unique.length} to Read…`)
       try {
-        await emailClient.moveToRead(message.id, message.accountEmail)
+        await emailClient.moveToRead(message.id, message.accountEmail, readDestinations[message.accountEmail]?.id)
         const key = emailMessageKey(message); moved.add(key)
         setMessages(current => current.filter(m => emailMessageKey(m) !== key))
         setBrowserMessages(current => current.filter(m => emailMessageKey(m) !== key))
         setSelectedKeys(current => new Set([...current].filter(k => k !== key)))
         setSelectedMessage(current => current && emailMessageKey(current) === key ? null : current)
-      } catch (err) { failures.push(`${mailboxLabel(message.accountEmail)} — ${message.subject || '(no subject)'}: ${err.message}`) }
+      } catch (err) {
+        if (err.code === 'READ_FOLDER_AMBIGUOUS' && err.folders?.length) setReadFolderChoices(current => ({ ...current, [message.accountEmail]: err.folders }))
+        failures.push(`${mailboxLabel(message.accountEmail)} — ${message.subject || '(no subject)'}: ${err.message}`)
+      }
     }
     setNotice(`${moved.size} email${moved.size === 1 ? '' : 's'} moved to Read in their source mailbox${moved.size === 1 ? '' : 'es'}.${failures.length ? ` ${failures.length} could not be moved; failed selections are kept.` : ''}`)
     if (failures.length) setError(failures.join(' • '))
@@ -95,7 +111,7 @@ export default function EmailDashboard({ userId, onAddTime, matterExtraInfoById 
         emailClient.status(),
         emailClient.folders(), emailClient.getSettings(),
         emailClient.resolutions(), emailClient.messages(),
-        supabase.from('matters').select('*, clients(first_name, last_name, email)')
+        supabase.from('matters').select('*, clients(id, first_name, last_name, email, is_active)')
           .order('created_at', { ascending: false }),
       ])
       if (access.status === 'rejected') throw access.reason
@@ -120,7 +136,7 @@ export default function EmailDashboard({ userId, onAddTime, matterExtraInfoById 
 
   useEffect(() => { refresh() }, [userId])
 
-  const matchingMatters = useMemo(() => matters.map(m => ({ ...m, extra_info: matterExtraInfoById[m.id] || m.extra_info || m.extraInfo || {} })), [matters, matterExtraInfoById])
+  const matchingMatters = useMemo(() => matters.map(m => ({ ...m, extra_info: matterExtraInfoById[m.id] || m.extra_info || m.extraInfo || {} })).filter(isOpenEmailMatter), [matters, matterExtraInfoById])
   const matterIndex = useMemo(() => buildMatterIndex(matchingMatters, attorneyDirectory), [matchingMatters, attorneyDirectory])
 
   const categorized = useMemo(() => {
@@ -128,16 +144,18 @@ export default function EmailDashboard({ userId, onAddTime, matterExtraInfoById 
       const entry = catCache[emailMessageKey(message)] || {}
       return {
         ...message,
+        folderName: message.folderName || folders.find(f => f.accountEmail === message.accountEmail)?.folders?.find(f => f.id === message.folderId)?.name || (String(message.folderId || '').toLowerCase() === 'inbox' ? 'Inbox' : 'Unknown folder'),
+        hasReplyDraft: Boolean(drafts[emailMessageKey(message)]),
         senderRoles: senderRolesForMessage(message, matterIndex),
         readReview: readReviews[emailMessageKey(message)]?.fingerprint === reviewFingerprint(message) ? readReviews[emailMessageKey(message)] : null,
-        categories: normalizeCategories([...(entry.categories||keywordCategories(message.subject,message.bodyPreview)),...(message.isDraft?['drafts']:[])]),
+        categories: normalizeCategories([...(entry.categories||keywordCategories(message.subject,message.bodyPreview)),...((message.isDraft || drafts[emailMessageKey(message)])?['drafts']:[])]),
         topics: entry.topics || {},
         matterHint: entry.matterHint || '',
         ai: Boolean(entry.ai),
         matches: matchMessageToMatters(message, matchingMatters, matterIndex).map(match => ({ ...match, clientName: clientNameFor(matters.find(m => String(m.id) === match.matterId)) })),
       }
     })
-  }, [messages, browserMessages, view, catCache, matters, matchingMatters, matterIndex, readReviews])
+  }, [messages, browserMessages, view, catCache, matters, matchingMatters, matterIndex, readReviews, folders, drafts])
 
   async function reviewEmails(force = false) {
     if (reviewLock.current) return
@@ -201,22 +219,36 @@ export default function EmailDashboard({ userId, onAddTime, matterExtraInfoById 
     setError('')
     try {
       const { message: full } = await emailClient.message(message.id, message.accountEmail)
-      if (requestId === openRef.current) setSelectedMessage(current => current && emailMessageKey(current) === emailMessageKey(message) ? { ...message, ...full, loadingBody: false } : current)
+      if (requestId === openRef.current) setSelectedMessage(current => current && emailMessageKey(current) === emailMessageKey(message) ? { ...message, ...full, folderName: full.folderName || message.folderName, loadingBody: false } : current)
     } catch (err) {
       if (requestId === openRef.current) { setError(err.message || 'Could not open the message.'); setSelectedMessage(current => current && emailMessageKey(current) === emailMessageKey(message) ? { ...current, loadingBody: false, bodyError: err.message } : current) }
     }
   }
 
-  async function draftFor(message) {
-    setError('')
+  async function draftReplies(items) {
+    if (draftLock.current || moveLock.current) return
+    draftLock.current = true; setDrafting(true); setError('')
+    const unique = [...new Map(items.map(m => [emailMessageKey(m), m])).values()]
+    let completed = 0
+    const failures = []
     try {
-      const matterName = (message.matches && message.matches[0] && message.matches[0].matterName) || ''
-      const result = await emailClient.draft(message, matterName)
-      setDrafts((prev) => ({ ...prev, [emailMessageKey(message)]: result.body }))
-    } catch (err) {
-      setError(err.message || 'Could not draft a reply.')
-    }
+      for (let i = 0; i < unique.length; i++) {
+        const message = unique[i]
+        setNotice(`Drafting reply ${i + 1} of ${unique.length}…`)
+        try {
+          const { message: full } = await emailClient.message(message.id, message.accountEmail)
+          const matterName = message.matches?.length === 1 ? message.matches[0].matterName : ''
+          const result = await emailClient.draft({ ...message, ...full }, matterName)
+          if (!result.body?.trim()) throw new Error('No draft text was returned.')
+          setDrafts(current => ({ ...current, [emailMessageKey(message)]: result.body }))
+          completed++
+        } catch (err) { failures.push(`${mailboxLabel(message.accountEmail)} — ${message.subject}: ${err.message}`) }
+      }
+      setNotice(`${completed} reply draft${completed === 1 ? '' : 's'} ready under Email drafted. Review and edit before sending.${failures.length ? ` ${failures.length} could not be drafted.` : ''}`)
+      if (failures.length) setError(failures.join(' • '))
+    } finally { draftLock.current = false; setDrafting(false) }
   }
+  function draftFor(message) { return draftReplies([message]) }
 
   async function resolveCategory(message, category, resolved) {
     const prev = resolutions
@@ -262,11 +294,11 @@ export default function EmailDashboard({ userId, onAddTime, matterExtraInfoById 
   }
 
   const filterOptions = useMemo(() => {
-    const mattersList = matters.map((m) => ({ value: matterDisplayName(m), label: matterDisplayName(m) }))
+    const mattersList = matchingMatters.map((m) => ({ value: String(m.id), label: `${clientNameFor(m)} — ${matterDisplayName(m)}${m.cause_number ? ` · ${m.cause_number}` : ''}` }))
     const clients = new Set()
     const counsel = new Set()
-    for (const matter of matters) {
-      for (const contact of matterContactEmails(matter)) {
+    for (const matter of matchingMatters) {
+      for (const contact of matterContactEmails(matter, attorneyDirectory)) {
         if (contact.kind === 'client' && contact.name) clients.add(contact.name)
         if (contact.kind.startsWith('opposing') && contact.name) counsel.add(contact.name)
       }
@@ -276,14 +308,14 @@ export default function EmailDashboard({ userId, onAddTime, matterExtraInfoById 
       clients: [...clients].sort().map((c) => ({ value: c, label: c })),
       counsel: [...counsel].sort().map((c) => ({ value: c, label: c })),
     }
-  }, [matters])
+  }, [matchingMatters, attorneyDirectory])
 
   const filtered = useMemo(() => {
     return categorized.filter((m) => {
       if (filters.mailbox && m.accountEmail !== filters.mailbox) return false
-      if (filters.matter && !(m.matches || []).some((match) => match.matterName === filters.matter)) return false
+      if (filters.matter && !(m.matches || []).some((match) => match.matterId === filters.matter)) return false
       if (filters.client && !(m.matches || []).some((match) => match.clientName && match.clientName.includes(filters.client))) return false
-      if (filters.counsel && !(m.matches || []).some((match) => match.clientName && match.clientName.includes(filters.counsel))) return false
+      if (filters.counsel && !(m.matches || []).some((match) => (match.contactNames || []).includes(filters.counsel))) return false
       return true
     })
   }, [categorized, filters])
@@ -305,7 +337,8 @@ export default function EmailDashboard({ userId, onAddTime, matterExtraInfoById 
     }
     for (const m of filtered) {
       if (!(m.matches || []).length) {
-        for (const category of m.categories) add('__unassigned__', 'Unassigned', m, category === 'general' ? 'General' : labelFor(category))
+        const bucket = unmatchedEmailGroup(m)
+        for (const category of m.categories) add(bucket.key, bucket.name, m, category === 'general' ? 'General' : labelFor(category), bucket.clientName)
         continue
       }
       for (const match of m.matches) {
@@ -314,22 +347,23 @@ export default function EmailDashboard({ userId, onAddTime, matterExtraInfoById 
         }
       }
     }
-    return [...groups.values()].map((g) => ({ key: g.key, name: g.name, clientName: g.clientName, topics: [...g.topics.entries()].map(([topic, items]) => ({ topic, items })) }))
+    return [...groups.values()].sort((a, b) => Number(a.key.startsWith('__')) - Number(b.key.startsWith('__')) || a.clientName.localeCompare(b.clientName) || a.name.localeCompare(b.name)).map((g) => ({ key: g.key, name: g.name, clientName: g.clientName, topics: [...g.topics.entries()].map(([topic, items]) => ({ topic, items })) }))
   }, [filtered])
 
   const visibleMessages = view === 'folders' ? categorized : view === 'bymatter' ? filtered : messagesForCategory(view)
   const visibleKeys = new Set(visibleMessages.map(emailMessageKey))
   const selectedMessages = categorized.filter(m => selectedKeys.has(emailMessageKey(m)))
   const selectionSummary = Object.entries(selectedMessages.reduce((out, m) => { const label = mailboxLabel(m.accountEmail); out[label] = (out[label] || 0) + 1; return out }, {})).map(([label, count]) => `${label}: ${count}`).join(' · ')
-  const rowActions = { onMove: m => moveMessages([m]), onTime: addTime, moving, selectedKeys, onSelect: toggleSelected }
+  const rowActions = { onMove: m => moveMessages([m]), onTime: addTime, moving: moving || drafting, drafting, onDraft: draftFor, selectedKeys, onSelect: toggleSelected }
   const pendingCount = categorized.filter((m) => !catCache[emailMessageKey(m)]).length
 
   const bulkControls = (
 <div className="mio-email-bulk">
-                <label><input type="checkbox" aria-label="Select all visible emails" disabled={moving || !visibleKeys.size} checked={!!visibleKeys.size && [...visibleKeys].every(k => selectedKeys.has(k))} onChange={e => setSelectedKeys(current => { const next = new Set(current); for (const key of visibleKeys) e.target.checked ? next.add(key) : next.delete(key); return next })} /> Select visible</label>
+                <label><input type="checkbox" aria-label="Select all visible emails" disabled={moving || drafting || !visibleKeys.size} checked={!!visibleKeys.size && [...visibleKeys].every(k => selectedKeys.has(k))} onChange={e => setSelectedKeys(current => { const next = new Set(current); for (const key of visibleKeys) e.target.checked ? next.add(key) : next.delete(key); return next })} /> Select visible</label>
                 <span>{selectedMessages.length} selected {selectionSummary && `(${selectionSummary})`}</span>
-                <button disabled={moving || !selectedMessages.length} onClick={() => moveMessages(selectedMessages)}>Move selected to Read</button>
-                {!!selectedKeys.size && <button disabled={moving} onClick={() => setSelectedKeys(new Set())}>Clear selection</button>}
+                <button disabled={moving || drafting || !selectedMessages.length} onClick={() => moveMessages(selectedMessages)}>Move selected to Read</button>
+                <button disabled={moving || drafting || !selectedMessages.length} onClick={() => draftReplies(selectedMessages)}>{drafting ? 'Drafting replies…' : 'Draft replies to selected'}</button>
+                {!!selectedKeys.size && <button disabled={moving || drafting} onClick={() => setSelectedKeys(new Set())}>Clear selection</button>}
                 <small>Each selected copy moves to Read in its own mailbox.</small>
               </div>
   )
@@ -350,6 +384,8 @@ export default function EmailDashboard({ userId, onAddTime, matterExtraInfoById 
 
       {error && <div className="mio-email-error" role="alert">{error}</div>}
       {!loading && (status.accounts || []).filter(a => (a.missingScopes || []).some(scope => scope.toLowerCase().startsWith('mail.readwrite'))).map(a => <div key={a.accountEmail} className="mio-email-connection">Enable Move to Read for {mailboxLabel(a.accountEmail)}: <button disabled={connecting} onClick={() => connect(a.accountEmail)}>Reconnect Outlook with move permission</button></div>)}
+      {Object.entries(readFolderChoices).map(([account, choices]) => <ReadFolderChoice key={account} account={account} choices={choices} onSave={folder => saveReadDestination(account, folder)} />)}
+      {Object.entries(readDestinations).map(([account, folder]) => <p key={account} className="mio-email-note">{mailboxLabel(account)} → {folder.path} <button onClick={() => { const next = { ...readDestinations }; delete next[account]; setReadDestinations(next); try { localStorage.setItem(`mio-email-read-destinations-v1:${userId}`, JSON.stringify(next)) } catch {} }}>Change Read destination</button></p>)}
       {notice && <div className="mio-email-notice" role="status">{notice}</div>}
       {warnings.map((warning, i) => <div key={i} className="mio-email-error" role="alert">{warning.accountEmail}: {warning.error}</div>)}
       {!loading && !(status.accounts || []).length && (
@@ -420,7 +456,7 @@ export default function EmailDashboard({ userId, onAddTime, matterExtraInfoById 
         </>
       )}
 
-      {timeMessage && <MatterTimePicker message={timeMessage} matters={matters} onClose={() => setTimeMessage(null)} onChoose={matterId => { addTime(timeMessage, matterId); setTimeMessage(null) }} />}
+      {timeMessage && <MatterTimePicker message={timeMessage} matters={matchingMatters} onClose={() => setTimeMessage(null)} onChoose={matterId => { addTime(timeMessage, matterId); setTimeMessage(null) }} />}
       {selectedMessage && (
         <MessageDetail
           message={selectedMessage}
@@ -434,6 +470,7 @@ export default function EmailDashboard({ userId, onAddTime, matterExtraInfoById 
           onTime={() => addTime(categorized.find(m => emailMessageKey(m) === emailMessageKey(selectedMessage)) || selectedMessage)}
           moving={moving}
           actionError={error}
+          onEditDraft={body => setDrafts(current => ({ ...current, [emailMessageKey(selectedMessage)]: body }))}
         />
       )}
     </div>
@@ -551,7 +588,7 @@ function ByMatterView({ groups, resolutions, onOpen, onToggle, rowActions }) {
         <h3 className="mio-email-matter-name">{group.clientName && <strong>{group.clientName}</strong>}<span>{group.name}</span></h3>
         {group.topics.map(({ topic, items }) => <div key={topic} className="mio-email-topic">
           <h4 className="mio-email-topic-name">{topic} ({items.length})</h4>
-          {items.map(message => <MessageRow {...rowActions} key={`${emailMessageKey(message)}:${topic}`} message={message} resolutions={resolutions} onOpen={onOpen} onToggle={onToggle} onTime={m => rowActions.onTime(m, group.key === '__unassigned__' ? '' : group.key)} />)}
+          {items.map(message => <MessageRow {...rowActions} key={`${emailMessageKey(message)}:${topic}`} message={message} resolutions={resolutions} onOpen={onOpen} onToggle={onToggle} onTime={m => rowActions.onTime(m, group.key.startsWith('__') ? '' : group.key)} />)}
         </div>)}
       </section>)}
     </div>
@@ -586,18 +623,22 @@ function MessageRow({ message, resolutions, onOpen, onToggle, onDraft, onMove, o
     <input type="checkbox" className="mio-email-row-select" aria-label={`Select ${message.subject || '(no subject)'} in ${mailboxLabel(message.accountEmail)}`} checked={selectedKeys?.has(emailMessageKey(message)) || false} disabled={moving} onChange={e => onSelect(message, e.target.checked)} />
     <button className="mio-email-row-main" onClick={() => onOpen(message)}>
       <span className="mio-email-subject">{message.subject || '(no subject)'}</span>
-      <span className="mio-email-meta"><b className="mio-email-mailbox-chip">{mailboxLabel(message.accountEmail)}</b> {message.from} · {messageDate(message.receivedDateTime)}</span>
+      <span className="mio-email-meta">{message.from} · {messageDate(message.receivedDateTime)}</span>
       {message.bodyPreview && <span className="mio-email-preview">{message.bodyPreview}</span>}
+      {message.matches?.length > 0 && <small className="mio-email-match">{message.matches.map(m => `${m.clientName} — ${m.matterName}${m.causeNumber ? ` · ${m.causeNumber}` : ''}`).join(' / ')}</small>}
+      {message.hasReplyDraft && <small className="mio-email-suggestion">Reply drafted — open to review</small>}
       {reason && <small className="mio-email-suggestion">Suggested for Read: {reason}</small>}
     </button>
+    <div className="mio-email-account-column"><small>Account</small><strong>{mailboxLabel(message.accountEmail)}</strong><span>{message.accountEmail}</span></div>
+    <div className="mio-email-folder-column"><small>Folder</small><span>{message.folderName || (message.folderId?.toLowerCase() === 'inbox' ? 'Inbox' : 'Unknown folder')}</span></div>
     <div className="mio-email-row-actions">
       {showCategories && <CategoryBadges message={message} resolutions={resolutions} onToggle={onToggle} />}
-      <div className="mio-email-action-buttons"><button disabled={moving} onClick={() => onMove(message)} title={`Move only this copy to ${message.accountEmail} → Read`}>Move to Read</button><button onClick={() => onTime(message)}>◷ Time</button>{onDraft && <button onClick={() => onDraft(message)}>Draft reply</button>}</div>
+      <div className="mio-email-action-buttons"><button disabled={moving} onClick={() => onMove(message)} title={`Move only this copy to ${message.accountEmail} → Read`}>Move to Read</button><button onClick={() => onTime(message)}>◷ Time</button>{onDraft && <button disabled={moving} onClick={() => onDraft(message)}>Draft reply</button>}</div>
     </div>
   </div>
 }
 
-function MessageDetail({ message, categorizedMessage, resolutions, drafts, onToggle, onDraft, onClose, onMove, onTime, moving, actionError }) {
+function MessageDetail({ message, categorizedMessage, resolutions, drafts, onToggle, onDraft, onClose, onMove, onTime, moving, actionError, onEditDraft }) {
   const panel = useRef(null)
   const doc = useMemo(() => message.body && (message.bodyType?.toLowerCase() === 'html' || /<\/?(?:html|div|p|table|br)\b/i.test(message.body)) ? emailDocument(message.body) : '', [message.body, message.bodyType])
   useEffect(() => {
@@ -620,13 +661,13 @@ function MessageDetail({ message, categorizedMessage, resolutions, drafts, onTog
   return createPortal(<div className="mio-email-detail" onMouseDown={e => { if (e.target === e.currentTarget && !moving) onClose() }}>
     <section className="mio-email-reader" role="dialog" aria-modal="true" aria-label={message.subject || 'Email'} tabIndex={-1} ref={panel}>
       <header className="mio-email-reader-header"><div><span className="mio-email-mailbox-chip">{mailboxLabel(message.accountEmail)} mailbox</span><h2>{message.subject || '(no subject)'}</h2></div><button onClick={onClose}>Close</button></header>
-      <div className="mio-email-reader-meta"><dl><dt>From</dt><dd>{message.from || '—'}</dd><dt>To</dt><dd>{(message.to || []).join(', ') || '—'}</dd>{message.cc?.length > 0 && <><dt>Cc</dt><dd>{message.cc.join(', ')}</dd></>}<dt>Received</dt><dd>{messageDate(message.receivedDateTime)} Central</dd><dt>Mailbox</dt><dd>{message.accountEmail}</dd></dl></div>
+      <div className="mio-email-reader-meta"><dl><dt>From</dt><dd>{message.from || '—'}</dd><dt>To</dt><dd>{(message.to || []).join(', ') || '—'}</dd>{message.cc?.length > 0 && <><dt>Cc</dt><dd>{message.cc.join(', ')}</dd></>}<dt>Received</dt><dd>{messageDate(message.receivedDateTime)} Central</dd><dt>Mailbox</dt><dd>{message.accountEmail}</dd><dt>Folder</dt><dd>{message.folderName || 'Unknown folder'}</dd></dl></div>
       {actionError && <p className="mio-email-error" role="alert">{actionError}</p>}
       <div className="mio-email-reader-tools"><button disabled={moving || message.loadingBody} onClick={onMove}>Move to Read · {mailboxLabel(message.accountEmail)}</button><button onClick={onTime}>◷ Add time</button><button onClick={() => onDraft(categorizedMessage)}>Suggest a reply</button></div>
       <div className="mio-email-reader-categories"><CategoryBadges message={{ ...categorizedMessage, categories: categorizedMessage.categories || [] }} resolutions={resolutions} onToggle={onToggle} /></div>
       <div className="mio-email-reader-content">
         {message.loadingBody ? <p role="status">Loading email…</p> : message.bodyError ? <p role="alert">Could not load the full email: {message.bodyError}</p> : doc ? <><p className="mio-email-note">External images are blocked.</p><iframe title="Email content" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" srcDoc={doc} /></> : <div className="mio-email-plain">{message.body || message.bodyPreview || '(no body)'}</div>}
-        {draft && <section className="mio-email-reply"><h3>Suggested reply</h3><pre>{draft}</pre></section>}
+        {draft && <section className="mio-email-reply"><h3>Suggested reply</h3><textarea aria-label="Edit suggested reply" value={draft} onChange={e => onEditDraft(e.target.value)} /></section>}
       </div>
     </section>
   </div>, document.body)
@@ -637,4 +678,9 @@ function MatterTimePicker({ message, matters, onClose, onChoose }) {
   const matches = new Set((message.matches || []).map(m => m.matterId))
   const choices = [...matters].sort((a, b) => Number(matches.has(String(b.id))) - Number(matches.has(String(a.id))))
   return createPortal(<div className="mio-email-time-picker"><section role="dialog" aria-modal="true" aria-label="Choose matter for time"><h3>Add time for this email</h3><p>Choose the matter. The time form will start at 0.1 hours with “Respond to matter email”; both are editable.</p><label>Matter<select value={matterId} onChange={e => setMatterId(e.target.value)}><option value="">Choose a matter…</option>{choices.map(m => <option key={m.id} value={m.id}>{clientNameFor(m)} — {matterDisplayName(m)}</option>)}</select></label><button disabled={!matterId} onClick={() => onChoose(matterId)}>Continue to time entry</button><button onClick={onClose}>Cancel</button></section></div>, document.body)
+}
+
+function ReadFolderChoice({ account, choices, onSave }) {
+  const [folderId, setFolderId] = useState('')
+  return <section className="mio-email-read-destination" aria-label={`Choose Read folder for ${mailboxLabel(account)}`}><h3>Choose the Read folder for {mailboxLabel(account)}</h3><p>Several folders share this name. Choose the destination by its path; the failed emails remain selected.</p><select aria-label={`Read folder for ${mailboxLabel(account)}`} value={folderId} onChange={e => setFolderId(e.target.value)}><option value="">Choose a Read folder…</option>{choices.map(f => <option key={f.id} value={f.id}>{f.path}</option>)}</select><button disabled={!folderId} onClick={() => onSave(choices.find(f => f.id === folderId))}>Save Read destination</button></section>
 }

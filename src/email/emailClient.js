@@ -20,12 +20,12 @@ async function request(action, { method = 'GET', body, params } = {}) {
     body: body ? JSON.stringify(body) : undefined,
   })
   const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw Object.assign(new Error(data.error || `Email dashboard request failed (${res.status}).`), { statusCode: res.status })
+  if (!res.ok) throw Object.assign(new Error(data.error || `Email dashboard request failed (${res.status}).`), { statusCode: res.status, code: data.code, folders: data.folders, accountEmail: data.accountEmail })
   return data
 }
 
 export const emailClient = {
-  moveToRead: (id, accountEmail) => request('move_to_read', { method: 'POST', body: { id, accountEmail } }),
+  moveToRead: (id, accountEmail, destinationId) => request('move_to_read', { method: 'POST', body: { id, accountEmail, destinationId } }),
   browseFolders: (accountEmail, parentId = '') => request('browse_folders', { params: { accountEmail, parentId } }),
   browseMessages: (accountEmail, folderId, nextPage = '') => request('browse_messages', { params: { accountEmail, folderId, nextPage } }),
   reviewRead: messages => request('review_read', { method: 'POST', body: { messages } }),

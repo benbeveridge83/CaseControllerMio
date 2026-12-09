@@ -64,7 +64,7 @@ function serverSupabase(env = process.env) {
   return createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } })
 }
 
-function normalizeMessage(raw, accountEmail, folderId) {
+function normalizeMessage(raw, accountEmail, folderId, includeBody = true, folderName = '') {
   return {
     id: String(raw.id || ''),
     subject: String(raw.subject || ''),
@@ -75,10 +75,12 @@ function normalizeMessage(raw, accountEmail, folderId) {
     receivedDateTime: String(raw.receivedDateTime || ''),
     hasAttachments: Boolean(raw.hasAttachments),
     isRead: Boolean(raw.isRead),
-    folderId: String(folderId || ''),
+    folderId: String(raw.parentFolderId || folderId || ''),
+    folderName: folderName || ({ inbox: 'Inbox', sentitems: 'Sent Items', drafts: 'Drafts', deleteditems: 'Deleted Items', junkemail: 'Junk Email' }[String(folderId || '').toLowerCase()] || ''),
+    matchingText: String(raw.body?.content || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/gi, ' ').slice(0, 20000),
     accountEmail: String(accountEmail || '').trim().toLowerCase(),
     bodyPreview: String(raw.bodyPreview || ''),
-    body: String(raw.body?.content || ''),
+    body: includeBody ? String(raw.body?.content || '') : '',
     bodyType: String(raw.body?.contentType || ''),
     conversationId: String(raw.conversationId || ''),
     isDraft: Boolean(raw.isDraft),
@@ -121,7 +123,7 @@ export default async function handler(req, res) {
       default: return res.status(400).json({ ok: false, error: 'Unknown action.' })
     }
   } catch (error) {
-    return res.status(error.statusCode || 500).json({ ok: false, error: error.message || 'Email dashboard request failed.' })
+    return res.status(error.statusCode || 500).json({ ok: false, error: error.message || 'Email dashboard request failed.', code: error.code, accountEmail: error.accountEmail, folders: error.folders })
   }
 }
 
@@ -208,8 +210,10 @@ async function messages(req, res, user) {
         warnings.push({ accountEmail, error: [401, 403].includes(Number(err.statusCode)) ? 'Outlook access is unavailable. Connect or reconnect this mailbox in Mailbox settings.' : 'Could not load the selected Outlook folder. Check Mailbox settings and refresh.' })
         continue
       }
+      let folderName = settingsRows.find(row => row.account_email === accountEmail && row.folder_id === folderId)?.folder_name || (folderId.toLowerCase() === 'inbox' ? 'Inbox' : '')
+      if (!folderName) { try { folderName = (await graphMail.getMailFolder({ accessToken: connection.token.accessToken, accountEmail, folderId })).data.displayName || '' } catch {} }
       for (const raw of page.data.value || []) {
-        const msg = normalizeMessage(raw, accountEmail, folderId)
+        const msg = normalizeMessage(raw, accountEmail, folderId, false, folderName)
         const key=`${accountEmail}::${msg.id}`
         if (!msg.id || seen.has(key)) continue
         seen.add(key)
@@ -363,7 +367,9 @@ async function moveToRead(req, res, user) {
   const scopes = new Set((connection.token.scopes || []).map(s => s.toLowerCase()))
   if (!scopes.has('mail.readwrite') && !scopes.has('mail.readwrite.shared')) return res.status(409).json({ error: 'Moving email needs Outlook write permission. Reconnect in Mailbox settings, then try again.' })
   try {
-    const result = await moveMessageToRead({ accessToken: connection.token.accessToken, accountEmail, messageId: id })
+    const preferredFolderId = String(req.body?.destinationId || '')
+    if (preferredFolderId.length > 2048) return res.status(400).json({ error: 'Invalid Read folder.' })
+    const result = await moveMessageToRead({ accessToken: connection.token.accessToken, accountEmail, messageId: id, preferredFolderId })
     return res.status(200).json({ ok: true, id, accountEmail, destination: result.destination })
   } catch (err) {
     if ([401,403].includes(Number(err.statusCode))) return res.status(409).json({ error: `Reconnect ${accountEmail} with mail write access in Mailbox settings. Shared mailboxes also require Microsoft 365 permission.` })
@@ -381,7 +387,8 @@ async function folderBrowser(req, res, user, includeMessages) {
   const options = { accessToken: connection.token.accessToken, accountEmail }
   if (includeMessages) {
     const page = await browseFolderPage({ ...options, folderId, nextPage })
-    return res.status(200).json({ ok: true, messages: page.items.map(raw => normalizeMessage(raw, accountEmail, folderId)), nextPage: page.nextPage })
+    const folderMeta = await graphMail.getMailFolder({ ...options, folderId })
+    return res.status(200).json({ ok: true, messages: page.items.map(raw => normalizeMessage(raw, accountEmail, folderId, false, folderMeta.data.displayName)), nextPage: page.nextPage })
   }
   const items = await browseFolders({ ...options, parentId })
   return res.status(200).json({ ok: true, folders: items.map(f => ({ id: f.id, name: f.displayName, childFolderCount: f.childFolderCount || 0, totalItemCount: f.totalItemCount || 0 })) })

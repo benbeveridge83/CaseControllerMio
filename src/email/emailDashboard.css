@@ -101,3 +101,13 @@
 .mio-email-folder-content{min-width:0}.mio-email-folder-content>header{display:flex;justify-content:space-between;gap:12px;align-items:center}.mio-email-folder-content h3{margin:0}.mio-email-folder-content header p{font-size:12px;color:#62737c}
 .mio-email-read-review{padding:12px;background:#f1f7fb;border:1px solid #d3e2eb;border-radius:8px;margin:8px 0 16px}.mio-email-read-review p{margin:8px 0 0}
 @media(max-width:800px){.mio-email-folder-browser{grid-template-columns:1fr}.mio-email-folder-sidebar{position:static;max-height:280px}}
+
+/* Aligned source columns across every email list. */
+.mio-email-row{display:grid;grid-template-columns:20px minmax(220px,1fr) 180px 140px;grid-template-areas:"select main account folder" ". actions actions actions";gap:12px}
+.mio-email-row-select{grid-area:select}.mio-email-row-main{grid-area:main}.mio-email-row-actions{grid-area:actions;flex-direction:row;align-items:center;justify-content:flex-end;flex-wrap:wrap}
+.mio-email-account-column{grid-area:account}.mio-email-folder-column{grid-area:folder}.mio-email-account-column,.mio-email-folder-column{display:flex;flex-direction:column;gap:4px;text-align:left;font-size:12px;overflow-wrap:anywhere;align-self:start}
+.mio-email-account-column small,.mio-email-folder-column small{text-transform:uppercase;letter-spacing:.04em;color:#637780;font-size:10px;font-weight:700}
+.mio-email-account-column strong{color:#17675e}.mio-email-match{color:#41667e}.mio-email-read-destination{padding:16px;background:#fff7df;border:1px solid #dbc377;border-radius:8px;margin:12px 0}.mio-email-read-destination h3{margin:0 0 8px}.mio-email-read-destination select{max-width:100%;min-width:240px;padding:8px;margin-right:10px}
+.mio-email-reply textarea{width:100%;box-sizing:border-box;min-height:180px;padding:14px;border:1px solid #b9cbd6;border-radius:6px;font:15px/1.6 system-ui;resize:vertical}
+@media(min-width:1450px){.mio-email-row{grid-template-columns:20px minmax(260px,1fr) 190px 140px 280px;grid-template-areas:"select main account folder actions"}.mio-email-row-actions{flex-direction:column;align-items:flex-end}}
+@media(max-width:850px){.mio-email-row{grid-template-columns:20px minmax(0,1fr) minmax(0,1fr);grid-template-areas:"select main main" ". account folder" ". actions actions"}.mio-email-row-main{min-width:0}.mio-email-row-actions{width:auto;align-items:flex-start;justify-content:flex-start}}
