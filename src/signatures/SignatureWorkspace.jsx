@@ -127,7 +127,10 @@ export default function SignatureWorkspace({ matter, matters = [], partiesByMatt
             {item.signed_at && <small>Signed {dateLabel(item.signed_at)} · Notification {statusLabels[item.notification_state]}</small>}
           </div>
           <div className="mio-sign-actions">
-            {['signed', 'preparing_pdf'].includes(item.status) && <button type="button" disabled={working} onClick={() => work('download', item)}>Download signed PDF</button>}
+            {['signed', 'preparing_pdf'].includes(item.status)
+              ? <button type="button" disabled={working} onClick={() => work('download', item)}>Download signed PDF</button>
+              : item.status !== 'voided' && item.signers?.some(signer => signer.signed_at) &&
+                <button type="button" disabled={working} onClick={() => work('download', item)}>Download partially signed PDF</button>}
             {item.status === 'signed' && ['pending', 'failed', 'unconfirmed'].includes(item.notification_state) &&
               <button type="button" disabled={working} onClick={() => work('retry_notification', item)}>Retry notification</button>}
             {!item.signers && item.status === 'unsent' && canRetry(item) &&
