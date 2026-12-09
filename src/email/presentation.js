@@ -12,7 +12,7 @@ export function emailTimeContext(message, matterId = '') {
   return { entry_type: 'time', matter_id: matterId || (matches.length === 1 ? matches[0].matterId : ''), billing_time: 0.1, description: 'Respond to matter email' }
 }
 export function readSuggestion(message, resolutions = {}) {
-  if (message.hasReplyDraft || needsAction(message)) return ''
+  if (message.settingAlert || message.hasReplyDraft || needsAction(message)) return ''
   const states = (message.categories || []).map(c => resolutions[`${message.id}::${c}`])
   if (states.length && states.every(s => s?.resolved === true || s === true)) return 'All email categories are resolved.'
   if (message.readReview) return message.readReview.reason || ''

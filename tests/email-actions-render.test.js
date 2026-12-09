@@ -211,6 +211,30 @@ test('email reader, matter navigation, time defaults and partial bulk moves pres
     await act(async () => globalThis.__emailReplyProps.onSubmitted({ draftKey: 'ai-combined-reply' }))
     assert.deepEqual(moved.at(-1), ['ai-post-reply', ben])
     assert.equal(JSON.parse(localStorage.getItem('mio-email-billing-review-v1:u1') || '[]').length, beforeAI + 1)
+    messages.push({ id: 'hearing-review', accountEmail: ben, subject: 'Notice of Hearing', from: 'court@example.test', receivedDateTime: '2026-12-09T12:00:00Z', bodyPreview: 'The hearing is set for January 19, 2027 at 9 AM.' })
+    messages.push({ id: 'proposed-hearing', accountEmail: service, subject: 'Proposed entry hearing', from: 'court@example.test', bodyPreview: 'Available hearing date is February 2 at 10 AM. Would that work?' })
+    await act(async () => button('Refresh emails').click())
+    assert.ok(document.querySelector('.mio-email-settings-banner'))
+    assert.equal(button('Hearing & setting alerts').textContent, 'Hearing & setting alerts (2)')
+    await act(async () => { const filter = document.querySelector('[aria-label="Filter mailbox"]'); filter.value = ben; filter.dispatchEvent(new Event('change', { bubbles: true })) })
+    await act(async () => button('Review hearing & setting alerts').click())
+    assert.equal(document.querySelector('[aria-label="Filter mailbox"]').value, '')
+    assert.equal(document.querySelectorAll('.mio-email-setting-flagged').length, 2)
+    assert.match(document.querySelector('.mio-email-setting-stamp').textContent, /January 19, 2027/)
+    const hearingRow = [...document.querySelectorAll('.mio-email-row')].find(row => row.textContent.includes('Notice of Hearing'))
+    await act(async () => button('Mark setting reviewed', hearingRow).click())
+    assert.equal(button('Hearing & setting alerts').textContent, 'Hearing & setting alerts (1)')
+    assert.ok(JSON.parse(localStorage.getItem('mio-email-setting-reviews-v1:u1') || '{}')[`${ben}::hearing-review`])
+    await act(async () => document.querySelector('.mio-email-setting-help input').click())
+    assert.equal(button('Hearing & setting alerts').textContent, 'Hearing & setting alerts (2)')
+    const reviewedRow = [...document.querySelectorAll('.mio-email-row')].find(row => row.textContent.includes('Notice of Hearing'))
+    assert.match(reviewedRow.textContent, /Setting alert reviewed/)
+    await act(async () => button('Reopen setting alert', reviewedRow).click())
+    assert.equal(document.querySelectorAll('.mio-email-setting-flagged').length, 2)
+    messages.find(message => message.id === 'hearing-review').bodyPreview = 'The hearing is set for January 20, 2027 at 9 AM.'
+    await act(async () => button('Refresh emails').click())
+    assert.match(document.querySelector('.mio-email-setting-stamp').textContent, /January 20, 2027/)
+
 
 
 
