@@ -50,6 +50,10 @@ test('email reader, matter navigation, time defaults and partial bulk moves pres
     await act(async () => button('Reply').click())
     assert.equal(JSON.parse(localStorage.getItem('mio-email-billing-review-v1:u1') || '[]').length, 0, 'Opening a reply does not propose billing')
     await act(async () => globalThis.__emailReplyProps.onSubmitted({ draftKey: 'accepted-reply-test' }))
+    assert.ok(document.querySelector('[aria-label="Move original email after replying"]'))
+    assert.equal(moved.length, 0, 'A normal reply waits for the move choice')
+    await act(async () => button('Keep in current folder').click())
+    assert.equal(document.querySelector('[aria-label="Move original email after replying"]'), null)
     const replyBilling = JSON.parse(localStorage.getItem('mio-email-billing-review-v1:u1') || '[]')
     assert.equal(replyBilling.length, 1); assert.equal(replyBilling[0].action, 'reply'); assert.equal(replyBilling[0].matter_id, 'm1')
     await act(async () => button('New email').click())
@@ -172,6 +176,43 @@ test('email reader, matter navigation, time defaults and partial bulk moves pres
     await act(async () => button('Voicemails').click())
     assert.equal(document.querySelectorAll('.mio-email-row').length, 1)
     assert.match(document.querySelector('.mio-email-row').textContent, /PBX Voicemail/)
+    messages.push({ id: 'post-reply', accountEmail: service, folderName: 'Inbox', subject: 'Combined reply action', from: 'client@example.test' })
+    await act(async () => button('Refresh emails').click())
+    await act(async () => button('By Matter').click())
+    const combinedRow = [...document.querySelectorAll('.mio-email-row')].find(row => row.textContent.includes('Combined reply action'))
+    assert.ok(combinedRow)
+    let attempts = 0
+    emailClient.moveToRead = async (id, accountEmail, destinationId) => { moved.push([id, accountEmail]); destinations.push(destinationId); if (++attempts === 1) throw new Error('Temporary move failure') }
+    const before = JSON.parse(localStorage.getItem('mio-email-billing-review-v1:u1') || '[]').length
+    const movedBefore = moved.length
+    await act(async () => button('Reply and move to Read', combinedRow).click())
+    assert.equal(globalThis.__emailReplyProps.moveAfterSend, true)
+    assert.equal(globalThis.__emailReplyProps.suggestReply, false)
+    assert.equal(globalThis.__emailReplyProps.initialText, '')
+    assert.equal(moved.length, movedBefore, 'Reply selection or a cancelled/failed send cannot move the original')
+    await act(async () => globalThis.__emailReplyProps.onSubmitted({ draftKey: 'combined-reply' }))
+    assert.deepEqual(moved.at(-1), ['post-reply', service])
+    assert.ok(document.querySelector('[aria-label="Move original email after replying"]'))
+    assert.match(document.querySelector('.mio-email-post-reply [role=alert]').textContent, /Temporary move failure/)
+    await act(async () => button('Move original to Read').click())
+    assert.equal(attempts, 2)
+    assert.equal(document.querySelector('[aria-label="Move original email after replying"]'), null)
+    const after = JSON.parse(localStorage.getItem('mio-email-billing-review-v1:u1') || '[]')
+    assert.equal(after.length, before + 1, 'Reply plus movement, including retry, is exactly one proposal')
+    assert.equal(after.at(-1).action, 'reply'); assert.equal(after.at(-1).minutes, 6)
+    messages.push({ id: 'ai-post-reply', accountEmail: ben, folderName: 'Inbox', subject: 'AI combined reply action', from: 'client@example.test' })
+    await act(async () => button('Refresh emails').click())
+    const aiRow = [...document.querySelectorAll('.mio-email-row')].find(row => row.textContent.includes('AI combined reply action'))
+    assert.ok(aiRow)
+    const beforeAI = JSON.parse(localStorage.getItem('mio-email-billing-review-v1:u1') || '[]').length
+    await act(async () => button('Draft reply and move to Read', aiRow).click())
+    assert.equal(globalThis.__emailReplyProps.suggestReply, true)
+    assert.equal(globalThis.__emailReplyProps.moveAfterSend, true)
+    await act(async () => globalThis.__emailReplyProps.onSubmitted({ draftKey: 'ai-combined-reply' }))
+    assert.deepEqual(moved.at(-1), ['ai-post-reply', ben])
+    assert.equal(JSON.parse(localStorage.getItem('mio-email-billing-review-v1:u1') || '[]').length, beforeAI + 1)
+
+
 
 
 

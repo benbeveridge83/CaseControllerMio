@@ -50,7 +50,8 @@ export default function EmailDashboard({ userId, onAddTime, onApproveBilling, bi
   const [newEmailAccount, setNewEmailAccount] = useState(DEFAULT_MAILBOXES[0])
   const [responseIndex, setResponseIndex] = useState({})
   const [responseRevision, setResponseRevision] = useState(0)
-  function openReply(message, replyAll = false) { ++openRef.current; setSelectedMessage(null); setComposing({ message, replyAll }) }
+  const [postReplyMove, setPostReplyMove] = useState(null)
+  function openReply(message, replyAll = false, moveAfterSend = false, suggestReply = false) { ++openRef.current; setSelectedMessage(null); setComposing({ message, replyAll, moveAfterSend, suggestReply }) }
   const [filters, setFilters] = useState({ matter: '', client: '', counsel: '', mailbox: '' })
   const [loading, setLoading] = useState(true)
   const [classifying, setClassifying] = useState(false)
@@ -92,8 +93,8 @@ export default function EmailDashboard({ userId, onAddTime, onApproveBilling, bi
   function toggleSelected(message, checked) {
     setSelectedKeys(current => { const next = new Set(current); checked ? next.add(emailMessageKey(message)) : next.delete(emailMessageKey(message)); return next })
   }
-  async function moveMessages(items) {
-    if (moveLock.current || draftLock.current) return
+  async function moveMessages(items, { bill = true } = {}) {
+    if (moveLock.current || draftLock.current) return { blocked: true }
     moveLock.current = true; setMoving(true); setError(''); setNotice('')
     const unique = [...new Map(items.map(m => [emailMessageKey(m), m])).values()]
     const moved = new Set(), failures = []
@@ -115,7 +116,35 @@ export default function EmailDashboard({ userId, onAddTime, onApproveBilling, bi
     setNotice(`${moved.size} email${moved.size === 1 ? '' : 's'} moved to Read in their source mailbox${moved.size === 1 ? '' : 'es'}.${failures.length ? ` ${failures.length} could not be moved; failed selections are kept.` : ''}`)
     if (failures.length) setError(failures.join(' • '))
     moveLock.current = false; setMoving(false)
-    queueEmailBilling(unique.filter(message => moved.has(emailMessageKey(message))), 'move')
+    if (bill) queueEmailBilling(unique.filter(message => moved.has(emailMessageKey(message))), 'move')
+    return { moved, failures }
+  }
+  async function moveRepliedOriginal(message) {
+    const result = await moveMessages([message], { bill: false })
+    if (result?.moved?.has(emailMessageKey(message))) {
+      setPostReplyMove(null); setShowBillingReview(true)
+    }
+  }
+  function finishReplyWithoutMove() { setPostReplyMove(null); setShowBillingReview(true) }
+  function handleReplySubmitted(result) {
+    const composition = composing
+    if (!composition) return
+    const message = composition.message
+    const sentMessage = message.composeNew ? {
+      ...message, id: result?.draftKey || message.id, subject: result?.subject || '', bodyPreview: result?.bodyText || '',
+      from: message.accountEmail, to: result?.to || [], cc: result?.cc || [],
+      matches: matchMessageToMatters({ subject: result?.subject || '', body: result?.bodyText || '', from: message.accountEmail, to: result?.to || [], cc: result?.cc || [] }, matchingMatters, matterIndex),
+    } : message
+    queueEmailBilling([sentMessage], message.composeNew ? 'new' : 'reply', result?.draftKey || '')
+    setTimeout(() => setResponseRevision(value => value + 1), 2000)
+    const key = emailMessageKey(message)
+    setDrafts(current => { const next = { ...current }; delete next[key]; return next })
+    setComposing(null)
+    setNotice(`Email submitted to Outlook from ${message.accountEmail}. Check Sent Items for its status.`)
+    if (!message.composeNew && !/(?:^|[\/])\s*read\s*$/i.test(message.folderName || '')) {
+      setShowBillingReview(false); setPostReplyMove(message)
+      if (composition.moveAfterSend) void moveRepliedOriginal(message)
+    }
   }
   function addTime(message, matterId = '') {
     const context = emailTimeContext(message, matterId)
@@ -499,8 +528,9 @@ export default function EmailDashboard({ userId, onAddTime, onApproveBilling, bi
         </>
       )}
 
-      {composing && <ReplyComposer key={`${composing.message.accountEmail}:${composing.message.id}`} contacts={composeContacts} composeNew={!!composing.message.composeNew} userId={userId} message={composing.message} replyAll={composing.replyAll} initialText={drafts[emailMessageKey(composing.message)] || ''} onConnect={connect} onClose={() => setComposing(null)} onSubmitted={result => { const sentMessage = composing.message.composeNew ? { ...composing.message, id: result?.draftKey || composing.message.id, subject: result?.subject || '', bodyPreview: result?.bodyText || '', from: composing.message.accountEmail, to: result?.to || [], cc: result?.cc || [], matches: matchMessageToMatters({ subject: result?.subject || '', body: result?.bodyText || '', from: composing.message.accountEmail, to: result?.to || [], cc: result?.cc || [] }, matchingMatters, matterIndex) } : composing.message; queueEmailBilling([sentMessage], composing.message.composeNew ? 'new' : 'reply', result?.draftKey || ''); setTimeout(() => setResponseRevision(value => value + 1), 2000); const key = emailMessageKey(composing.message); setDrafts(current => { const next = { ...current }; delete next[key]; return next }); setComposing(null); setNotice(`Email submitted to Outlook from ${composing.message.accountEmail}. Check Sent Items for its status.`) }} />}
-      {showBillingReview && <EmailBillingReview rows={billingRows} matters={matchingMatters} onChange={setBillingRows} onApprove={onApproveBilling} defaultsFor={billingDefaultsFor} onClose={() => setShowBillingReview(false)} />}
+      {composing && <ReplyComposer key={`${composing.message.accountEmail}:${composing.message.id}`} suggestReply={!!composing.suggestReply} moveAfterSend={!!composing.moveAfterSend} contacts={composeContacts} composeNew={!!composing.message.composeNew} userId={userId} message={composing.message} replyAll={composing.replyAll} initialText={composing.moveAfterSend && !composing.suggestReply ? '' : drafts[emailMessageKey(composing.message)] || ''} onConnect={connect} onClose={() => setComposing(null)} onSubmitted={handleReplySubmitted} />}
+      {postReplyMove && <PostReplyMove message={postReplyMove} moving={moving} error={error} choices={readFolderChoices[postReplyMove.accountEmail] || []} onSaveFolder={folder => saveReadDestination(postReplyMove.accountEmail, folder)} onMove={() => moveRepliedOriginal(postReplyMove)} onKeep={finishReplyWithoutMove} />}
+      {showBillingReview && !postReplyMove && <EmailBillingReview rows={billingRows} matters={matchingMatters} onChange={setBillingRows} onApprove={onApproveBilling} defaultsFor={billingDefaultsFor} onClose={() => setShowBillingReview(false)} />}
       {timeMessage && <MatterTimePicker message={timeMessage} matters={matchingMatters} onClose={() => setTimeMessage(null)} onChoose={matterId => { addTime(timeMessage, matterId); setTimeMessage(null) }} />}
       {selectedMessage && (
         <MessageDetail
@@ -679,7 +709,7 @@ function MessageRow({ onReply, message, resolutions, onOpen, onToggle, onDraft, 
     <div className="mio-email-folder-column"><small>Folder</small><span>{message.folderName || (message.folderId?.toLowerCase() === 'inbox' ? 'Inbox' : 'Unknown folder')}</span></div>
     <div className="mio-email-row-actions">
       {showCategories && <CategoryBadges message={message} resolutions={resolutions} onToggle={onToggle} />}
-      <div className="mio-email-action-buttons"><button disabled={moving} onClick={() => onReply(message)}>Reply</button><button disabled={moving} onClick={() => onMove(message)} title={`Move only this copy to ${message.accountEmail} → Read`}>Move to Read</button><button onClick={() => onTime(message)}>◷ Time</button>{onDraft && <button disabled={moving} onClick={() => onDraft(message)}>Draft reply</button>}</div>
+      <div className="mio-email-action-buttons"><button disabled={moving} onClick={() => onReply(message)}>Reply</button><button disabled={moving} onClick={() => onReply(message, false, true)}>Reply and move to Read</button><button disabled={moving} onClick={() => onReply(message, false, true, true)}>Draft reply and move to Read</button><button disabled={moving} onClick={() => onMove(message)} title={`Move only this copy to ${message.accountEmail} → Read`}>Move to Read</button><button onClick={() => onTime(message)}>◷ Time</button>{onDraft && <button disabled={moving} onClick={() => onDraft(message)}>Draft reply</button>}</div>
     </div>
   </div>
 }
@@ -709,7 +739,7 @@ function MessageDetail({ onReply, message, categorizedMessage, resolutions, draf
       <header className="mio-email-reader-header"><div><span className="mio-email-mailbox-chip">{mailboxLabel(message.accountEmail)} mailbox</span><h2>{message.subject || '(no subject)'}</h2></div><button onClick={onClose}>Close</button></header>
       <div className="mio-email-reader-meta"><dl><dt>From</dt><dd>{message.from || '—'}</dd><dt>To</dt><dd>{(message.to || []).join(', ') || '—'}</dd>{message.cc?.length > 0 && <><dt>Cc</dt><dd>{message.cc.join(', ')}</dd></>}<dt>Received</dt><dd>{messageDate(message.receivedDateTime)} Central</dd><dt>Mailbox</dt><dd>{message.accountEmail}</dd><dt>Folder</dt><dd>{message.folderName || 'Unknown folder'}</dd></dl></div>
       {actionError && <p className="mio-email-error" role="alert">{actionError}</p>}
-      <div className="mio-email-reader-tools"><button disabled={message.loadingBody} onClick={() => onReply(message)}>Reply</button><button disabled={message.loadingBody} onClick={() => onReply(message, true)}>Reply all</button><button disabled={moving || message.loadingBody} onClick={onMove}>Move to Read · {mailboxLabel(message.accountEmail)}</button><button onClick={onTime}>◷ Add time</button><button onClick={() => onDraft(categorizedMessage)}>Suggest a reply</button></div>
+      <div className="mio-email-reader-tools"><button disabled={message.loadingBody} onClick={() => onReply(message)}>Reply</button><button disabled={moving || message.loadingBody} onClick={() => onReply(message, false, true)}>Reply and move to Read</button><button disabled={moving || message.loadingBody} onClick={() => onReply(message, false, true, true)}>Draft reply and move to Read</button><button disabled={message.loadingBody} onClick={() => onReply(message, true)}>Reply all</button><button disabled={moving || message.loadingBody} onClick={() => onReply(message, true, true)}>Reply all and move to Read</button><button disabled={moving || message.loadingBody} onClick={onMove}>Move to Read · {mailboxLabel(message.accountEmail)}</button><button onClick={onTime}>◷ Add time</button><button onClick={() => onDraft(categorizedMessage)}>Suggest a reply</button></div>
       <div className="mio-email-reader-categories"><CategoryBadges message={{ ...categorizedMessage, categories: categorizedMessage.categories || [] }} resolutions={resolutions} onToggle={onToggle} /></div>
       <div className="mio-email-reader-content">
         {message.loadingBody ? <p role="status">Loading email…</p> : message.bodyError ? <p role="alert">Could not load the full email: {message.bodyError}</p> : doc ? <><p className="mio-email-note">External images are blocked.</p><iframe title="Email content" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" srcDoc={doc} /></> : <div className="mio-email-plain">{message.body || message.bodyPreview || '(no body)'}</div>}
@@ -739,4 +769,22 @@ function SystemEmailView({ items, rowActions, resolutions, onOpen, onToggle }) {
     const emails = items.filter(m => systemEmailSection(m) === section.key)
     return <section id={`email-system-${section.key}`} key={section.key} className="mio-email-system-section"><h3>{section.title} ({emails.length})</h3>{!emails.length && <p>No {section.title === 'E-file' ? 'e-filing notices' : 'research alerts'} in the selected dashboard folders.</p>}{emails.map(message => <MessageRow {...rowActions} key={emailMessageKey(message)} message={message} resolutions={resolutions} onOpen={onOpen} onToggle={onToggle} />)}</section>
   })}</div></div>
+}
+
+function PostReplyMove({ message, moving, error, choices, onSaveFolder, onMove, onKeep }) {
+  const panel = useRef(null)
+  useEffect(() => {
+    const previous = document.activeElement, overflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'; panel.current?.focus()
+    function trap(event) {
+      if (event.key !== 'Tab') return
+      const controls = [...panel.current.querySelectorAll('button:not(:disabled),select:not(:disabled)')]
+      if (!controls.length) { event.preventDefault(); return }
+      if (event.shiftKey && (document.activeElement === controls[0] || document.activeElement === panel.current)) { event.preventDefault(); controls.at(-1).focus() }
+      else if (!event.shiftKey && document.activeElement === controls.at(-1)) { event.preventDefault(); controls[0].focus() }
+    }
+    const node = panel.current; node.addEventListener('keydown', trap)
+    return () => { node.removeEventListener('keydown', trap); document.body.style.overflow = overflow; previous?.focus?.() }
+  }, [])
+  return createPortal(<div className="mio-email-post-reply"><section ref={panel} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Move original email after replying"><h2>Move the original email to Read?</h2><p>Your reply was submitted to Outlook. Move <strong>{message.subject || '(no subject)'}</strong> to Read in <strong>{message.accountEmail}</strong>?</p><p className="mio-email-note">Replying and moving together use one six-minute billing-review entry.</p>{moving && <p role="status">Moving the original email…</p>}{error && <p className="mio-email-error" role="alert">{error}</p>}{choices.length > 0 && <ReadFolderChoice account={message.accountEmail} choices={choices} onSave={onSaveFolder} />}<div><button disabled={moving || choices.length > 0} onClick={onMove}>Move original to Read</button><button disabled={moving} onClick={onKeep}>Keep in current folder</button></div></section></div>, document.body)
 }

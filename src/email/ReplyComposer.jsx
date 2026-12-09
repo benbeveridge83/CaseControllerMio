@@ -11,8 +11,8 @@ async function base64(blob) {
   for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192))
   return btoa(binary)
 }
-export default function ReplyComposer({ composeNew = false, contacts = [], userId, message, replyAll, initialText, onConnect, onClose, onSubmitted }) {
-  const storageKey = `mio-outlook-compose-v1:${userId}:${message.accountEmail}:${message.id}:${replyAll}`
+export default function ReplyComposer({ suggestReply = false, moveAfterSend = false, composeNew = false, contacts = [], userId, message, replyAll, initialText, onConnect, onClose, onSubmitted }) {
+  const storageKey = `mio-outlook-compose-v1:${userId}:${message.accountEmail}:${message.id}:${replyAll}${moveAfterSend ? suggestReply ? ':ai-move' : ':manual-move' : ''}`
   const [snapshot] = useState(() => { try { return JSON.parse(sessionStorage.getItem(storageKey) || 'null') } catch { return null } })
   const draftKey = useRef(snapshot?.draftKey || crypto.randomUUID())
   const sendKey = useRef(crypto.randomUUID())
@@ -36,7 +36,7 @@ export default function ReplyComposer({ composeNew = false, contacts = [], userI
   useEffect(() => {
     if (!preparePromise.current) preparePromise.current = api('prepare', { accountEmail: message.accountEmail, sourceId: message.id, replyAll, composeNew })
     let active = true
-    preparePromise.current.then(data => {
+    preparePromise.current.then(async data => {
       if (!active) return
       setDraft(data)
       if (data.pendingUploads?.length) setPending(data.pendingUploads[0])
@@ -44,6 +44,13 @@ export default function ReplyComposer({ composeNew = false, contacts = [], userI
       if (!snapshot && !initialText && data.replyHtml) setHtml(data.replyHtml)
       setReconnect(!data.canSend)
       if (data.error) setError(data.error)
+      if (suggestReply && !snapshot && !initialText && !terminal(data.state)) {
+        setBusy('Preparing a suggested reply…')
+        const { message: full } = await emailClient.message(message.id, message.accountEmail)
+        const result = await emailClient.draft({ ...message, ...full }, message.matches?.length === 1 ? message.matches[0].matterName : '')
+        if (!String(result.body || '').trim()) throw new Error('The suggested reply was empty. You can write your reply or try again.')
+        if (active) { setHtml(plainReplyHtml(result.body)); setNotice('Suggested reply ready. Review and edit it before sending. The original moves only after Send.') }
+      }
     }).catch(err => { if (active) { setError(err.message); setReconnect(err.code === 'EMAIL_RECONNECT_REQUIRED') } }).finally(() => { if (active) setBusy('') })
     return () => { active = false }
   }, [])
@@ -141,7 +148,7 @@ export default function ReplyComposer({ composeNew = false, contacts = [], userI
   }
   const field = (key, title) => <label className="mio-compose-field"><span>{title}</span><input aria-label={title} value={fields[key]} disabled={locked} placeholder={key === 'subject' ? 'Subject' : 'Separate addresses with semicolons'} onChange={event => setFields(current => ({ ...current, [key]: event.target.value }))} /></label>
   return createPortal(<div className="mio-compose-backdrop"><section ref={panel} tabIndex={-1} role="dialog" aria-modal="true" aria-label={composeNew ? 'New email composer' : replyAll ? 'Reply all composer' : 'Reply composer'} className="mio-compose">
-    <header className="mio-compose-header"><div><h2>{composeNew ? 'New email' : replyAll ? 'Reply all' : 'Reply'}</h2><span>From: {message.accountEmail}</span></div><button disabled={!!busy} onClick={() => terminal(draft?.state) || !draft ? onClose() : run('Saving draft…', async () => { await save(); onClose() })}>Close</button></header>
+    <header className="mio-compose-header"><div><h2>{composeNew ? 'New email' : replyAll ? 'Reply all' : 'Reply'}{moveAfterSend && ' · move original to Read after sending'}</h2><span>From: {message.accountEmail}</span></div><button disabled={!!busy} onClick={() => terminal(draft?.state) || !draft ? onClose() : run('Saving draft…', async () => { await save(); onClose() })}>Close</button></header>
     <div className="mio-compose-scroll">
       {error && <div className="mio-email-error" role="alert">{error} <button disabled={!!busy} onClick={onClose}>Keep local changes and close</button></div>}
       {notice && <p className="mio-email-notice" role="status">{notice}</p>}
@@ -164,6 +171,6 @@ export default function ReplyComposer({ composeNew = false, contacts = [], userI
         {draft?.quoteHtml && <details className="mio-compose-quote"><summary>Original conversation</summary><iframe title="Original conversation" sandbox="" srcDoc={emailDocument(draft.quoteHtml)} /></details>}
       </>}
     </div>
-    <footer className="mio-compose-footer"><button className="mio-compose-send" disabled={locked || !draft || reconnect || !!pending} onClick={() => run('Sending reply…', send)}>Send</button><button disabled={locked || !draft || !!pending} onClick={() => run('Saving draft…', save)}>Save draft</button><button disabled={locked || !draft} onClick={() => run('Discarding draft…', async () => { await api('discard'); sessionStorage.removeItem(storageKey); onClose() })}>Discard draft</button><span>{message.accountEmail}</span></footer>
+    <footer className="mio-compose-footer"><button className="mio-compose-send" disabled={locked || !draft || reconnect || !!pending} onClick={() => run('Sending reply…', send)}>{moveAfterSend ? 'Send and move original to Read' : 'Send'}</button><button disabled={locked || !draft || !!pending} onClick={() => run('Saving draft…', save)}>Save draft</button><button disabled={locked || !draft} onClick={() => run('Discarding draft…', async () => { await api('discard'); sessionStorage.removeItem(storageKey); onClose() })}>Discard draft</button><span>{message.accountEmail}</span></footer>
   </section></div>, document.body)
 }
