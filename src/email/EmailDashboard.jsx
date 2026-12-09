@@ -68,6 +68,7 @@ export default function EmailDashboard({ userId, onAddTime, matterExtraInfoById 
   }
 
   const [browserMessages, setBrowserMessages] = useState([])
+  const [folderCount, setFolderCount] = useState(null)
   const [readReviews, setReadReviews] = useState(() => { try { return JSON.parse(localStorage.getItem(`mio-email-read-reviews-v2:${userId}`) || '{}') } catch { return {} } })
   const [reviewing, setReviewing] = useState(false)
   const reviewLock = useRef(false)
@@ -88,6 +89,7 @@ export default function EmailDashboard({ userId, onAddTime, matterExtraInfoById 
       try {
         await emailClient.moveToRead(message.id, message.accountEmail, readDestinations[message.accountEmail]?.id)
         const key = emailMessageKey(message); moved.add(key)
+        if (browserMessages.some(item => emailMessageKey(item) === key)) setFolderCount(count => count == null ? null : Math.max(0, count - 1))
         setMessages(current => current.filter(m => emailMessageKey(m) !== key))
         setBrowserMessages(current => current.filter(m => emailMessageKey(m) !== key))
         setSelectedKeys(current => new Set([...current].filter(k => k !== key)))
@@ -144,8 +146,8 @@ export default function EmailDashboard({ userId, onAddTime, matterExtraInfoById 
   const matchingMatters = useMemo(() => matters.map(m => ({ ...m, extra_info: matterExtraInfoById[m.id] || m.extra_info || m.extraInfo || {} })).filter(isOpenEmailMatter), [matters, matterExtraInfoById])
   const matterIndex = useMemo(() => buildMatterIndex(matchingMatters, attorneyDirectory), [matchingMatters, attorneyDirectory])
 
-  const categorized = useMemo(() => {
-    return (view === 'folders' ? browserMessages : messages).map((message) => {
+  const { dashboardMessages, browsedMessages } = useMemo(() => {
+    const decorate = list => list.map((message) => {
       const entry = catCache[emailMessageKey(message)] || {}
       return {
         ...message,
@@ -160,7 +162,9 @@ export default function EmailDashboard({ userId, onAddTime, matterExtraInfoById 
         matches: matchMessageToMatters(message, matchingMatters, matterIndex).map(match => ({ ...match, clientName: clientNameFor(matters.find(m => String(m.id) === match.matterId)) })),
       }
     })
-  }, [messages, browserMessages, view, catCache, matters, matchingMatters, matterIndex, readReviews, folders, drafts])
+    return { dashboardMessages: decorate(messages), browsedMessages: decorate(browserMessages) }
+  }, [messages, browserMessages, catCache, matters, matchingMatters, matterIndex, readReviews, folders, drafts])
+  const categorized = view === 'folders' ? browsedMessages : dashboardMessages
 
   async function reviewEmails(force = false) {
     if (reviewLock.current) return
@@ -316,14 +320,14 @@ export default function EmailDashboard({ userId, onAddTime, matterExtraInfoById 
   }, [matchingMatters, attorneyDirectory])
 
   const filtered = useMemo(() => {
-    return categorized.filter((m) => {
+    return dashboardMessages.filter((m) => {
       if (filters.mailbox && m.accountEmail !== filters.mailbox) return false
       if (filters.matter && !(m.matches || []).some((match) => match.matterId === filters.matter)) return false
       if (filters.client && !(m.matches || []).some((match) => match.clientName && match.clientName.includes(filters.client))) return false
       if (filters.counsel && !(m.matches || []).some((match) => (match.contactNames || []).includes(filters.counsel))) return false
       return true
     })
-  }, [categorized, filters])
+  }, [dashboardMessages, filters])
 
   function messagesForCategory(category) {
     if (category === 'system') return filtered.filter(m => systemEmailSection(m))
@@ -363,6 +367,12 @@ export default function EmailDashboard({ userId, onAddTime, matterExtraInfoById 
   const rowActions = { onReply: openReply, onMove: m => moveMessages([m]), onTime: addTime, moving: moving || drafting, drafting, onDraft: draftFor, selectedKeys, onSelect: toggleSelected }
   const pendingCount = categorized.filter((m) => !catCache[emailMessageKey(m)]).length
 
+  function tabCount(tab) {
+    if (tab === 'configuration') return null
+    if (tab === 'folders') return folderCount ?? '…'
+    return new Set((tab === 'bymatter' ? filtered : messagesForCategory(tab)).map(emailMessageKey)).size
+  }
+
   const bulkControls = (
 <div className="mio-email-bulk">
                 <label><input type="checkbox" aria-label="Select all visible emails" disabled={moving || drafting || !visibleKeys.size} checked={!!visibleKeys.size && [...visibleKeys].every(k => selectedKeys.has(k))} onChange={e => setSelectedKeys(current => { const next = new Set(current); for (const key of visibleKeys) e.target.checked ? next.add(key) : next.delete(key); return next })} /> Select visible</label>
@@ -381,13 +391,14 @@ export default function EmailDashboard({ userId, onAddTime, matterExtraInfoById 
         <button onClick={() => { setError(''); refresh() }} disabled={loading}>Refresh emails</button>
         <div className="mio-email-tabs" role="tablist">
           {VIEWS.map((v) => (
-            <button key={v} role="tab" aria-selected={view === v} className={view === v ? 'active' : ''} onClick={() => setView(v)}>
-              {v === 'system' ? 'E-filing and Research' : v === 'clients' ? 'From clients' : v === 'opposing' ? 'From opposing counsel' : v === 'folders' ? 'Browse folders' : v === 'suggested' ? 'Suggested for Read' : v === 'bymatter' ? 'By Matter' : v==='configuration'?'Mailbox settings':v==='settings'?'Need to set':CATEGORY_LABELS[v] || v}
+            <button key={v} role="tab" aria-selected={view === v} className={view === v ? 'active' : ''} title={v === 'configuration' ? 'Mailbox settings' : v === 'folders' ? 'Emails in the current browsed folder' : 'Loaded emails matching the current dashboard filters'} onClick={() => setView(v)}>
+              {v === 'system' ? 'E-filing and Research' : v === 'clients' ? 'From clients' : v === 'opposing' ? 'From opposing counsel' : v === 'folders' ? 'Browse folders' : v === 'suggested' ? 'Suggested for Read' : v === 'bymatter' ? 'By Matter' : v==='configuration'?'Mailbox settings':v==='settings'?'Need to set':CATEGORY_LABELS[v] || v}{tabCount(v) != null && ` (${tabCount(v)})`}
             </button>
           ))}
         </div>
       </div>
 
+      <p className="mio-email-note">Tab counts show loaded emails with the current dashboard filters. Browse folders shows the selected folder’s total.</p>
       {error && <div className="mio-email-error" role="alert">{error}</div>}
       {!loading && (status.accounts || []).filter(a => (a.missingScopes || []).some(scope => scope.toLowerCase().startsWith('mail.readwrite'))).map(a => <div key={a.accountEmail} className="mio-email-connection">Enable Move to Read for {mailboxLabel(a.accountEmail)}: <button disabled={connecting} onClick={() => connect(a.accountEmail)}>Reconnect Outlook with move permission</button></div>)}
       {Object.entries(readFolderChoices).map(([account, choices]) => <ReadFolderChoice key={account} account={account} choices={choices} onSave={folder => saveReadDestination(account, folder)} />)}
@@ -416,7 +427,7 @@ export default function EmailDashboard({ userId, onAddTime, matterExtraInfoById 
               onSave={saveFolderSelections}
             />
           ) : view === 'folders' ? (
-            <>{bulkControls}<FolderBrowser accounts={DEFAULT_MAILBOXES} messages={browserMessages} onMessages={setBrowserMessages} onContextChange={() => setSelectedKeys(new Set())} renderRow={message => <MessageRow {...rowActions} key={emailMessageKey(message)} message={categorized.find(m => emailMessageKey(m) === emailMessageKey(message)) || { ...message, categories: [] }} showCategories={false} resolutions={resolutions} onOpen={openMessage} onToggle={resolveCategory} />} /></>
+            <>{bulkControls}<FolderBrowser totalCount={folderCount} onCountChange={setFolderCount} accounts={DEFAULT_MAILBOXES} messages={browserMessages} onMessages={setBrowserMessages} onContextChange={() => setSelectedKeys(new Set())} renderRow={message => <MessageRow {...rowActions} key={emailMessageKey(message)} message={categorized.find(m => emailMessageKey(m) === emailMessageKey(message)) || { ...message, categories: [] }} showCategories={false} resolutions={resolutions} onOpen={openMessage} onToggle={resolveCategory} />} /></>
           ) : (
             <>
               {bulkControls}

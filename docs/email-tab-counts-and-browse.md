@@ -1,0 +1,9 @@
+# Email tab counts and Outlook continuation fix — December 9, 2026
+
+Each email-view tab shows its count in parentheses. Dashboard counts use the same loaded messages and filters as the destination view, deduplicated by source mailbox/message ID. By Matter counts emails once even when an email appears in multiple topic sections. Browsing another folder does not replace dashboard tab counts with that folder's emails. Mailbox settings has no email count. Browse folders shows the selected folder's total, with an ellipsis until it has loaded; its header also distinguishes loaded messages from the folder total.
+
+Ben's first Browse page was discarded when validating the Graph next link. Graph returns OData collection keys such as `mailFolders('inbox')` instead of the originally requested `/mailFolders/inbox` spelling. The validator now compares decoded path components across both representations. It still requires the Graph HTTPS origin and the requested mailbox/folder, rejects credentials/fragments and foreign resources, and preserves opaque folder ID case. The source folder's Graph metadata provides its canonical ID as a permitted alias. Both initial-page and subsequent-page validation use the same checks.
+
+Folder responses include total count and child-folder count. Empty parent folders now explain how to expand and browse their subfolders. Read-only Outlook checks found 114 items directly in Ben's Inbox, and zero directly in Office's Inbox with six Office Inbox subfolders. No email or folder settings were changed.
+
+Validation: focused email tests cover first and next OData pages, OData folder listings, canonical-folder aliases, foreign mailbox/folder rejection, tab counts after filtering and moving messages, counts remaining stable while browsing, and empty Office parent folders with subfolders.

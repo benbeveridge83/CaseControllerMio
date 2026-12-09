@@ -54,3 +54,37 @@ test('folder listing follows pagination and independently loads subfolders', asy
   assert.deepEqual(result.map(x => x.id), ['a','b'])
   assert.ok(urls.every(u => u.includes('/inbox/childFolders')))
 })
+
+test('Outlook OData next links keep Ben Inbox first page visible and load subsequent pages', async () => {
+  const path = folderPath(ben, 'inbox', true)
+  const next = `https://graph.microsoft.com/v1.0/users('${encodeURIComponent(ben)}')/mailFolders('inbox')/messages?$top=50&$skip=50`
+  const calls = []
+  const fetchImpl = async url => { calls.push(url); return response(calls.length === 1 ? { value: [{ id: 'first' }], '@odata.nextLink': next } : { value: [{ id: 'second' }] }) }
+  const first = await browseFolderPage({ accountEmail: ben, folderId: 'inbox', accessToken: 'test', fetchImpl })
+  assert.deepEqual(first.items, [{ id: 'first' }])
+  assert.equal(first.nextPage, checkedPage(next, path))
+  const second = await browseFolderPage({ accountEmail: ben, folderId: 'inbox', nextPage: first.nextPage, accessToken: 'test', fetchImpl })
+  assert.deepEqual(second.items, [{ id: 'second' }])
+  assert.equal(second.nextPage, '')
+  assert.equal(calls.length, 2)
+  assert.equal(new URL(calls[1]).searchParams.get('$skip'), '50')
+})
+test('OData and slash paths allow only the same mailbox/folder, preserving opaque ID case', () => {
+  const path = folderPath(ben, 'inbox', true)
+  assert.ok(checkedPage(`https://graph.microsoft.com/v1.0/users/${ben}/mailFolders('Inbox')/messages?$skip=50`, path))
+  assert.ok(checkedPage(`https://graph.microsoft.com/v1.0/users('${ben.toUpperCase()}')/mailFolders('Canonical-ID')/messages?$skip=50`, path, { folderAliases: ['Canonical-ID'] }))
+  assert.ok(checkedPage(`https://graph.microsoft.com/v1.0/users('${ben}')/mailFolders('Aa%2FB%2B%3D')/messages?$skip=50`, folderPath(ben, 'Aa/B+=', true)))
+  for (const link of [
+    `https://graph.microsoft.com/v1.0/users('office@beveridgelawfirm.com')/mailFolders('inbox')/messages?$skip=50`,
+    `https://graph.microsoft.com/v1.0/users('${ben}')/mailFolders('other')/messages?$skip=50`,
+    `https://graph.microsoft.com/v1.0/me/mailFolders('inbox')/messages?$skip=50`,
+    `https://graph.microsoft.com/v1.0/users('${ben}')/mailFolders('canonical-id')/messages?$skip=50`,
+    `https://attacker@graph.microsoft.com/v1.0/users('${ben}')/mailFolders('inbox')/messages?$skip=50`,
+    'not a URL',
+  ]) assert.throws(() => checkedPage(link, path, { folderAliases: ['Canonical-ID'] }), /Invalid/)
+})
+test('OData folder-list pagination accepts Graph collection key syntax', async () => {
+  let calls = 0
+  const result = await browseFolders({ accountEmail: ben, accessToken: 'test', fetchImpl: async () => response(++calls === 1 ? { value: [{ id: 'first' }], '@odata.nextLink': `https://graph.microsoft.com/v1.0/users('${ben}')/mailFolders?$skip=100` } : { value: [{ id: 'second' }] }) })
+  assert.deepEqual(result.map(f => f.id), ['first','second'])
+})

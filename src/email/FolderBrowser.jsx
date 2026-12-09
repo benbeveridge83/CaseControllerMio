@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { emailClient } from './emailClient.js'
 import { mailboxLabel } from './presentation.js'
 
-export default function FolderBrowser({ accounts, messages, onMessages, onContextChange, renderRow }) {
+export default function FolderBrowser({ accounts, messages, onMessages, onContextChange, onCountChange = () => {}, totalCount = null, renderRow }) {
   const [account, setAccount] = useState(accounts[0])
   const [folder, setFolder] = useState({ id: 'inbox', name: 'Inbox' })
   const [folders, setFolders] = useState([])
@@ -10,6 +10,7 @@ export default function FolderBrowser({ accounts, messages, onMessages, onContex
   const [messageError, setMessageError] = useState('')
   const [loading, setLoading] = useState(true)
   const [loadingFolders, setLoadingFolders] = useState(true)
+  const [folderInfo, setFolderInfo] = useState(null)
   const [nextPage, setNextPage] = useState('')
   const [revision, setRevision] = useState(0)
   const [children, setChildren] = useState({})
@@ -25,9 +26,9 @@ export default function FolderBrowser({ accounts, messages, onMessages, onContex
   }, [account, revision])
   useEffect(() => {
     const requestId = ++messageRequest.current
-    onContextChange(); onMessages([]); setNextPage(''); setMessageError(''); setLoading(true)
+    onContextChange(); onMessages([]); onCountChange(null); setFolderInfo(null); setNextPage(''); setMessageError(''); setLoading(true)
     emailClient.browseMessages(account, folder.id).then(result => {
-      if (requestId === messageRequest.current) { onMessages(result.messages || []); setNextPage(result.nextPage || '') }
+      if (requestId === messageRequest.current) { onMessages(result.messages || []); setFolderInfo(result.folder || null); onCountChange(result.folder?.totalItemCount ?? (result.messages || []).length); setNextPage(result.nextPage || '') }
     }).catch(err => { if (requestId === messageRequest.current) setMessageError(err.message) }).finally(() => { if (requestId === messageRequest.current) setLoading(false) })
     return () => { ++messageRequest.current }
   }, [account, folder.id, revision])
@@ -65,12 +66,12 @@ export default function FolderBrowser({ accounts, messages, onMessages, onContex
       <nav aria-label="Outlook folders">{loadingFolders ? <p>Loading folders…</p> : folderRows(folders.some(f => f.name.toLowerCase() === 'inbox') ? folders : [{ id: 'inbox', name: 'Inbox' }, ...folders])}</nav>
       {folderError && <p className="mio-email-error" role="alert">{folderError}</p>}
     </aside>
-    <section className="mio-email-folder-content"><header><div><h3>{mailboxLabel(account)} / {folder.name}</h3><p>{account} · {messages.length} loaded · Newest first</p></div><button disabled={loading} onClick={() => setRevision(v => v + 1)}>Refresh folder</button></header>
+    <section className="mio-email-folder-content"><header><div><h3>{mailboxLabel(account)} / {folder.name}</h3><p>{account} · {messages.length} loaded{(totalCount ?? folderInfo?.totalItemCount) != null ? ` of ${totalCount ?? folderInfo.totalItemCount}` : ''} · Newest first</p></div><button disabled={loading} onClick={() => setRevision(v => v + 1)}>Refresh folder</button></header>
       <p className="mio-email-note">Direct folder view. Dashboard folder settings, matter filters, and category grouping do not apply.</p>
       {messageError && <p className="mio-email-error" role="alert">{messageError}</p>}
       {messages.map(renderRow)}
       {loading && <p role="status">Loading folder emails…</p>}
-      {!loading && !messageError && !messages.length && <p>No emails in this folder.</p>}
+      {!loading && !messageError && !messages.length && <p>{folderInfo?.childFolderCount ? `No emails directly in this folder. Expand ${folder.name} on the left to browse its ${folderInfo.childFolderCount} subfolders.` : 'No emails in this folder.'}</p>}
       {nextPage && <button disabled={loading} onClick={loadMore}>Load more emails</button>}
     </section>
   </div>

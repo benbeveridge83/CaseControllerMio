@@ -389,9 +389,9 @@ async function folderBrowser(req, res, user, includeMessages) {
   if (!connection) return res.status(409).json({ error: `Connect ${accountEmail} in Mailbox settings first.` })
   const options = { accessToken: connection.token.accessToken, accountEmail }
   if (includeMessages) {
-    const page = await browseFolderPage({ ...options, folderId, nextPage })
     const folderMeta = await graphMail.getMailFolder({ ...options, folderId })
-    return res.status(200).json({ ok: true, messages: page.items.map(raw => normalizeMessage(raw, accountEmail, folderId, false, folderMeta.data.displayName)), nextPage: page.nextPage })
+    const page = await browseFolderPage({ ...options, folderId, nextPage, folderAliases: [folderMeta.data.id].filter(Boolean) })
+    return res.status(200).json({ ok: true, messages: page.items.map(raw => normalizeMessage(raw, accountEmail, folderId, false, folderMeta.data.displayName)), nextPage: page.nextPage, folder: { id: folderMeta.data.id, name: folderMeta.data.displayName, totalItemCount: folderMeta.data.totalItemCount, childFolderCount: folderMeta.data.childFolderCount } })
   }
   const items = await browseFolders({ ...options, parentId })
   return res.status(200).json({ ok: true, folders: items.map(f => ({ id: f.id, name: f.displayName, childFolderCount: f.childFolderCount || 0, totalItemCount: f.totalItemCount || 0 })) })
