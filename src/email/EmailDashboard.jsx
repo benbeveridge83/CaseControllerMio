@@ -1,3 +1,4 @@
+import EmailArchive from './EmailArchive.jsx'
 // Email dashboard — Settings / Orders / General / By Matter views.
 //
 // Self-contained: it loads mailboxes, folders, messages, matters, resolutions,
@@ -28,8 +29,16 @@ const DEFAULT_MAILBOXES = ['ben@beveridgelawfirm.com', 'service@beveridgelawfirm
 const VIEWS=['folders','configuration','settings','orders','drafts','service','general','clients','opposing','suggested','alerts','voicemails','system','bymatter']
 
 
-export default function EmailDashboard({ userId, onAddTime, onApproveBilling, billingDefaultsFor = () => ({}), scanSettingText, matterExtraInfoById = {}, attorneyDirectory = [] }) {
+export default function EmailDashboard({ userId, archiveService, archiveDefaultsFor = () => '', onAddTime, onApproveBilling, billingDefaultsFor = () => ({}), scanSettingText, matterExtraInfoById = {}, attorneyDirectory = [] }) {
   const [billingRows, setBillingRows] = useState(() => { try { const rows = JSON.parse(localStorage.getItem(emailBillingStorageKey(userId)) || '[]'); return Array.isArray(rows) ? rows : [] } catch { return [] } })
+  const [archiveMessages, setArchiveMessages] = useState(null)
+  function openArchive(items) { setSelectedMessage(null); setArchiveMessages(items) }
+  function archivedEmail(message, matter, result) {
+    if (!result.alreadySaved) {
+      const proposals = emailBillingProposals([{ ...message, matches: [{ matterId: String(matter.id) }] }], 'save', billingDefaultsFor).map(row => ({ ...row, archiveId: result.record.id, savedToClientFile: true }))
+      setBillingRows(current => mergeEmailBillingProposals(current, proposals)); setShowBillingReview(true)
+    }
+  }
   const [showBillingReview, setShowBillingReview] = useState(false)
   useEffect(() => { try { localStorage.setItem(emailBillingStorageKey(userId), JSON.stringify(billingRows)) } catch { setError('Email billing review could not be saved for later. Keep this page open until you approve or skip its entries.') } }, [billingRows, userId])
   function queueEmailBilling(items, action, eventKey = '') {
@@ -433,7 +442,7 @@ export default function EmailDashboard({ userId, onAddTime, onApproveBilling, bi
   const visibleKeys = new Set(visibleMessages.map(emailMessageKey))
   const selectedMessages = categorized.filter(m => selectedKeys.has(emailMessageKey(m)))
   const selectionSummary = Object.entries(selectedMessages.reduce((out, m) => { const label = mailboxLabel(m.accountEmail); out[label] = (out[label] || 0) + 1; return out }, {})).map(([label, count]) => `${label}: ${count}`).join(' · ')
-  const rowActions = { onReviewSetting: reviewSetting, onReply: openReply, onMove: m => moveMessages([m]), onTime: addTime, moving: moving || drafting, drafting, onDraft: draftFor, selectedKeys, onSelect: toggleSelected }
+  const rowActions = { onArchive: m => openArchive([m]), onReviewSetting: reviewSetting, onReply: openReply, onMove: m => moveMessages([m]), onTime: addTime, moving: moving || drafting, drafting, onDraft: draftFor, selectedKeys, onSelect: toggleSelected }
   const pendingCount = categorized.filter((m) => !catCache[emailMessageKey(m)]).length
 
   function tabCount(tab) {
@@ -447,6 +456,7 @@ export default function EmailDashboard({ userId, onAddTime, onApproveBilling, bi
                 <label><input type="checkbox" aria-label="Select all visible emails" disabled={moving || drafting || !visibleKeys.size} checked={!!visibleKeys.size && [...visibleKeys].every(k => selectedKeys.has(k))} onChange={e => setSelectedKeys(current => { const next = new Set(current); for (const key of visibleKeys) e.target.checked ? next.add(key) : next.delete(key); return next })} /> Select visible</label>
                 <span>{selectedMessages.length} selected {selectionSummary && `(${selectionSummary})`}</span>
                 <button disabled={moving || drafting || !selectedMessages.length} onClick={() => moveMessages(selectedMessages)}>Move selected to Read</button>
+                <button disabled={!archiveService || moving || drafting || !selectedMessages.length} onClick={() => openArchive(selectedMessages)}>Save selected PDFs</button>
                 <button disabled={moving || drafting || !selectedMessages.length} onClick={() => draftReplies(selectedMessages)}>{drafting ? 'Drafting replies…' : 'Draft replies to selected'}</button>
                 {!!selectedKeys.size && <button disabled={moving || drafting} onClick={() => setSelectedKeys(new Set())}>Clear selection</button>}
                 <small>Each selected copy moves to Read in its own mailbox.</small>
@@ -459,6 +469,7 @@ export default function EmailDashboard({ userId, onAddTime, onApproveBilling, bi
         <h2>Email Dashboard</h2>
         <label className="mio-email-new-from">New email from <select aria-label="New email from" value={newEmailAccount} onChange={event => setNewEmailAccount(event.target.value)}>{DEFAULT_MAILBOXES.map(account => <option key={account} value={account}>{account}</option>)}</select></label><button onClick={() => { setSelectedMessage(null); setComposing({ message: { id: 'new', accountEmail: newEmailAccount, subject: '', composeNew: true }, replyAll: false }) }}>New email</button>
         <button onClick={() => { setError(''); refresh() }} disabled={loading}>Refresh emails</button>
+        <button disabled={!archiveService} onClick={() => openArchive([])}>Saved email PDFs</button>
         <div className="mio-email-tabs" role="tablist">
           {VIEWS.map((v) => (
             <button key={v} role="tab" aria-selected={view === v} className={view === v ? 'active' : ''} title={v === 'configuration' ? 'Mailbox settings' : v === 'folders' ? 'Emails in the current browsed folder' : 'Loaded emails matching the current dashboard filters'} onClick={() => setView(v)}>
@@ -548,10 +559,12 @@ export default function EmailDashboard({ userId, onAddTime, onApproveBilling, bi
 
       {composing && <ReplyComposer key={`${composing.message.accountEmail}:${composing.message.id}`} suggestReply={!!composing.suggestReply} moveAfterSend={!!composing.moveAfterSend} contacts={composeContacts} composeNew={!!composing.message.composeNew} userId={userId} message={composing.message} replyAll={composing.replyAll} initialText={composing.moveAfterSend && !composing.suggestReply ? '' : drafts[emailMessageKey(composing.message)] || ''} onConnect={connect} onClose={() => setComposing(null)} onSubmitted={handleReplySubmitted} />}
       {postReplyMove && <PostReplyMove message={postReplyMove} moving={moving} error={error} choices={readFolderChoices[postReplyMove.accountEmail] || []} onSaveFolder={folder => saveReadDestination(postReplyMove.accountEmail, folder)} onMove={() => moveRepliedOriginal(postReplyMove)} onKeep={finishReplyWithoutMove} />}
-      {showBillingReview && !postReplyMove && <EmailBillingReview rows={billingRows} matters={matchingMatters} onChange={setBillingRows} onApprove={onApproveBilling} defaultsFor={billingDefaultsFor} onClose={() => setShowBillingReview(false)} />}
+      {showBillingReview && archiveMessages === null && !postReplyMove && <EmailBillingReview rows={billingRows} matters={matchingMatters} onChange={setBillingRows} onApprove={onApproveBilling} defaultsFor={billingDefaultsFor} onClose={() => setShowBillingReview(false)} />}
+      {archiveMessages !== null && archiveService && <EmailArchive messages={archiveMessages} matters={matchingMatters} service={archiveService} defaultsFor={archiveDefaultsFor} onSaved={archivedEmail} onClose={() => setArchiveMessages(null)} />}
       {timeMessage && <MatterTimePicker message={timeMessage} matters={matchingMatters} onClose={() => setTimeMessage(null)} onChoose={matterId => { addTime(timeMessage, matterId); setTimeMessage(null) }} />}
       {selectedMessage && (
         <MessageDetail
+          onArchive={() => openArchive([categorized.find(m => emailMessageKey(m) === emailMessageKey(selectedMessage)) || selectedMessage])}
           message={selectedMessage}
           categorizedMessage={categorized.find((m) => emailMessageKey(m) === emailMessageKey(selectedMessage)) || selectedMessage}
           resolutions={resolutions}
@@ -711,7 +724,7 @@ function messageDate(value) {
   return Number.isNaN(date.getTime()) ? value || '—' : date.toLocaleString('en-US', { timeZone: 'America/Chicago', dateStyle: 'medium', timeStyle: 'short' })
 }
 
-function MessageRow({ onReviewSetting, onReply, message, resolutions, onOpen, onToggle, onDraft, onMove, onTime, moving, selectedKeys, onSelect, showCategories = true }) {
+function MessageRow({ onArchive, onReviewSetting, onReply, message, resolutions, onOpen, onToggle, onDraft, onMove, onTime, moving, selectedKeys, onSelect, showCategories = true }) {
   const reason = readSuggestion(message, resolutions)
   return <div className={`mio-email-row ${message.settingAlert && !message.settingReviewed ? 'mio-email-setting-flagged' : ''}`}>
     <input type="checkbox" className="mio-email-row-select" aria-label={`Select ${message.subject || '(no subject)'} in ${mailboxLabel(message.accountEmail)}`} checked={selectedKeys?.has(emailMessageKey(message)) || false} disabled={moving} onChange={e => onSelect(message, e.target.checked)} />
@@ -729,12 +742,12 @@ function MessageRow({ onReviewSetting, onReply, message, resolutions, onOpen, on
     <div className="mio-email-folder-column"><small>Folder</small><span>{message.folderName || (message.folderId?.toLowerCase() === 'inbox' ? 'Inbox' : 'Unknown folder')}</span></div>
     <div className="mio-email-row-actions">{message.settingAlert && <button className="mio-email-setting-review-button" onClick={() => onReviewSetting(message, !message.settingReviewed)}>{message.settingReviewed ? 'Reopen setting alert' : 'Mark setting reviewed'}</button>}
       {showCategories && <CategoryBadges message={message} resolutions={resolutions} onToggle={onToggle} />}
-      <div className="mio-email-action-buttons"><button disabled={moving} onClick={() => onReply(message)}>Reply</button><button disabled={moving} onClick={() => onReply(message, false, true)}>Reply and move to Read</button><button disabled={moving} onClick={() => onReply(message, false, true, true)}>Draft reply and move to Read</button><button disabled={moving} onClick={() => onMove(message)} title={`Move only this copy to ${message.accountEmail} → Read`}>Move to Read</button><button onClick={() => onTime(message)}>◷ Time</button>{onDraft && <button disabled={moving} onClick={() => onDraft(message)}>Draft reply</button>}</div>
+      <div className="mio-email-action-buttons">{onArchive && <button disabled={moving} onClick={() => onArchive(message)}>Save PDF</button>}<button disabled={moving} onClick={() => onReply(message)}>Reply</button><button disabled={moving} onClick={() => onReply(message, false, true)}>Reply and move to Read</button><button disabled={moving} onClick={() => onReply(message, false, true, true)}>Draft reply and move to Read</button><button disabled={moving} onClick={() => onMove(message)} title={`Move only this copy to ${message.accountEmail} → Read`}>Move to Read</button><button onClick={() => onTime(message)}>◷ Time</button>{onDraft && <button disabled={moving} onClick={() => onDraft(message)}>Draft reply</button>}</div>
     </div>
   </div>
 }
 
-function MessageDetail({ onReviewSetting, onReply, message, categorizedMessage, resolutions, drafts, onToggle, onDraft, onClose, onMove, onTime, moving, actionError, onEditDraft }) {
+function MessageDetail({ onArchive, onReviewSetting, onReply, message, categorizedMessage, resolutions, drafts, onToggle, onDraft, onClose, onMove, onTime, moving, actionError, onEditDraft }) {
   const panel = useRef(null)
   const doc = useMemo(() => message.body && (message.bodyType?.toLowerCase() === 'html' || /<\/?(?:html|div|p|table|br)\b/i.test(message.body)) ? emailDocument(message.body) : '', [message.body, message.bodyType])
   useEffect(() => {
@@ -760,7 +773,7 @@ function MessageDetail({ onReviewSetting, onReply, message, categorizedMessage, 
       <div className="mio-email-reader-meta"><dl><dt>From</dt><dd>{message.from || '—'}</dd><dt>To</dt><dd>{(message.to || []).join(', ') || '—'}</dd>{message.cc?.length > 0 && <><dt>Cc</dt><dd>{message.cc.join(', ')}</dd></>}<dt>Received</dt><dd>{messageDate(message.receivedDateTime)} Central</dd><dt>Mailbox</dt><dd>{message.accountEmail}</dd><dt>Folder</dt><dd>{message.folderName || 'Unknown folder'}</dd></dl></div>
       {actionError && <p className="mio-email-error" role="alert">{actionError}</p>}
       {categorizedMessage.settingAlert && <section className={`mio-email-setting-detail ${categorizedMessage.settingReviewed ? 'reviewed' : categorizedMessage.settingAlert.level}`}><strong>⚠ {categorizedMessage.settingReviewed ? 'Setting alert reviewed' : categorizedMessage.settingAlert.title}</strong><p>{[...categorizedMessage.settingAlert.dates, ...categorizedMessage.settingAlert.times].join(' · ') || 'Date/time not clear. Review the email and any notice attachment.'}</p><p>{categorizedMessage.settingAlert.context}</p><small>{categorizedMessage.settingAlert.scope}</small><button onClick={() => onReviewSetting(categorizedMessage, !categorizedMessage.settingReviewed)}>{categorizedMessage.settingReviewed ? 'Reopen setting alert' : 'Mark setting reviewed'}</button></section>}
-      <div className="mio-email-reader-tools"><button disabled={message.loadingBody} onClick={() => onReply(message)}>Reply</button><button disabled={moving || message.loadingBody} onClick={() => onReply(message, false, true)}>Reply and move to Read</button><button disabled={moving || message.loadingBody} onClick={() => onReply(message, false, true, true)}>Draft reply and move to Read</button><button disabled={message.loadingBody} onClick={() => onReply(message, true)}>Reply all</button><button disabled={moving || message.loadingBody} onClick={() => onReply(message, true, true)}>Reply all and move to Read</button><button disabled={moving || message.loadingBody} onClick={onMove}>Move to Read · {mailboxLabel(message.accountEmail)}</button><button onClick={onTime}>◷ Add time</button><button onClick={() => onDraft(categorizedMessage)}>Suggest a reply</button></div>
+      <div className="mio-email-reader-tools">{onArchive && <button disabled={moving || message.loadingBody} onClick={onArchive}>Save PDF to client file</button>}<button disabled={message.loadingBody} onClick={() => onReply(message)}>Reply</button><button disabled={moving || message.loadingBody} onClick={() => onReply(message, false, true)}>Reply and move to Read</button><button disabled={moving || message.loadingBody} onClick={() => onReply(message, false, true, true)}>Draft reply and move to Read</button><button disabled={message.loadingBody} onClick={() => onReply(message, true)}>Reply all</button><button disabled={moving || message.loadingBody} onClick={() => onReply(message, true, true)}>Reply all and move to Read</button><button disabled={moving || message.loadingBody} onClick={onMove}>Move to Read · {mailboxLabel(message.accountEmail)}</button><button onClick={onTime}>◷ Add time</button><button onClick={() => onDraft(categorizedMessage)}>Suggest a reply</button></div>
       <div className="mio-email-reader-categories"><CategoryBadges message={{ ...categorizedMessage, categories: categorizedMessage.categories || [] }} resolutions={resolutions} onToggle={onToggle} /></div>
       <div className="mio-email-reader-content">
         {message.loadingBody ? <p role="status">Loading email…</p> : message.bodyError ? <p role="alert">Could not load the full email: {message.bodyError}</p> : doc ? <><p className="mio-email-note">External images are blocked.</p><iframe title="Email content" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" srcDoc={doc} /></> : <div className="mio-email-plain">{message.body || message.bodyPreview || '(no body)'}</div>}

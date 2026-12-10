@@ -2,6 +2,7 @@ import { firmDate } from '../mioDailyTrust.js'
 import { messageKey } from '../dashboard/model.js'
 export const emailBillingStorageKey = userId => `mio-email-billing-review-v1:${userId}`
 export const EMAIL_BILLING_DESCRIPTIONS = {
+  save: 'Read/review email and save to client file',
   read: 'Received/read email related to matter',
   move: 'Received/read/dispose of matter email',
   reply: 'Received/read/reply to matter email',
@@ -17,8 +18,20 @@ export function emailBillingProposals(messages, action, defaultsFor = () => ({})
   })
 }
 export function mergeEmailBillingProposals(current, proposals) {
-  const keys = new Set(current.map(row => row.sourceKey))
-  return [...current, ...proposals.filter(row => { if (keys.has(row.sourceKey)) return false; keys.add(row.sourceKey); return true })]
+  const result = current.map(row => ({...row}))
+  for (const proposal of proposals) {
+    const exact = result.find(row => row.sourceKey === proposal.sourceKey || (row.archiveId && row.archiveId === proposal.archiveId))
+    if (exact) continue
+    const related = result.find(row => row.status === 'pending' && row.date === proposal.date && row.accountEmail === proposal.accountEmail && row.sourceId === proposal.sourceId && row.matter_id === proposal.matter_id && (row.action === 'save' || proposal.action === 'save'))
+    if (related) {
+      // Preserve edited time/rate and the stable billing ID for one combined activity.
+      related.savedToClientFile = true; related.archiveId ||= proposal.archiveId
+      if (related.action === 'save' && proposal.action !== 'save') { related.action = proposal.action; related.description = proposal.description }
+      if (!/save to client file/i.test(related.description)) related.description += '; save to client file'
+      related.sourceAliases = [...new Set([...(related.sourceAliases || []), proposal.sourceKey])]
+    } else if (!result.some(row => row.sourceAliases?.includes(proposal.sourceKey))) result.push(proposal)
+  }
+  return result
 }
 export function approvedEmailBillingContext(row) {
   const minutes = Number(row.minutes), rate = Number(row.rate)
@@ -27,5 +40,5 @@ export function approvedEmailBillingContext(row) {
   if (String(row.rate).trim() === '' || !Number.isFinite(rate) || rate < 0) throw new Error('Enter a valid hourly rate.')
   if (!/^\d{4}-\d{2}-\d{2}$/.test(row.date || '') || Number.isNaN(Date.parse(`${row.date}T12:00:00Z`)) || new Date(`${row.date}T12:00:00Z`).toISOString().slice(0,10) !== row.date) throw new Error('Enter a valid billing date.')
   if (!String(row.description || '').trim()) throw new Error('Enter a billing description.')
-  return { id: row.id, entry_type: 'time', matter_id: row.matter_id, date: row.date, billing_time: Number((minutes / 60).toFixed(6)), rate, description: row.description.trim(), source_email_action: row.action, source_email_event_key: row.sourceKey, source_email_message_id: row.sourceId, source_email_account: row.accountEmail, source_email_subject: row.subject }
+  return { id: row.id, entry_type: 'time', matter_id: row.matter_id, date: row.date, billing_time: Number((minutes / 60).toFixed(6)), rate, description: row.description.trim(), source_email_action: row.action, source_email_event_key: row.sourceKey, source_email_message_id: row.sourceId, source_email_account: row.accountEmail, source_email_subject: row.subject, ...(row.archiveId ? { source_email_archive_id: row.archiveId } : {}) }
 }
