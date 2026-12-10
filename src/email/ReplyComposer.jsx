@@ -1,3 +1,4 @@
+import { signatureHtml } from '../../lib/email/signatureModel.js'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { emailClient } from './emailClient.js'
@@ -11,7 +12,7 @@ async function base64(blob) {
   for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192))
   return btoa(binary)
 }
-export default function ReplyComposer({ suggestReply = false, moveAfterSend = false, composeNew = false, contacts = [], userId, message, replyAll, initialText, onConnect, onClose, onSubmitted }) {
+export default function ReplyComposer({ signature, signatureLoaded = true, signatureError = '', suggestReply = false, moveAfterSend = false, composeNew = false, contacts = [], userId, message, replyAll, initialText, onConnect, onClose, onSubmitted }) {
   const storageKey = `mio-outlook-compose-v1:${userId}:${message.accountEmail}:${message.id}:${replyAll}${moveAfterSend ? suggestReply ? ':ai-move' : ':manual-move' : ''}`
   const [snapshot] = useState(() => { try { return JSON.parse(sessionStorage.getItem(storageKey) || 'null') } catch { return null } })
   const draftKey = useRef(snapshot?.draftKey || crypto.randomUUID())
@@ -22,7 +23,9 @@ export default function ReplyComposer({ suggestReply = false, moveAfterSend = fa
   const recognition = useRef(null)
   const [draft, setDraft] = useState(null)
   const [fields, setFields] = useState(snapshot?.fields || { to: '', cc: '', bcc: '', subject: '' })
-  const [html, setHtml] = useState(snapshot?.html ?? plainReplyHtml(initialText))
+  const withSignature = text => signature && (composeNew ? signature.auto_new : signature.auto_reply) !== false ? signatureHtml(text,signature) : text
+  const [html, setHtml] = useState(snapshot?.html ?? withSignature(plainReplyHtml(initialText)))
+  const signatureInserted = useRef(!!snapshot || !!signature?.html)
   const [busy, setBusy] = useState('Preparing Outlook reply…')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -41,7 +44,7 @@ export default function ReplyComposer({ suggestReply = false, moveAfterSend = fa
       setDraft(data)
       if (data.pendingUploads?.length) setPending(data.pendingUploads[0])
       if (!snapshot?.ready) setFields({ to: (data.to || []).join('; '), cc: (data.cc || []).join('; '), bcc: (data.bcc || []).join('; '), subject: data.subject || '' })
-      if (!snapshot && !initialText && data.replyHtml) setHtml(data.replyHtml)
+      if (!snapshot && !initialText && data.replyHtml) setHtml(withSignature(data.replyHtml))
       setReconnect(!data.canSend)
       if (data.error) setError(data.error)
       if (suggestReply && !snapshot && !initialText && !terminal(data.state)) {
@@ -49,11 +52,12 @@ export default function ReplyComposer({ suggestReply = false, moveAfterSend = fa
         const { message: full } = await emailClient.message(message.id, message.accountEmail)
         const result = await emailClient.draft({ ...message, ...full }, message.matches?.length === 1 ? message.matches[0].matterName : '')
         if (!String(result.body || '').trim()) throw new Error('The suggested reply was empty. You can write your reply or try again.')
-        if (active) { setHtml(plainReplyHtml(result.body)); setNotice('Suggested reply ready. Review and edit it before sending. The original moves only after Send.') }
+        if (active) { setHtml(withSignature(plainReplyHtml(result.body))); setNotice('Suggested reply ready. Review and edit it before sending. The original moves only after Send.') }
       }
     }).catch(err => { if (active) { setError(err.message); setReconnect(err.code === 'EMAIL_RECONNECT_REQUIRED') } }).finally(() => { if (active) setBusy('') })
     return () => { active = false }
   }, [])
+  useEffect(() => { if (signatureLoaded && signature?.html && !signatureInserted.current && !snapshot) { setHtml(current => withSignature(current)); signatureInserted.current = true } }, [signatureLoaded, signature?.html])
   useEffect(() => {
     try { sessionStorage.setItem(storageKey, JSON.stringify({ draftKey: draftKey.current, fields, html, instructions, ready: !!draft })) } catch {}
   }, [fields, html, instructions, storageKey, !!draft])
@@ -90,6 +94,7 @@ export default function ReplyComposer({ suggestReply = false, moveAfterSend = fa
     return body
   }
   async function send() {
+    if (!signatureLoaded) fail(signatureError || 'Wait for the shared email signature to load before sending.')
     const body = await save(), patch = composerPatch(body)
     if (!patch.toRecipients.length) fail('Enter at least one To recipient.')
     if (!replyText(patch.html) && !(draft.attachments || []).some(f => !f.isInline)) fail('Add a message or attachment before sending.')
@@ -143,7 +148,7 @@ export default function ReplyComposer({ suggestReply = false, moveAfterSend = fa
   async function generateDraft() {
     const result = await emailClient.composeInstructions(instructions, contacts)
     setFields({ to: result.to.join('; '), cc: result.cc.join('; '), bcc: result.bcc.join('; '), subject: result.subject })
-    const body = plainReplyHtml(result.body); setHtml(body); if (editor.current) editor.current.innerHTML = body
+    const body = withSignature(plainReplyHtml(result.body)); setHtml(body); if (editor.current) editor.current.innerHTML = body
     setNotice(result.warnings?.length ? `Draft ready. Review recipients: ${result.warnings.join(' ')}` : 'Draft ready for your review. Check recipients and edit the message before sending.')
   }
   const field = (key, title) => <label className="mio-compose-field"><span>{title}</span><input aria-label={title} value={fields[key]} disabled={locked} placeholder={key === 'subject' ? 'Subject' : 'Separate addresses with semicolons'} onChange={event => setFields(current => ({ ...current, [key]: event.target.value }))} /></label>
@@ -151,6 +156,7 @@ export default function ReplyComposer({ suggestReply = false, moveAfterSend = fa
     <header className="mio-compose-header"><div><h2>{composeNew ? 'New email' : replyAll ? 'Reply all' : 'Reply'}{moveAfterSend && ' · move original to Read after sending'}</h2><span>From: {message.accountEmail}</span></div><button disabled={!!busy} onClick={() => terminal(draft?.state) || !draft ? onClose() : run('Saving draft…', async () => { await save(); onClose() })}>Close</button></header>
     <div className="mio-compose-scroll">
       {error && <div className="mio-email-error" role="alert">{error} <button disabled={!!busy} onClick={onClose}>Keep local changes and close</button></div>}
+      {!signatureLoaded && <p role="alert">{signatureError || 'Loading this sending account’s signature…'}</p>}
       {notice && <p className="mio-email-notice" role="status">{notice}</p>}
       {busy && <p role="status">{busy}</p>}
       {reconnect && !terminal(draft?.state) && <div className="mio-email-connection">Outlook needs sending permission. Shared accounts also require Send As or Send on behalf access.<button disabled={!!busy} onClick={() => run('Saving before reconnect…', async () => { if (draft) await save(); await onConnect(message.accountEmail) })}>Reconnect Outlook to enable Send</button></div>}
@@ -160,17 +166,18 @@ export default function ReplyComposer({ suggestReply = false, moveAfterSend = fa
         <div className="mio-compose-format" role="toolbar" aria-label="Message formatting">
           {[['bold','Bold'],['italic','Italic'],['underline','Underline'],['insertUnorderedList','Bullets'],['insertOrderedList','Numbering'],['undo','Undo'],['redo','Redo']].map(([command, label]) => <button key={command} disabled={locked || !draft} onMouseDown={e => e.preventDefault()} onClick={() => format(command)}>{label}</button>)}
           <button disabled={locked || !draft} onMouseDown={e => e.preventDefault()} onClick={() => setShowLink(!showLink)}>Link</button>
+          {signature?.html && <button disabled={locked || !draft} onClick={() => { const next = signatureHtml(editor.current?.innerHTML || html,signature); setHtml(next); if(editor.current)editor.current.innerHTML=next }}>Insert saved signature</button>}
           <button disabled={locked || !draft} onClick={() => uploadInput.current.click()}>Attach files</button>
           <input ref={uploadInput} hidden type="file" multiple onChange={event => { const files = [...event.target.files]; event.target.value = ''; run('Attaching files…', () => attach(files)) }} />
         </div>
         {showLink && <div className="mio-compose-link"><label>Link URL <input type="url" aria-label="Link URL" value={link} onChange={event => setLink(event.target.value)} placeholder="https://example.com" /></label><button disabled={locked || !/^https?:\/\//i.test(link)} onClick={() => { format('insertHTML', `<a href="${link.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;')}">${link.replaceAll('&','&amp;').replaceAll('<','&lt;')}</a>`); setShowLink(false); setLink('') }}>Insert link</button></div>}
         <div className="mio-compose-editor" ref={editor} role="textbox" aria-label="Reply message" aria-multiline="true" contentEditable={!locked && !!draft} suppressContentEditableWarning onInput={event => setHtml(event.currentTarget.innerHTML)} onPaste={event => { event.preventDefault(); document.execCommand('insertHTML', false, event.clipboardData.getData('text/html') ? cleanReplyHtml(event.clipboardData.getData('text/html')) : plainReplyHtml(event.clipboardData.getData('text/plain'))); setHtml(editor.current.innerHTML) }} />
         <p className="mio-email-note">Attachments: up to 25 MB total. Closing saves the reply in Outlook Drafts.</p>
-        {(draft?.attachments || []).map(file => <div className="mio-compose-file" key={file.id}>{file.name} · {Math.ceil(file.size / 1024)} KB <button disabled={locked} aria-label={`Remove attachment ${file.name}`} onClick={() => run('Removing attachment…', async () => { const result = await api('attachment_delete', { attachmentId: file.id }); setDraft(current => ({ ...current, attachments: result.attachments })) })}>Remove</button></div>)}
+        {(draft?.attachments || []).filter(file => !file.isInline).map(file => <div className="mio-compose-file" key={file.id}>{file.name} · {Math.ceil(file.size / 1024)} KB <button disabled={locked} aria-label={`Remove attachment ${file.name}`} onClick={() => run('Removing attachment…', async () => { const result = await api('attachment_delete', { attachmentId: file.id }); setDraft(current => ({ ...current, attachments: result.attachments })) })}>Remove</button></div>)}
         {pending && <p role="alert">Unfinished attachment: {pending.name} <button disabled={!!busy} onClick={() => run('Removing unfinished upload…', async () => { const result = await api('upload_cancel', { uploadKey: pending.uploadKey }); setDraft(current => ({ ...current, attachments: result.attachments })); setPending(null) })}>Remove unfinished upload</button></p>}
         {draft?.quoteHtml && <details className="mio-compose-quote"><summary>Original conversation</summary><iframe title="Original conversation" sandbox="" srcDoc={emailDocument(draft.quoteHtml)} /></details>}
       </>}
     </div>
-    <footer className="mio-compose-footer"><button className="mio-compose-send" disabled={locked || !draft || reconnect || !!pending} onClick={() => run('Sending reply…', send)}>{moveAfterSend ? 'Send and move original to Read' : 'Send'}</button><button disabled={locked || !draft || !!pending} onClick={() => run('Saving draft…', save)}>Save draft</button><button disabled={locked || !draft} onClick={() => run('Discarding draft…', async () => { await api('discard'); sessionStorage.removeItem(storageKey); onClose() })}>Discard draft</button><span>{message.accountEmail}</span></footer>
+    <footer className="mio-compose-footer"><button className="mio-compose-send" disabled={locked || !signatureLoaded || !draft || reconnect || !!pending} onClick={() => run('Sending reply…', send)}>{moveAfterSend ? 'Send and move original to Read' : 'Send'}</button><button disabled={locked || !draft || !!pending} onClick={() => run('Saving draft…', save)}>Save draft</button><button disabled={locked || !draft} onClick={() => run('Discarding draft…', async () => { await api('discard'); sessionStorage.removeItem(storageKey); onClose() })}>Discard draft</button><span>{message.accountEmail}</span></footer>
   </section></div>, document.body)
 }

@@ -20,7 +20,7 @@ function fixture({ sendStatus = 202, sendFailure = false, scopes = ['Mail.ReadWr
     else if (path.endsWith('/send')) { if (sendFailure) throw new Error('Connection dropped'); status = sendStatus; data = status === 202 ? {} : { error: { message: 'Denied' } } }
     else if (path.endsWith('/createUploadSession')) data = { uploadUrl: 'https://outlook.office.com/upload/private', expirationDateTime: new Date(Date.now() + 60000).toISOString() }
     else if (path === '/upload/private' && options.method === 'PUT') { const range = options.headers['Content-Range']; status = range.match(/-(\d+)\/(\d+)/)[1] === String(Number(range.match(/\/(\d+)/)[1]) - 1) ? 201 : 200; if (status === 201) files.push({ id: 'large', name: 'large.pdf', size: DIRECT_ATTACHMENT_BYTES }) }
-    else if (path.endsWith('/attachments')) { if (options.method === 'POST') { files.push({ id: 'file1', name: body.name, size: Buffer.from(body.contentBytes, 'base64').length }); status = 201 } else data = { value: files } }
+    else if (path.endsWith('/attachments')) { if (options.method === 'POST') { files.push({ id: 'file'+(files.length+1), name: body.name, size: Buffer.from(body.contentBytes, 'base64').length, isInline: !!body.isInline, contentId: body.contentId }); status = 201 } else data = { value: files } }
     else if (options.method === 'PATCH') draft = { ...draft, ...body }
     else data = draft
     return new Response(status === 202 ? null : JSON.stringify(data), { status })
@@ -93,4 +93,17 @@ test('new composition creates a real draft in its selected mailbox without a sou
   assert.ok(!create.path.includes('createReply'))
   assert.deepEqual(create.body.toRecipients, [])
   assert.equal(calls.some(call => call.path.endsWith('/send')), false)
+})
+
+test('saved reply signature logos become real inline attachments once and remain editable on reopen',async()=>{
+ const {service,input,calls,rows}=fixture()
+ await service.prepare(input,'owner')
+ const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1cAAAAASUVORK5CYII='
+ const html=`<p>Reply text</p><div data-mio-signature="true"><p>Benjamin Beveridge</p><img src="data:image/png;base64,${png}"><p>CONFIDENTIALITY NOTICE</p></div>`
+ await service.save({...input,to:'client@example.test',html},'owner')
+ await service.save({...input,to:'client@example.test',html},'owner')
+ const posts=calls.filter(c=>c.path.endsWith('/attachments')&&c.method==='POST')
+ assert.equal(posts.length,1);assert.equal(posts[0].body.isInline,true)
+ assert.match(calls.filter(c=>c.method==='PATCH').at(-1).body.body.content,/src="cid:mio-logo-/)
+ assert.match(rows.get(input.draftKey).reply_html,/data:image\/png/)
 })
