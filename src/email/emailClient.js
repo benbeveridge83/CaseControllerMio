@@ -38,6 +38,15 @@ export const emailClient = {
   folders: () => request('folders'),
   messages: () => request('messages'),
   message: (id, accountEmail) => request('message', { params: { id, accountEmail } }),
+  async downloadAttachment(id, accountEmail, attachmentId) {
+    const query = new URLSearchParams({ action: 'attachment', id, accountEmail, attachmentId })
+    const response = await fetch(`/api/email/dashboard?${query}`, { headers: { Authorization: `Bearer ${await sessionToken()}` } })
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}))
+      throw new Error(data.error || `Attachment download failed (${response.status}).`)
+    }
+    return response.blob()
+  },
   thread: (conversationId,accountEmail) => request('thread',{params:{conversationId,accountEmail}}),
   classify: (message, matterName) => request('classify', { method: 'POST', body: { message, matterName } }),
   draft: (message, matterName) => request('draft', { method: 'POST', body: { message, matterName } }),

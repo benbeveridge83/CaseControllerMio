@@ -73,7 +73,7 @@
 .mio-email-matter-name { display:flex; flex-direction:column; gap:4px; margin:0 0 16px; padding:12px 0; text-align:left; }
 .mio-email-matter-name span { font-size:14px; font-weight:500; }
 .mio-email-detail { z-index:1100; padding:24px; }
-.mio-email-detail > .mio-email-reader { max-width:1120px; width:100%; height:min(900px,92vh); border-radius:12px; background:#fff; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 18px 70px #12283c55; text-align:left; }
+.mio-email-detail > .mio-email-reader { max-width:1120px; width:100%; height:min(900px,92vh); border-radius:12px; background:#fff; display:flex; flex-direction:column; overflow-y:auto; box-shadow:0 18px 70px #12283c55; text-align:left; }
 .mio-email-reader-header { display:flex; justify-content:space-between; align-items:flex-start; gap:20px; padding:20px 24px; border-bottom:1px solid #dde6eb; }
 .mio-email-reader-header h2 { font-size:22px; line-height:1.3; margin:8px 0 0; }
 .mio-email-reader-meta { padding:12px 24px; background:#f7f9fb; }
@@ -82,8 +82,12 @@
 .mio-email-reader-meta dd { margin:0; overflow-wrap:anywhere; }
 .mio-email-reader-tools { display:flex; gap:8px; padding:12px 24px; border-bottom:1px solid #e1e8ed; flex-wrap:wrap; }
 .mio-email-reader-categories { padding:8px 24px; }
-.mio-email-reader-content { flex:1; min-height:100px; overflow:auto; padding:8px 24px 24px; }
-.mio-email-reader-content iframe { display:block; width:100%; height:100%; min-height:350px; border:1px solid #e6ebee; border-radius:5px; background:white; }
+.mio-email-reader-content { flex:none; min-height:260px; padding:8px 24px 24px; }
+.mio-email-reader-content iframe { display:block; width:100%; height:420px; min-height:350px; border:1px solid #e6ebee; border-radius:5px; background:white; }
+.mio-email-reader-attachments { padding:12px 24px; border-bottom:1px solid #e1e8ed; display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
+.mio-email-reader-attachments ul { width:100%; margin:0; padding:0; list-style:none; }
+.mio-email-reader-attachments li { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:7px 0; overflow-wrap:anywhere; }
+.mio-email-reader-attachments p { width:100%; color:#9a2020; }
 .mio-email-plain,.mio-email-reply pre { white-space:pre-wrap; overflow-wrap:anywhere; font:15px/1.65 system-ui,sans-serif; color:#223442; }
 .mio-email-time-picker { position:fixed; inset:0; z-index:1200; background:#142c4866; display:grid; place-items:center; padding:20px; }
 .mio-email-time-picker section { width:min(540px,100%); padding:24px; border-radius:12px; background:#fff; text-align:left; }

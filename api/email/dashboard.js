@@ -35,6 +35,8 @@ import { EMAIL_CATEGORIES, normalizeCategories } from '../../lib/email/categorie
 import { toIndex } from '../../lib/email/resolution.js'
 import { normalizeFolderSettings } from '../../lib/email/folders.js'
 import { createClient } from '@supabase/supabase-js'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import { PUBLIC_SUPABASE_URL } from '../../src/mioSupabasePublic.js'
 
 const PRIMARY_MAILBOX = 'ben@beveridgelawfirm.com'
@@ -125,6 +127,7 @@ export default async function handler(req, res) {
       case 'folders': return folders(req, res, user)
       case 'messages': return messages(req, res, user)
       case 'message': return message(req, res, user)
+      case 'attachment': return attachment(req, res, user)
       case 'thread': return thread(req, res, user)
       case 'move_to_read': return await moveToRead(req, res, user)
       case 'classify': return classify(req, res, user)
@@ -239,14 +242,39 @@ async function messages(req, res, user) {
 
 async function message(req, res, user) {
   const id = String((req.query && req.query.id) || '')
-  const accountEmail = String((req.query && req.query.accountEmail) || '')
-  if (!id) return res.status(400).json({ ok: false, error: 'A message id is required.' })
+  const accountEmail = String((req.query && req.query.accountEmail) || '').trim().toLowerCase()
+  if (!id || !DEFAULT_MAILBOXES.includes(accountEmail)) return res.status(400).json({ ok: false, error: 'A source mailbox and message id are required.' })
   const store = createEmailTokenStore()
   const connection = accountEmail ? await tokenForMailbox(store, user.id, accountEmail) : null
-  const token = connection?.token || (await store.listForUser(user.id))[0]
-  if (!token) return res.status(409).json({ ok: false, error: 'Connect a mailbox first.' })
+  const token = connection?.token
+  if (!token) return res.status(409).json({ ok: false, error: 'Connect the source mailbox first.' })
   const { data } = await graphMail.getMessage({ accessToken: token.accessToken, accountEmail: connection?.base === '/me' ? '' : accountEmail, messageId: id })
-  return res.status(200).json({ ok: true, message: normalizeMessage(data, accountEmail, data.parentFolderId || '') })
+  let attachments = []
+  let attachmentError = ''
+  if (data.hasAttachments) {
+    try {
+      const result = await graphMail.listMessageAttachments({ accessToken: token.accessToken, accountEmail, messageId: id })
+      attachments = (result.data.value || []).map(item => ({ id: item.id, name: item.name || 'Attachment', size: item.size || 0, contentType: item.contentType || '', isInline: Boolean(item.isInline) }))
+    } catch (error) { attachmentError = error.message || 'Could not list attachments.' }
+  }
+  return res.status(200).json({ ok: true, message: { ...normalizeMessage(data, accountEmail, data.parentFolderId || ''), attachments, attachmentError } })
+}
+
+async function attachment(req, res, user) {
+  const id = String(req.query?.id || ''), attachmentId = String(req.query?.attachmentId || '')
+  const accountEmail = String(req.query?.accountEmail || '').trim().toLowerCase()
+  if (!id || !attachmentId || !DEFAULT_MAILBOXES.includes(accountEmail)) return res.status(400).json({ ok: false, error: 'A source mailbox, message and attachment are required.' })
+  const connection = await tokenForMailbox(createEmailTokenStore(), user.id, accountEmail)
+  if (!connection?.token) return res.status(409).json({ ok: false, error: 'Connect the source mailbox first.' })
+  const { data } = await graphMail.getMessageAttachment({ accessToken: connection.token.accessToken, accountEmail, messageId: id, attachmentId })
+  if (!['#microsoft.graph.fileAttachment', '#microsoft.graph.itemAttachment'].includes(data['@odata.type'])) return res.status(422).json({ ok: false, error: 'This attachment type cannot be downloaded here.' })
+  const stream = await graphMail.streamMessageAttachment({ accessToken: connection.token.accessToken, accountEmail, messageId: id, attachmentId })
+  const filename = String(data.name || 'attachment').replace(/[\r\n\\/]/g, '_').slice(0, 180)
+  res.setHeader('Content-Type', 'application/octet-stream')
+  res.setHeader('Content-Disposition', `attachment; filename="${filename.replace(/[";]/g, '_')}"`)
+  res.setHeader('X-Content-Type-Options', 'nosniff')
+  res.status(200)
+  await pipeline(Readable.fromWeb(stream), res)
 }
 
 async function thread(req,res,user){

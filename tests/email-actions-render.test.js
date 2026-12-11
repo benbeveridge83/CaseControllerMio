@@ -17,12 +17,13 @@ test('email reader, matter navigation, time defaults and partial bulk moves pres
   const ben = 'ben@beveridgelawfirm.com', service = 'service@beveridgelawfirm.com'
   const messages = [ben, service].map(accountEmail => ({ id: 'same-id', accountEmail, folderId: 'inbox', folderName: 'Inbox', subject: 'Proposed order', from: 'client@example.test', bodyPreview: 'Please see attached order', receivedDateTime: '2026-12-03T14:00:00Z' }))
   messages[0].responseSentAt = '2026-12-04T15:00:00Z'
+  messages[0].hasAttachments = true
   const matters = [{ id: 'm1', name: 'Divorce 12345', extra_info: { opposing_parties: [{ counsel: { name: 'Counsel', email: 'counsel@example.test' } }] }, clients: { first_name: 'Muhammed', last_name: 'Sallah', email: 'client@example.test' } }]
   const moved = [], billed = [], drafted = [], destinations = []
   Object.assign(emailClient, {
     status: async () => ({ accounts: [{ accountEmail: ben }] }), folders: async () => ({ folders: [] }), getSettings: async () => ({ settings: {} }), resolutions: async () => ({ resolutions: {} }), messages: async () => ({ messages }),
     classify: async () => ({ categories: ['orders'], topics: {} }),
-    message: async (id, accountEmail) => ({ message: { ...messages.find(m => m.accountEmail === accountEmail), bodyType: 'html', body: '<p>Hello Ben,<br>Please review.</p><script>alert(1)</script><img src="https://tracking.test/pixel">' } }),
+    message: async (id, accountEmail) => ({ message: { ...messages.find(m => m.accountEmail === accountEmail), attachments: accountEmail === ben ? [{ id: 'notice-id', name: 'Notice.pdf', size: 1024 }] : [], bodyType: 'html', body: '<p>Hello Ben,<br>Please review.</p><script>alert(1)</script><img src="https://tracking.test/pixel">' } }),
     moveToRead: async (id, accountEmail, destinationId) => { moved.push([id, accountEmail]); destinations.push(destinationId); if (accountEmail === service && !destinationId) throw Object.assign(new Error('Choose Service Read folder'), { code: 'READ_FOLDER_AMBIGUOUS', folders: [{ id: 'inbox-read', path: 'Inbox / Read' }, { id: 'archive-read', path: 'Archive / Read' }] }) },
     draft: async message => { drafted.push(message); return { body: `Reply draft for ${message.accountEmail}` } },
   })
@@ -81,6 +82,8 @@ test('email reader, matter navigation, time defaults and partial bulk moves pres
     await act(async () => document.querySelector('.mio-email-row-main').click())
     const dialog = document.querySelector('[role=dialog]')
     assert.ok(dialog)
+    assert.equal(dialog.querySelector('[aria-label="Attachments"]').textContent.includes('Notice.pdf'), true)
+    assert.ok(dialog.querySelector('.mio-email-reader-attachments').compareDocumentPosition(dialog.querySelector('.mio-email-reader-tools')) & 4, 'Email and attachments appear before reply controls')
     const frame = dialog.querySelector('iframe')
     assert.ok(frame.srcdoc.includes('Hello Ben'))
     assert.ok(!frame.srcdoc.includes('<script>'))
