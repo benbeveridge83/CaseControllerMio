@@ -799,6 +799,20 @@ function MessageRow({ assignmentReady = true, assignmentOptions, peopleFor, onAs
 
 function MessageDetail({ assignmentControl, onArchive, onReviewSetting, onReply, message, categorizedMessage, resolutions, drafts, onToggle, onDraft, onClose, onMove, onTime, moving, actionError, onEditDraft }) {
   const panel = useRef(null)
+  const [downloading, setDownloading] = useState('')
+  const [downloadError, setDownloadError] = useState('')
+  async function downloadAttachment(attachment) {
+    setDownloading(attachment.id); setDownloadError('')
+    try {
+      const blob = await emailClient.downloadAttachment(message.id, message.accountEmail, attachment.id)
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url; link.download = attachment.name || 'attachment'
+      document.body.appendChild(link); link.click(); link.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 60000)
+    } catch (error) { setDownloadError(error.message || 'Could not download attachment.') }
+    finally { setDownloading('') }
+  }
   const doc = useMemo(() => message.body && (message.bodyType?.toLowerCase() === 'html' || /<\/?(?:html|div|p|table|br)\b/i.test(message.body)) ? emailDocument(message.body) : '', [message.body, message.bodyType])
   useEffect(() => {
     const previous = document.activeElement
@@ -821,14 +835,19 @@ function MessageDetail({ assignmentControl, onArchive, onReviewSetting, onReply,
     <section className="mio-email-reader" role="dialog" aria-modal="true" aria-label={message.subject || 'Email'} tabIndex={-1} ref={panel}>
       <header className="mio-email-reader-header"><div><span className="mio-email-mailbox-chip">{mailboxLabel(message.accountEmail)} mailbox</span><h2>{message.subject || '(no subject)'}</h2></div><button onClick={onClose}>Close</button></header>
       <div className="mio-email-reader-meta"><dl><dt>From</dt><dd>{message.from || '—'}</dd><dt>To</dt><dd>{(message.to || []).join(', ') || '—'}</dd>{message.cc?.length > 0 && <><dt>Cc</dt><dd>{message.cc.join(', ')}</dd></>}<dt>Received</dt><dd>{messageDate(message.receivedDateTime)} Central</dd><dt>Mailbox</dt><dd>{message.accountEmail}</dd><dt>Folder</dt><dd>{message.folderName || 'Unknown folder'}</dd></dl></div>
+      <section className="mio-email-reader-attachments" aria-label="Attachments">
+        <strong>Attachments</strong>
+        {message.loadingBody ? <span>Loading attachments…</span> : message.attachmentError ? <span role="alert">{message.attachmentError}</span> : message.attachments?.length ? <ul>{message.attachments.map(file => <li key={file.id}><span>{file.name} {file.size ? `(${(file.size / 1024).toFixed(0)} KB)` : ''}</span><button disabled={Boolean(downloading)} onClick={() => downloadAttachment(file)}>{downloading === file.id ? 'Downloading…' : 'Download'}</button></li>)}</ul> : <span>{message.hasAttachments ? 'No downloadable attachments found.' : 'None'}</span>}
+        {downloadError && <p role="alert">{downloadError}</p>}
+      </section>
+      <div className="mio-email-reader-content">
+        {message.loadingBody ? <p role="status">Loading email…</p> : message.bodyError ? <p role="alert">Could not load the full email: {message.bodyError}</p> : doc ? <><p className="mio-email-note">External images are blocked.</p><iframe title="Email content" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" srcDoc={doc} /></> : <div className="mio-email-plain">{message.body || message.bodyPreview || '(no body)'}</div>}
+        {draft && <section className="mio-email-reply"><h3>Suggested reply</h3><textarea aria-label="Edit suggested reply" value={draft} onChange={e => onEditDraft(e.target.value)} /></section>}
       {assignmentControl}
       {actionError && <p className="mio-email-error" role="alert">{actionError}</p>}
       {categorizedMessage.settingAlert && <section className={`mio-email-setting-detail ${categorizedMessage.settingReviewed ? 'reviewed' : categorizedMessage.settingAlert.level}`}><strong>⚠ {categorizedMessage.settingReviewed ? 'Setting alert reviewed' : categorizedMessage.settingAlert.title}</strong><p>{[...categorizedMessage.settingAlert.dates, ...categorizedMessage.settingAlert.times].join(' · ') || 'Date/time not clear. Review the email and any notice attachment.'}</p><p>{categorizedMessage.settingAlert.context}</p><small>{categorizedMessage.settingAlert.scope}</small><button onClick={() => onReviewSetting(categorizedMessage, !categorizedMessage.settingReviewed)}>{categorizedMessage.settingReviewed ? 'Reopen setting alert' : 'Mark setting reviewed'}</button></section>}
       <div className="mio-email-reader-tools">{onArchive && <button disabled={moving || message.loadingBody} onClick={onArchive}>Save PDF to client file</button>}<button disabled={message.loadingBody} onClick={() => onReply(message)}>Reply</button><button disabled={moving || message.loadingBody} onClick={() => onReply(message, false, true)}>Reply and move to Read</button><button disabled={moving || message.loadingBody} onClick={() => onReply(message, false, true, true)}>Draft reply and move to Read</button><button disabled={message.loadingBody} onClick={() => onReply(message, true)}>Reply all</button><button disabled={moving || message.loadingBody} onClick={() => onReply(message, true, true)}>Reply all and move to Read</button><button disabled={moving || message.loadingBody} onClick={onMove}>Move to Read · {mailboxLabel(message.accountEmail)}</button><button onClick={onTime}>◷ Add time</button><button onClick={() => onDraft(categorizedMessage)}>Suggest a reply</button></div>
       <div className="mio-email-reader-categories"><CategoryBadges message={{ ...categorizedMessage, categories: categorizedMessage.categories || [] }} resolutions={resolutions} onToggle={onToggle} /></div>
-      <div className="mio-email-reader-content">
-        {message.loadingBody ? <p role="status">Loading email…</p> : message.bodyError ? <p role="alert">Could not load the full email: {message.bodyError}</p> : doc ? <><p className="mio-email-note">External images are blocked.</p><iframe title="Email content" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" srcDoc={doc} /></> : <div className="mio-email-plain">{message.body || message.bodyPreview || '(no body)'}</div>}
-        {draft && <section className="mio-email-reply"><h3>Suggested reply</h3><textarea aria-label="Edit suggested reply" value={draft} onChange={e => onEditDraft(e.target.value)} /></section>}
       </div>
     </section>
   </div>, document.body)
