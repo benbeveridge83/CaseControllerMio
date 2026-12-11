@@ -34,13 +34,13 @@ export async function archiveIdentity(raw, accountEmail) {
   const canonical = JSON.stringify({messageId:messageId || `${accountEmail}:${raw.id}`,from,to,cc,subject:raw.subject || '',date,body:raw.body})
   const snapshotKey = await digest(canonical)
   const rootId = (headers.references || headers['in-reply-to'] || messageId).match(/<[^>]+>/)?.[0]?.toLowerCase() || raw.conversationId || snapshotKey
-  const threadKey = await digest(rootId)
+  const threadKey = await digest(raw.conversationId || rootId)
   const subject = chainSubject(raw.subject), threadFolder = `${safeName(subject,60)} [${threadKey.slice(0,12)}]`
   const short = person => safeName(person?.name?.trim().split(/\s+/).at(-1) || person?.address?.split('@')[0] || 'Unknown',20)
   const summary = (list,label) => list.length ? ` - ${label} ${short(list[0])}${list.length>1?` +${list.length-1}`:''}` : ''
   const stamp = new Date(date).toISOString().replace(/[-:]/g,'').replace('T','-').slice(0,15)+'Z'
   const fileName = `${stamp} - ${safeName(subject,45)} - From ${short(from)}${summary(to,'To')}${summary(cc,'CC')} [${snapshotKey.slice(0,16)}].pdf`
-  return {snapshotKey,threadKey,threadFolder,fileName,subject:raw.subject || '(no subject)',chainSubject:subject,date,from,to,cc,accountEmail,sourceId:raw.id,internetMessageId:messageId}
+  return {snapshotKey,threadKey,threadFolder,conversationId:raw.conversationId || '',fileName,subject:raw.subject || '(no subject)',chainSubject:subject,date,from,to,cc,accountEmail,sourceId:raw.id,internetMessageId:messageId}
 }
 export function archiveSearch(rows, query = '') {
   const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean)

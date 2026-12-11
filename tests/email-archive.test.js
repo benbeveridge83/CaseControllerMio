@@ -35,7 +35,7 @@ test('PDF preserves headers, full readable message and quoted history; retries a
  for(const expected of ['Katie Hamilton','Mia Donnelly','Quoted prior email','Order.pdf'])assert.ok(text.includes(expected),expected)
  await parsed.cleanup()
 })
-function fixture(){
+function fixture({conversation=false}={}){
  let record=null, registered=0, uploads=0, failRegister=false, file=null
  const blobs=new Map()
  const db={
@@ -50,8 +50,10 @@ function fixture(){
    const q={
     update:values=>{patch=values;return q},
     eq:(key,value)=>{if(key==='lease_token')token=value;return q},
-    select:async()=>{if(token!==record.lease_token)return {data:[]};Object.assign(record,patch);return {data:[structuredClone(record)]}},
-    then:resolve=>{if(token===record.lease_token)Object.assign(record,patch);resolve({})}
+    select:()=>patch ? Promise.resolve(token===record?.lease_token ? (Object.assign(record,patch),{data:[structuredClone(record)]}) : {data:[]}) : q,
+    order:()=>q,
+    range:async()=>({data:record?.status==='ready'?[structuredClone(record)]:[]}),
+    then:resolve=>{if(token===record?.lease_token)Object.assign(record,patch);resolve({})}
    };return q
   },
   storage:{from:()=>({
@@ -60,7 +62,8 @@ function fixture(){
   })}
  }
  const graph=async(path,options={})=>{
-  if(path.startsWith('/users/'))return structuredClone(raw)
+  if(conversation && path.includes('$filter='))return {value:[{id:raw.id,isDraft:false,conversationId:'conversation-1',sentDateTime:raw.sentDateTime},{id:'unsent-draft',isDraft:true}], '@odata.nextLink':''}
+  if(path.startsWith('/users/'))return {...structuredClone(raw),...(conversation?{conversationId:'conversation-1'}:{})}
   if(path.startsWith('/me/drive/root:'))return {id:'matter-folder',folder:{},parentReference:{driveId:'drive'}}
   if(path.endsWith(':/Emails'))return {id:'emails',folder:{}}
   if(path.startsWith('/drives/drive/items/emails:/'))return {id:'chain',folder:{}}
@@ -77,6 +80,14 @@ test('two verified copies, resumable catalog failure, and repeat saves reuse one
  assert.equal(f.uploads,1);assert.equal(f.record.status,'pending');assert.equal(f.record.lease_token,null);assert.equal(f.blobs.size,1)
  f.fail=false;const saved=await f.service.save(message,matter,'All Matters/Sallah');assert.equal(saved.alreadySaved,false);assert.equal(f.uploads,1);assert.equal(f.record.status,'ready');assert.equal(f.registered,1)
  const repeat=await f.service.save(message,matter,'All Matters/Sallah');assert.equal(repeat.alreadySaved,true);assert.equal(f.uploads,1);assert.equal(f.blobs.size,1)
+})
+test('saving a conversation discovers its messages and reuses existing snapshots on retry',async()=>{
+ const f=fixture({conversation:true})
+ const first=await f.service.saveConversation(message,matter,'All Matters/Sallah')
+ assert.equal(first.count,1);assert.equal(first.saved,1)
+ const second=await f.service.saveConversation(message,matter,'All Matters/Sallah')
+ assert.equal(second.count,1);assert.equal(second.saved,0);assert.equal(f.uploads,1)
+ assert.equal(f.record.payload.conversationId,'conversation-1')
 })
 test('billing save merges with a pending reply or move; preserves edited time and never bills twice on retry',()=>{
  const reply=emailBillingProposals([message],'reply',()=>({rate:300}),'reply-event')[0];reply.minutes=12;reply.description='Review and reply to counsel'

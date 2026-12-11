@@ -22,6 +22,7 @@ export function createArchiveService({db,userId,graph,readGraphFile,registerDocu
     const base=`/users/${enc(message.accountEmail)}/messages/${enc(message.id)}`
     const raw=await graph(`${base}?$select=id,subject,from,toRecipients,ccRecipients,body,sentDateTime,receivedDateTime,internetMessageId,internetMessageHeaders,conversationId,isDraft,hasAttachments`)
     const identity=await archiveIdentity(raw,message.accountEmail), token=crypto.randomUUID()
+    if (message.archiveThreadFolder) identity.threadFolder = message.archiveThreadFolder
     const root=validatedRoot(rootPath)
     const initial={...identity,rootPath:root,matterName:matter.name,clientName:message.archiveClientName || '',matterId:String(matter.id)}
     let record=must(await db.rpc('claim_email_archive',{p_matter_id:String(matter.id),p_snapshot_key:identity.snapshotKey,p_payload:initial,p_token:token}))
@@ -84,6 +85,39 @@ export function createArchiveService({db,userId,graph,readGraphFile,registerDocu
       throw error
     }
   }
+  async function saveConversation(message,matter,rootPath) {
+    const account = String(message.accountEmail || '').trim().toLowerCase()
+    if (!account || !message.id) throw new Error('Choose a source email before saving its conversation.')
+    const base = `/users/${enc(account)}/messages`
+    let conversationId = message.conversationId
+    if (!conversationId) {
+      const original = await graph(`${base}/${enc(message.id)}?$select=id,conversationId`)
+      conversationId = original.conversationId
+    }
+    if (!conversationId) throw new Error('Outlook did not provide a conversation ID. Save this email manually.')
+    const filter = enc(`conversationId eq '${conversationId.replaceAll("'", "''")}'`)
+    let next = `${base}?$filter=${filter}&$select=id,isDraft,conversationId,receivedDateTime,sentDateTime,internetMessageId&$top=50`
+    const seenPages = new Set(), found = new Map()
+    while (next) {
+      if (seenPages.size >= 20 || seenPages.has(next)) throw new Error('Could not retrieve the complete email conversation.')
+      if (next.startsWith('http') && !next.startsWith('https://graph.microsoft.com/v1.0/')) throw new Error('Invalid conversation continuation page.')
+      seenPages.add(next)
+      const page = await graph(next)
+      for (const item of page.value || []) if (item.id && !item.isDraft) found.set(item.id, item)
+      next = page['@odata.nextLink'] || ''
+    }
+    if (!found.size) throw new Error('No sent or received messages were found in this conversation.')
+    const ordered = [...found.values()].sort((a,b) => String(a.sentDateTime || a.receivedDateTime || '').localeCompare(String(b.sentDateTime || b.receivedDateTime || '')))
+    const previous = (await list()).find(row => row.matter_id === String(matter.id) && row.payload.accountEmail === account && row.payload.conversationId === conversationId)
+    let threadFolder = previous?.payload.threadFolder || ''
+    const results = []
+    for (const item of ordered) {
+      const result = await save({ ...message, id: item.id, accountEmail: account, conversationId, archiveThreadFolder: threadFolder }, matter,rootPath)
+      threadFolder ||= result.record.payload.threadFolder
+      results.push(result)
+    }
+    return { count: results.length, saved: results.filter(result => !result.alreadySaved).length, results }
+  }
   async function list() {
     const result=[]
     for(let offset=0;;offset+=500) {
@@ -95,5 +129,5 @@ export function createArchiveService({db,userId,graph,readGraphFile,registerDocu
     const blob=must(await db.storage.from(ARCHIVE_BUCKET).download(record.payload.storagePath))
     const url=URL.createObjectURL(blob), link=document.createElement('a');link.href=url;link.download=record.payload.fileName;link.click();setTimeout(()=>URL.revokeObjectURL(url),60000)
   }
-  return {save,list,open}
+  return {save,saveConversation,list,open}
 }

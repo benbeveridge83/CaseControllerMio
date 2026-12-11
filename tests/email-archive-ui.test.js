@@ -14,7 +14,7 @@ test('archive confirmation keeps failed rows selected, preserves matter choice a
  const root=createRoot(document.getElementById('root')),saves=[],queued=[]
  const messages=['one','two'].map(id=>({id,subject:id,accountEmail:'ben@example.test',matches:[{matterId:'m1'}]}))
  let fail=true
- const service={save:async(message,matter,path)=>{saves.push({message,matter,path});if(message.id==='two'&&fail)throw new Error('OneDrive unavailable');return {record:{id:message.id},alreadySaved:false}}}
+ const service={saveConversation:async(message,matter,path)=>{saves.push({message,matter,path});if(message.id==='two'&&fail)throw new Error('OneDrive unavailable');return {count:1,saved:1,results:[{record:{id:message.id,payload:{}},alreadySaved:false}]}}}
  try {
   const {default:Archive}=await import(path.href)
   await act(async()=>{root.render(React.createElement(Archive,{messages,matters:[{id:'m1',name:'Divorce',clients:{first_name:'Jane',last_name:'Client'}}],service,defaultsFor:()=> 'All Matters/Jane',onSaved:(...args)=>queued.push(args),onClose:()=>{}}))})

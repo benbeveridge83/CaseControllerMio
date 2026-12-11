@@ -67,7 +67,24 @@ export default function EmailDashboard({ userId, peopleFor = () => [], onAddCase
   }
   const [billingRows, setBillingRows] = useState(() => { try { const rows = JSON.parse(localStorage.getItem(emailBillingStorageKey(userId)) || '[]'); return Array.isArray(rows) ? rows : [] } catch { return [] } })
   const [archiveMessages, setArchiveMessages] = useState(null)
+  const [archiveNotice, setArchiveNotice] = useState('')
+  const archiveLocks = useRef(new Map())
   function openArchive(items) { setSelectedMessage(null); setArchiveMessages(items) }
+  async function syncConversation(message, matterId = '') {
+    if (!archiveService?.saveConversation) throw new Error('Email filing is unavailable. Retry after reconnecting Mio and OneDrive.')
+    const id = matterId || (message.matches?.length === 1 ? String(message.matches[0].matterId) : '')
+    const matter = matchingMatters.find(item => String(item.id) === String(id))
+    if (!matter) throw new Error('Choose and confirm one open matter before filing this email.')
+    const root = archiveDefaultsFor(id)
+    if (!root) throw new Error('This matter needs an existing OneDrive folder. Set its E-file folder or save the conversation manually before moving the email.')
+    const key = `${message.accountEmail}:${message.conversationId || message.id}:${id}`
+    if (archiveLocks.current.has(key)) return archiveLocks.current.get(key)
+    const task = archiveService.saveConversation({ ...message, archiveClientName: clientNameFor(matter) }, matter, root)
+      .then(result => { setArchiveNotice(`${result.count} message(s) in this conversation filed to ${matter.name} (${result.saved} new).`); return result })
+      .finally(() => archiveLocks.current.delete(key))
+    archiveLocks.current.set(key, task)
+    return task
+  }
   function archivedEmail(message, matter, result) {
     if (!result.alreadySaved) {
       const proposals = emailBillingProposals([{ ...message, matches: [{ matterId: String(matter.id) }] }], 'save', billingDefaultsFor).map(row => ({ ...row, archiveId: result.record.id, savedToClientFile: true }))
@@ -154,6 +171,7 @@ export default function EmailDashboard({ userId, peopleFor = () => [], onAddCase
     for (const message of unique) {
       setNotice(`Moving ${moved.size + failures.length + 1} of ${unique.length} to Read…`)
       try {
+        await syncConversation(message)
         await emailClient.moveToRead(message.id, message.accountEmail, readDestinations[message.accountEmail]?.id)
         const key = emailMessageKey(message); moved.add(key)
         if (browserMessages.some(item => emailMessageKey(item) === key)) setFolderCount(count => count == null ? null : Math.max(0, count - 1))
@@ -189,6 +207,11 @@ export default function EmailDashboard({ userId, peopleFor = () => [], onAddCase
       matches: matchMessageToMatters({ subject: result?.subject || '', body: result?.bodyText || '', from: message.accountEmail, to: result?.to || [], cc: result?.cc || [] }, matchingMatters, matterIndex),
     } : message
     queueEmailBilling([sentMessage], message.composeNew ? 'new' : 'reply', result?.draftKey || '')
+    if (!message.composeNew) {
+      void syncConversation(message).catch(error => setError(`Reply sent, but the conversation could not be filed: ${error.message}`))
+      // Outlook may place the sent reply in Sent Items after the send API returns.
+      setTimeout(() => void syncConversation(message).catch(error => setError(`The sent conversation still needs filing: ${error.message}`)), 12000)
+    }
     setTimeout(() => setResponseRevision(value => value + 1), 2000)
     const key = emailMessageKey(message)
     setDrafts(current => { const next = { ...current }; delete next[key]; return next })
@@ -203,6 +226,7 @@ export default function EmailDashboard({ userId, peopleFor = () => [], onAddCase
     if(!assignmentReady){setError('Wait for saved email assignments to load before adding time.');return}
     const context = emailTimeContext(message, matterId)
     if (!context.matter_id) { setTimeMessage(message); return }
+    void syncConversation(message, context.matter_id).catch(error => setError(`Time entry opened, but the conversation could not be filed: ${error.message}`))
     setSelectedMessage(null)
     onAddTime?.(context)
   }
@@ -533,6 +557,7 @@ export default function EmailDashboard({ userId, peopleFor = () => [], onAddCase
       {Object.entries(readDestinations).map(([account, folder]) => <p key={account} className="mio-email-note">{mailboxLabel(account)} → {folder.path} <button onClick={() => { const next = { ...readDestinations }; delete next[account]; setReadDestinations(next); try { localStorage.setItem(`mio-email-read-destinations-v1:${userId}`, JSON.stringify(next)) } catch {} }}>Change Read destination</button></p>)}
       {dashboardMessages.some(message => message.settingAlert && !message.settingReviewed) && <section className="mio-email-settings-banner" role="status"><strong>⚠ {dashboardMessages.filter(message => message.settingAlert && !message.settingReviewed).length} hearing / setting emails need review.</strong><button onClick={() => { setFilters({ matter: '', client: '', counsel: '', mailbox: '' }); setIncludeReviewedSettings(false); setView('alerts') }}>Review hearing & setting alerts</button><small>Verify the notice and date before calendaring. Sending a reply does not clear these alerts.</small></section>}
       {notice && <div className="mio-email-notice" role="status">{notice}</div>}
+      {archiveNotice && <div className="mio-email-notice" role="status">{archiveNotice}</div>}
       {warnings.map((warning, i) => <div key={i} className="mio-email-error" role="alert">{warning.accountEmail}: {warning.error}</div>)}
       {!loading && !(status.accounts || []).length && (
         <div className="mio-email-connection" role="status">
@@ -606,7 +631,16 @@ export default function EmailDashboard({ userId, peopleFor = () => [], onAddCase
       {showSignatureSettings && <EmailSignatureSettings db={supabase} userId={userId} initialAccount={newEmailAccount} onClose={() => setShowSignatureSettings(false)} />}
       {composing && <ReplyComposer signatureLoaded={signatureLoaded} signatureError={signatureError} signature={signatures[composing.message.accountEmail]} key={`${composing.message.accountEmail}:${composing.message.id}`} suggestReply={!!composing.suggestReply} moveAfterSend={!!composing.moveAfterSend} contacts={composeContacts} composeNew={!!composing.message.composeNew} userId={userId} message={composing.message} replyAll={composing.replyAll} initialText={composing.moveAfterSend && !composing.suggestReply ? '' : drafts[emailMessageKey(composing.message)] || ''} onConnect={connect} onClose={() => setComposing(null)} onSubmitted={handleReplySubmitted} />}
       {postReplyMove && <PostReplyMove message={postReplyMove} moving={moving} error={error} choices={readFolderChoices[postReplyMove.accountEmail] || []} onSaveFolder={folder => saveReadDestination(postReplyMove.accountEmail, folder)} onMove={() => moveRepliedOriginal(postReplyMove)} onKeep={finishReplyWithoutMove} />}
-      {showBillingReview && archiveMessages === null && !postReplyMove && <EmailBillingReview rows={billingRows} matters={matchingMatters} onChange={setBillingRows} onApprove={onApproveBilling} defaultsFor={billingDefaultsFor} onClose={() => setShowBillingReview(false)} />}
+      {showBillingReview && archiveMessages === null && !postReplyMove && <EmailBillingReview rows={billingRows} matters={matchingMatters} onChange={setBillingRows} onApprove={async context => {
+        const result = await onApproveBilling(context)
+        const source = [...messages, ...browserMessages].find(item => item.accountEmail === context.source_email_account && (item.id === context.source_email_message_id || item.internetMessageId && item.internetMessageId === context.source_email_internet_message_id))
+        if (source) await syncConversation(source, context.matter_id)
+        else {
+          const saved = await archiveService?.list()
+          if (!saved?.some(item => item.matter_id === context.matter_id && item.payload.accountEmail === context.source_email_account && item.payload.internetMessageId === String(context.source_email_internet_message_id || '').toLowerCase())) throw new Error('Time was saved, but the email is no longer in the dashboard. Open its Outlook folder and file the conversation from there.')
+        }
+        return result
+      }} defaultsFor={billingDefaultsFor} onClose={() => setShowBillingReview(false)} />}
       {archiveMessages !== null && archiveService && <EmailArchive messages={archiveMessages} matters={matchingMatters} service={archiveService} defaultsFor={archiveDefaultsFor} onSaved={archivedEmail} onClose={() => setArchiveMessages(null)} />}
       {timeMessage && <MatterTimePicker message={timeMessage} matters={matchingMatters} onClose={() => setTimeMessage(null)} onChoose={matterId => { addTime(timeMessage, matterId); setTimeMessage(null) }} />}
       {selectedMessage && (
