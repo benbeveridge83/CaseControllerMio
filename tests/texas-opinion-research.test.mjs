@@ -87,3 +87,27 @@ test('research still returns the retrieved opinions when generation is unavailab
   assert.equal(result.generationUnavailable,true)
   assert.equal(result.sources[0].id,'cl-44')
 })
+
+test('clipboard can omit or include numbered sources, links, and excerpts', async () => {
+  const {formatTexasResearchCopy} = await import('../src/paralegal/texas-research-result.js')
+  const result = {text:'Draft argument [1].',sources:[{
+    title:'Sample opinion',court:'Texas Supreme Court',decided_on:'2025-01-07',
+    citation:'123 S.W.3d 456',source_url:'https://www.courtlistener.com/opinion/46/',excerpt:'A [[material]] change.'
+  }]}
+  assert.equal(formatTexasResearchCopy(result,false),'Draft argument [1].')
+  assert.equal(formatTexasResearchCopy(result,true),[
+    'Draft argument [1].','Source opinions to review',
+    '[1] Sample opinion · Texas Supreme Court · 2025-01-07 · 123 S.W.3d 456\nhttps://www.courtlistener.com/opinion/46/\nExcerpt: A material change.'
+  ].join('\n\n'))
+  assert.equal(formatTexasResearchCopy({text:'No opinions.',sources:[]},true),'No opinions.')
+})
+
+test('Texas research mounts on the staff matter dashboard and receives the matter list in Paralegal', async () => {
+  const {readFile} = await import('node:fs/promises')
+  const {mountTexasResearch} = await import('../mio-texas-research-mount.js')
+  const source = await readFile(new URL('../src/App.jsx',import.meta.url),'utf8')
+  const transformed = mountTexasResearch(source)
+  assert.match(transformed,/clientDashboardTab === 'research' && isFirmStaffMember\(\).*\n\s*<TexasResearchHistory/)
+  assert.match(transformed,/<ParalegalPanel [^>]*matters=\{matters\}/)
+  assert.throws(()=>mountTexasResearch(transformed),/unique anchor/)
+})

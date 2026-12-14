@@ -10,7 +10,7 @@ const QUICK_PROMPTS = [
   'Summarize where we are on each Need to Set matter.'
 ]
 
-export default function ParalegalPanel({getSnapshot}) {
+export default function ParalegalPanel({getSnapshot, matters}) {
   const [mode,setMode]=useState('workflow')
   const [open,setOpen]=useState(true)
   const [message,setMessage]=useState('')
@@ -43,7 +43,7 @@ export default function ParalegalPanel({getSnapshot}) {
         <button type="button" aria-pressed={mode==='workflow'} onClick={()=>setMode('workflow')}>Need to Set</button>
         <button type="button" aria-pressed={mode==='research'} onClick={()=>setMode('research')}>Texas Case Research</button>
       </div>
-      <div hidden={mode!=='research'}><TexasResearchPanel /></div>
+      <div hidden={mode!=='research'}><TexasResearchPanel matters={matters} /></div>
       <div hidden={mode!=='workflow'}>
       <p style={{margin:'0 0 10px',color:'#475569',fontSize:13}}>Ask about Need to Set. This first preview can read the current workflow and suggest next steps; it cannot send email, change your calendar, file anything, or mark a step complete.</p>
       <OutlookConnect />
