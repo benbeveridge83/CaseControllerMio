@@ -69,3 +69,12 @@ test('delivery records an actionable error when Outlook is unavailable',async()=
  assert.equal(patches[0].notification_state,'failed')
  assert.match(patches[0].notification_error,/Connect Outlook/i)
 })
+
+test('a shared website form routes personal injury and family law to their own recipients',()=>{
+ const settings={family_law_form_ids:[],personal_injury_form_ids:[],
+  family_law_recipients:['family@example.com'],personal_injury_recipients:['injury@example.com']}
+ const lead={form_id:'shared-endpoint',status:'new'}
+ assert.deepEqual(notificationForLead({...lead,matter_kind:'injury'},settings).recipients,['injury@example.com'])
+ assert.deepEqual(notificationForLead({...lead,matter_kind:'family',family_type:'Divorce'},settings).recipients,['family@example.com'])
+ assert.equal(notificationForLead(lead,settings),null)
+})

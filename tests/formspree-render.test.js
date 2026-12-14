@@ -10,7 +10,7 @@ test('real React components render contact details, row controls, engagement opt
  try{
   const {MioPncRow,MioPncModal}=await server.ssrLoadModule('/src/MioPnc.jsx')
   const {SubmissionDetails}=await server.ssrLoadModule('/src/MioFormspree.jsx')
-  const {RecipientListEditor}=await server.ssrLoadModule('/src/MioFormspreeSettings.jsx')
+  const {RecipientListEditor,FormRouting}=await server.ssrLoadModule('/src/MioFormspreeSettings.jsx')
   const matter={id:'test',name:'Test Person',matter_type:'Other',matter_status:'PNC- Need to Consult',clients:{email:'test@example.invalid'}}
   const row=renderToStaticMarkup(React.createElement(MioPncRow,{matter,workflow:{state:{}},control:{},colSpan:6,onEdit:()=>{}}))
   for(const text of ['Edit','Close / remove from queue','Move to Consult- Need to Client'])assert.ok(row.includes(text),text)
@@ -29,5 +29,23 @@ test('real React components render contact details, row controls, engagement opt
   for(const text of ['Example Person','example@example.invalid','5551234567','Other Person','&lt;script&gt;'])assert.ok(details.includes(text),text)
   const recipients=renderToStaticMarkup(React.createElement(RecipientListEditor,{label:'Personal injury recipients',values:['owner@example.com','helper@example.com'],draft:'new@example.com',onDraft:()=>{},onAdd:()=>{},onRemove:()=>{}}))
   for(const text of ['Personal injury recipients','owner@example.com','helper@example.com','new@example.com','Add recipient','Remove owner@example.com'])assert.ok(recipients.includes(text),text)
+  assert.match(recipients,/helper@example\.com <small>Saved<\/small>/)
+  const emptyRecipients=renderToStaticMarkup(React.createElement(RecipientListEditor,{label:'Family law recipients'}))
+  assert.match(emptyRecipients,/No Mio recipients saved/)
+
+  const sharedRouting=renderToStaticMarkup(React.createElement(FormRouting,{
+   forms:[{id:'shared-endpoint',practices:new Set(['family_law','personal_injury'])}],
+   settings:{family_law_form_ids:[],personal_injury_form_ids:[]}
+  }))
+  assert.match(sharedRouting,/The same website form receives Family Law and Personal Injury inquiries/)
+  assert.match(sharedRouting,/<details><summary>Formspree IDs and routing overrides<\/summary>/)
+  assert.match(sharedRouting,/<select disabled="">/)
+  assert.doesNotMatch(sharedRouting,/Always use|Do not notify/)
+  const sentDetails=renderToStaticMarkup(React.createElement(SubmissionDetails,{lead:{
+   submitted_at:'2026-12-14T14:27:31Z',notified_at:'2026-12-14T14:27:35Z',
+   notification_state:'sent',notification_recipients:['helper@example.com']
+  }}))
+  assert.match(sentDetails,/Outlook accepted the notification for helper@example\.com/)
+  assert.match(sentDetails,/See Exchange message trace for mailbox delivery/)
  }finally{await server.close()}
 })
