@@ -84,7 +84,7 @@ test('authenticateUser posts a WCF-signed request and returns the hash', async (
   })
   const result = await client.authenticateUser('ben@example.com', 'hunter2')
   assert.equal(result.passwordHash, 'PWHASH-GUID-1')
-  assert.match(calls[0].options.body, /AuthenticateUserRequest/)
+  assert.match(calls[0].options.body, /AuthenticateRequest/)
   assert.match(calls[0].options.body, /ben@example\.com/)
   assert.equal(calls[0].options.headers.SOAPAction, 'urn:tyler:efm:services/IEfmUserService/AuthenticateUser')
 })
