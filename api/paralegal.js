@@ -95,17 +95,29 @@ async function texasResearch(req, res) {
     if (!question || question.length > 5000 || keywords.length > 320) {
       return res.status(400).json({ok:false,error:'Enter a question of up to 5,000 characters and up to 320 characters of optional search terms.'})
     }
+    const matterId = req.body?.matterId || null
+    if (matterId !== null && (typeof matterId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(matterId))) {
+      return res.status(400).json({ok:false,error:'Select a valid matter.'})
+    }
     const userDb = calendarUserDb(req)
+    if (matterId) {
+      const { data, error } = await userDb.from('matters').select('id').eq('id', matterId).maybeSingle()
+      if (error || !data) return res.status(400).json({ok:false,error:'The selected matter is unavailable.'})
+    }
+    const draft = req.body?.draft === true
     const db = { rpc:(_name, args) => userDb.rpc('mio_search_firm_texas_opinions', args) }
     const result = await answerTexasResearch({
-      question, keywords, db, draft:req.body?.draft === true,
+      question, keywords, db, draft,
       modelRequest:options => requestParalegalModel({
         ...options, gatewayKey:process.env.AI_GATEWAY_API_KEY || (!process.env.OPENAI_API_KEY ? process.env.VERCEL_OIDC_TOKEN : undefined),
         apiKey:process.env.ANTHROPIC_API_KEY, openaiKey:process.env.OPENAI_API_KEY,
         openaiModel:process.env.OPENAI_PARALEGAL_MODEL, model:process.env.ANTHROPIC_MODEL || undefined
       })
     })
-    return res.status(200).json({ok:true,...result})
+    const { data: saved, error: saveError } = await userDb.from('mio_research_history')
+      .insert({matter_id:matterId, question, keywords, draft, result}).select('id, matter_id').single()
+    if (saveError) console.warn('Could not save research history', {code:saveError.code})
+    return res.status(200).json({ok:true,...result,historyId:saved?.id || null,matterId:saved?.matter_id || null})
   } catch (error) {
     return res.status(error.statusCode || 500).json({ok:false,error:error.statusCode ? error.message : 'Texas opinion research could not complete the request.'})
   }
