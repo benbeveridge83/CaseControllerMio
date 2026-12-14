@@ -19,6 +19,7 @@ test('stable email identities survive moves and mailbox copies; a reply creates 
  assert.equal(a.threadFolder,reply.threadFolder);assert.notEqual(a.snapshotKey,reply.snapshotKey);assert.notEqual(a.fileName,reply.fileName)
  assert.match(a.fileName,/20261209-180100Z.*Hamilton.*Beveridge.*Donnelly/)
  assert.equal(matterRootFromEfile('C:\\OneDrive\\All Matters\\Open Cases\\Sallah\\E-file'),'All Matters/Open Cases/Sallah')
+ assert.equal(matterRootFromEfile('/All Matters/1. Open Cases/Murski, Matthew Modification 21-000630-CVD-361/E-filed'),'All Matters/1. Open Cases/Murski, Matthew Modification 21-000630-CVD-361')
  assert.equal(matterRootFromEfile('All Matters/Open Cases/Sallah'),'')
  assert.throws(()=>validatedRoot('../other'),/existing matter folder/)
  await assert.rejects(archiveIdentity({...raw,isDraft:true},'ben@example.test'),/Drafts/)

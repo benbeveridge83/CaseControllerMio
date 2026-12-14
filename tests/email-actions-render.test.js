@@ -37,9 +37,10 @@ test('email reader, matter navigation, time defaults and partial bulk moves pres
   const source = await fs.readFile(new URL('../src/email/EmailDashboard.jsx', import.meta.url), 'utf8')
   await fs.writeFile(componentPath, (await transformWithOxc(source.replace("import EmailAssignment from './EmailAssignment.jsx'", 'const EmailAssignment = () => null').replace("import EmailSignatureSettings from './EmailSignatureSettings.jsx'", 'const EmailSignatureSettings = () => null').replace("import { createAssignmentClient } from './assignmentClient.js'", 'const createAssignmentClient = () => ({load: async () => ({})})').replace("import { loadSignatures } from './signatureClient.js'", 'const loadSignatures = async () => ({})').replace("import EmailArchive from './EmailArchive.jsx'", 'const EmailArchive = () => null').replace("import './emailDashboard.css'", '').replace("import FloatingContents, { contentsJump } from './FloatingContents.jsx'", "import FloatingContents, { contentsJump } from './.email-floating-test.mjs'").replace("import ReplyComposer from './ReplyComposer.jsx'", 'const ReplyComposer = props => { globalThis.__emailReplyProps = props; return null }').replace("import EmailBillingReview from './EmailBillingReview.jsx'", 'const EmailBillingReview = () => null').replace("import FolderBrowser from './FolderBrowser.jsx'", "import FolderBrowser from './.email-folder-actions-test.mjs'").replace("import { emailClient } from './emailClient.js'", 'const emailClient = globalThis.__emailTestClient').replace("import { supabase } from '../supabaseClient.js'", 'const supabase = globalThis.__emailTestSupabase'), 'EmailDashboard.jsx', { jsx: { runtime: 'automatic' } })).code)
   const root = createRoot(document.getElementById('root'))
+  const archiveService = { saveConversation: async () => ({ count: 1, saved: 0, results: [] }), list: async () => [] }
   try {
     const { default: Dashboard } = await import(componentPath.href)
-    await act(async () => { root.render(React.createElement(Dashboard, { userId: 'u1', onAddTime: context => billed.push(context), archiveService: { saveConversation: async () => ({ count: 1, saved: 0, results: [] }), list: async () => [] }, archiveDefaultsFor: () => 'All Matters/Test' })); await new Promise(r => setTimeout(r, 25)) })
+    await act(async () => { root.render(React.createElement(Dashboard, { userId: 'u1', onAddTime: context => billed.push(context), archiveService, archiveDefaultsFor: () => 'All Matters/Test' })); await new Promise(r => setTimeout(r, 25)) })
     assert.equal(document.querySelectorAll('.mio-email-row').length, 2)
     assert.match(document.querySelectorAll('.mio-email-row')[0].textContent, /Ben/)
     assert.equal(document.querySelector('.mio-email-account-column span').textContent, ben)
@@ -75,6 +76,19 @@ test('email reader, matter navigation, time defaults and partial bulk moves pres
     await act(async () => button('Move to Read').click())
     assert.equal(button('Browse folders').textContent, 'Browse folders (113)')
     assert.match(document.querySelector('.mio-email-folder-content header').textContent, /0 loaded of 113/)
+    const billedBeforeNewsletter = JSON.parse(localStorage.getItem('mio-email-billing-review-v1:u1') || '[]').length
+    emailClient.browseMessages = async () => ({ messages: [{ id: 'newsletter', accountEmail: ben, subject: "Last Night's Update", from: 'newsletter@example.test' }], folder: { totalItemCount: 1, childFolderCount: 0 } })
+    await act(async () => button('Refresh folder').click())
+    await act(async () => button('Move to Read').click())
+    assert.deepEqual(moved.at(-1), ['newsletter', ben], 'Unassigned mail can move without a matter folder')
+    assert.equal(JSON.parse(localStorage.getItem('mio-email-billing-review-v1:u1') || '[]').length, billedBeforeNewsletter, 'Unassigned mail creates no billing proposal')
+    archiveService.saveConversation = async () => { throw new Error('Matter folder missing') }
+    emailClient.browseMessages = async () => ({ messages: [{ id: 'matched-no-folder', accountEmail: ben, subject: 'Matter email', from: 'client@example.test', conversationId: 'conversation-1' }], folder: { totalItemCount: 1, childFolderCount: 0 } })
+    await act(async () => button('Refresh folder').click())
+    await act(async () => button('Move to Read').click())
+    assert.deepEqual(moved.at(-1), ['matched-no-folder', ben], 'A filing failure does not block an Outlook move')
+    assert.match(document.body.textContent, /1 conversation\(s\) still need filing/)
+    archiveService.saveConversation = async () => ({ count: 1, saved: 0, results: [] })
     moved.length = 0; destinations.length = 0
     await act(async () => button('Orders').click())
     await act(async () => button('◷ Time').click())
@@ -108,7 +122,7 @@ test('email reader, matter navigation, time defaults and partial bulk moves pres
     assert.equal(button('Orders').textContent, 'Orders (1)')
     assert.equal(button('By Matter').textContent, 'By Matter (1)')
     const moveBilling = JSON.parse(localStorage.getItem('mio-email-billing-review-v1:u1') || '[]').filter(row => row.action === 'move')
-    assert.equal(moveBilling.length, 2, 'Failed moves must not propose billing; the filed folder email does')
+    assert.equal(moveBilling.length, 3, 'An Outlook move bills once even if filing needs retry; a failed Outlook move does not bill')
     assert.ok(moveBilling.every(row => row.accountEmail === ben && row.minutes === 6))
     assert.match(document.querySelector('.mio-email-row').textContent, /Service/)
     assert.equal(document.querySelector('.mio-email-row-select').checked, true)

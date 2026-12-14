@@ -13,7 +13,7 @@ export function matterRootFromEfile(value) {
   if (marker >= 0) path = path.slice(marker+1)
   if (/^[a-z]:|^https?:|^\[|\.\./i.test(path)) return ''
   const parts = path.replace(/^\/+|\/+$/g,'').split('/')
-  if (!/^e[- ]?files?$/i.test(parts.at(-1) || '')) return ''
+  if (!/^e[- ]?file(?:d|s)?$/i.test(parts.at(-1) || '')) return ''
   parts.pop(); return parts.join('/')
 }
 export function validatedRoot(value) {
