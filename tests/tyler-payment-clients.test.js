@@ -2,7 +2,7 @@
 // and ephemeral self-signed identities only; no Tyler endpoint or client data.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { paymentMeansCodeForType, parseTylerPaymentAccountList, parseTylerPaymentAccountTypeList } from '../lib/efiling/tylerPaymentAccount.js'
+import { paymentAccountTypeDescription, parseTylerPaymentAccountList, parseTylerPaymentAccountTypeList } from '../lib/efiling/tylerPaymentAccount.js'
 import { createTylerFirmServiceClient } from '../lib/efiling/tylerFirmServiceClient.js'
 import { buildGetFeesCalculationSoap, parseTylerFeesCalculationResponse, createTylerFeesClient } from '../lib/efiling/tylerFeesClient.js'
 import { signTylerSoapEnvelope } from '../lib/efiling/tylerXmlDsig.js'
@@ -51,22 +51,23 @@ function firmClient(http) {
   })
 }
 
-test('paymentMeansCodeForType maps the documented type codes', () => {
-  assert.equal(paymentMeansCodeForType('CC'), 'CreditCard')
-  assert.equal(paymentMeansCodeForType('WV'), 'Waiver')
-  assert.equal(paymentMeansCodeForType('BankAccount'), 'eCheck')
-  assert.equal(paymentMeansCodeForType('DD'), 'DrawDown')
-  assert.equal(paymentMeansCodeForType('Unknown'), 'Unknown')
+test('paymentAccountTypeDescription maps the documented account type codes', () => {
+  assert.equal(paymentAccountTypeDescription('CC'), 'Credit Card')
+  assert.equal(paymentAccountTypeDescription('WV'), 'Waiver')
+  assert.equal(paymentAccountTypeDescription('BankAccount'), 'eCheck (ACH)')
+  assert.equal(paymentAccountTypeDescription('DD'), 'Draw Down')
+  assert.equal(paymentAccountTypeDescription('Unknown'), '')
 })
 
-test('parseTylerPaymentAccountList extracts accounts and means codes', () => {
+test('parseTylerPaymentAccountList extracts accounts and type codes', () => {
   const accounts = parseTylerPaymentAccountList(ACCOUNT_LIST_XML)
   assert.equal(accounts.length, 3)
   assert.equal(accounts[0].paymentAccountId, 'acct-cc')
-  assert.equal(accounts[0].meansCode, 'CreditCard')
+  assert.equal(accounts[0].typeCode, 'CC')
+  assert.equal(accounts[0].typeDescription, 'Credit Card')
   assert.equal(accounts[0].cardLast4, '1234')
-  assert.equal(accounts[1].meansCode, 'DrawDown')
-  assert.equal(accounts[2].meansCode, 'Waiver')
+  assert.equal(accounts[1].typeDescription, 'Draw Down')
+  assert.equal(accounts[2].typeDescription, 'Waiver')
 })
 
 test('parseTylerPaymentAccountTypeList extracts code/description pairs', () => {
