@@ -42,3 +42,20 @@ test('no-hit requests do not ask the model to make up authority', async () => {
   })
   assert.deepEqual(result.sources,[])
 })
+
+test('configured OpenAI key powers Paralegal when Claude credentials are absent', async () => {
+  const {requestParalegalModel} = await import('../lib/paralegal/claude.js')
+  const messages = [{role:'user',content:'Summarize the authority.'}]
+  const result = await requestParalegalModel({
+    openaiKey:'test-key',system:'Use supplied passages.',messages,maxTokens:1600,
+    fetchImpl:async (url, options) => {
+      assert.equal(url,'https://api.openai.com/v1/responses')
+      const input = JSON.parse(options.body)
+      assert.equal(input.store,false)
+      assert.deepEqual(input.input,messages)
+      return {ok:true,json:async()=>({output:[{type:'message',content:[{type:'output_text',text:'Source-based answer.'}]}]})}
+    }
+  })
+  assert.equal(result.provider,'openai')
+  assert.equal(result.text,'Source-based answer.')
+})

@@ -35,7 +35,7 @@ export default function ParalegalPanel({getSnapshot}) {
 
   return <section style={{border:'1px solid #93c5fd',borderRadius:12,background:'#f8fbff',margin:'0 0 16px',overflow:'hidden'}}>
     <button type="button" onClick={()=>setOpen((value)=>!value)} style={{width:'100%',display:'flex',justifyContent:'space-between',alignItems:'center',gap:12,padding:'12px 14px',border:0,borderBottom:open?'1px solid #dbeafe':0,background:'#eff6ff',textAlign:'left'}}>
-      <span><strong style={{fontSize:16}}>Paralegal</strong><span style={{marginLeft:8,fontSize:11,fontWeight:800,color:'#1d4ed8',border:'1px solid #93c5fd',borderRadius:999,padding:'2px 7px'}}>Claude · read-only preview</span></span>
+      <span><strong style={{fontSize:16}}>Paralegal</strong><span style={{marginLeft:8,fontSize:11,fontWeight:800,color:'#1d4ed8',border:'1px solid #93c5fd',borderRadius:999,padding:'2px 7px'}}>Read-only</span></span>
       <span>{open?'▾':'▸'}</span>
     </button>
     {open&&<div style={{padding:14}}>

@@ -70,8 +70,9 @@ async function askParalegal(req, res) {
     await requireParalegalUser(req)
     const body = req.body && typeof req.body === 'object' ? req.body : {}
     const result = await askClaudeParalegal({
-      gatewayKey: process.env.AI_GATEWAY_API_KEY || process.env.VERCEL_OIDC_TOKEN,
+      gatewayKey: process.env.AI_GATEWAY_API_KEY || (!process.env.OPENAI_API_KEY ? process.env.VERCEL_OIDC_TOKEN : undefined),
       apiKey: process.env.ANTHROPIC_API_KEY,
+      openaiKey: process.env.OPENAI_API_KEY, openaiModel: process.env.OPENAI_PARALEGAL_MODEL,
       model: process.env.ANTHROPIC_MODEL || 'claude-sonnet-5',
       message: body.message,
       history: body.history,
@@ -94,15 +95,14 @@ async function texasResearch(req, res) {
     if (!question || question.length > 5000 || keywords.length > 320) {
       return res.status(400).json({ok:false,error:'Enter a question of up to 5,000 characters and up to 320 characters of optional search terms.'})
     }
-    const url = process.env.SUPABASE_URL || PUBLIC_SUPABASE_URL
-    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
-    if (!serviceKey) return res.status(503).json({ok:false,error:'Texas opinion research is not configured.'})
-    const db = createClient(url, serviceKey, {auth:{persistSession:false,autoRefreshToken:false}})
+    const userDb = calendarUserDb(req)
+    const db = { rpc:(_name, args) => userDb.rpc('mio_search_firm_texas_opinions', args) }
     const result = await answerTexasResearch({
       question, keywords, db, draft:req.body?.draft === true,
       modelRequest:options => requestParalegalModel({
-        ...options, gatewayKey:process.env.AI_GATEWAY_API_KEY || process.env.VERCEL_OIDC_TOKEN,
-        apiKey:process.env.ANTHROPIC_API_KEY, model:process.env.ANTHROPIC_MODEL || undefined
+        ...options, gatewayKey:process.env.AI_GATEWAY_API_KEY || (!process.env.OPENAI_API_KEY ? process.env.VERCEL_OIDC_TOKEN : undefined),
+        apiKey:process.env.ANTHROPIC_API_KEY, openaiKey:process.env.OPENAI_API_KEY,
+        openaiModel:process.env.OPENAI_PARALEGAL_MODEL, model:process.env.ANTHROPIC_MODEL || undefined
       })
     })
     return res.status(200).json({ok:true,...result})
