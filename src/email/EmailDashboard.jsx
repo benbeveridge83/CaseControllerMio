@@ -68,8 +68,23 @@ export default function EmailDashboard({ userId, peopleFor = () => [], onAddCase
   const [billingRows, setBillingRows] = useState(() => { try { const rows = JSON.parse(localStorage.getItem(emailBillingStorageKey(userId)) || '[]'); return Array.isArray(rows) ? rows : [] } catch { return [] } })
   const [archiveMessages, setArchiveMessages] = useState(null)
   const [archiveNotice, setArchiveNotice] = useState('')
+  const [pendingFilings, setPendingFilings] = useState(() => { try { return JSON.parse(localStorage.getItem(`mio-email-pending-filings-v1:${userId}`) || '{}') } catch { return {} } })
+  useEffect(() => { try { localStorage.setItem(`mio-email-pending-filings-v1:${userId}`, JSON.stringify(pendingFilings)) } catch {} }, [pendingFilings,userId])
   const archiveLocks = useRef(new Map())
   function openArchive(items) { setSelectedMessage(null); setArchiveMessages(items) }
+  function pendingFilingKey(message,matterId) { return `${message.accountEmail}:${message.conversationId || message.internetMessageId || message.id}:${matterId}` }
+  function retainFiling(message,matterId,error) {
+    const key=pendingFilingKey(message,matterId)
+    setPendingFilings(current => ({...current,[key]:{message:{id:message.id,accountEmail:message.accountEmail,conversationId:message.conversationId || '',internetMessageId:message.internetMessageId || '',subject:message.subject || ''},matterId,error:String(error)}}))
+  }
+  async function retryPendingFilings() {
+    let failed=0
+    for (const item of Object.values(pendingFilings)) {
+      try { await syncConversation(item.message,item.matterId) }
+      catch(error) { retainFiling(item.message,item.matterId,error.message); failed++ }
+    }
+    if (failed) setArchiveNotice(`${failed} conversation(s) still need a confirmed matter folder. You can retry filing later.`)
+  }
   async function syncConversation(message, matterId = '') {
     if (!archiveService?.saveConversation) throw new Error('Email filing is unavailable. Retry after reconnecting Mio and OneDrive.')
     const id = matterId || (message.matches?.length === 1 ? String(message.matches[0].matterId) : '')
@@ -80,7 +95,7 @@ export default function EmailDashboard({ userId, peopleFor = () => [], onAddCase
     const key = `${message.accountEmail}:${message.conversationId || message.id}:${id}`
     if (archiveLocks.current.has(key)) return archiveLocks.current.get(key)
     const task = archiveService.saveConversation({ ...message, archiveClientName: clientNameFor(matter) }, matter, root)
-      .then(result => { setArchiveNotice(`${result.count} message(s) in this conversation filed to ${matter.name} (${result.saved} new).`); return result })
+      .then(result => { setPendingFilings(current => {const next={...current};delete next[pendingFilingKey(message,id)];return next});setArchiveNotice(`${result.count} message(s) in this conversation filed to ${matter.name} (${result.saved} new).`); return result })
       .finally(() => archiveLocks.current.delete(key))
     archiveLocks.current.set(key, task)
     return task
@@ -167,11 +182,16 @@ export default function EmailDashboard({ userId, peopleFor = () => [], onAddCase
     if (moveLock.current || draftLock.current) return { blocked: true }
     moveLock.current = true; setMoving(true); setError(''); setNotice('')
     const unique = [...new Map(items.map(m => [emailMessageKey(m), m])).values()]
-    const moved = new Set(), failures = []
+    const moved = new Set(), failures = [], filingWarnings = []
     for (const message of unique) {
       setNotice(`Moving ${moved.size + failures.length + 1} of ${unique.length} to Read…`)
       try {
-        await syncConversation(message)
+        // Moving is independent of filing. Unassigned mail has no client file;
+        // matched mail with a missing folder stays on the retry list.
+        if (message.matches?.length === 1) {
+          try { await syncConversation(message) }
+          catch(error) { retainFiling(message,String(message.matches[0].matterId),error.message);filingWarnings.push(`${message.subject || '(no subject)'}: ${error.message}`) }
+        } else if (message.matches?.length > 1) filingWarnings.push(`${message.subject || '(no subject)'}: choose a matter to file this conversation.`)
         await emailClient.moveToRead(message.id, message.accountEmail, readDestinations[message.accountEmail]?.id)
         const key = emailMessageKey(message); moved.add(key)
         if (browserMessages.some(item => emailMessageKey(item) === key)) setFolderCount(count => count == null ? null : Math.max(0, count - 1))
@@ -186,6 +206,7 @@ export default function EmailDashboard({ userId, peopleFor = () => [], onAddCase
     }
     setNotice(`${moved.size} email${moved.size === 1 ? '' : 's'} moved to Read in their source mailbox${moved.size === 1 ? '' : 'es'}.${failures.length ? ` ${failures.length} could not be moved; failed selections are kept.` : ''}`)
     if (failures.length) setError(failures.join(' • '))
+    if (filingWarnings.length) setArchiveNotice(`Moved mail can still need filing: ${filingWarnings.join(' • ')}`)
     moveLock.current = false; setMoving(false)
     if (bill) queueEmailBilling(unique.filter(message => moved.has(emailMessageKey(message))), 'move')
     return { moved, failures }
@@ -558,6 +579,7 @@ export default function EmailDashboard({ userId, peopleFor = () => [], onAddCase
       {dashboardMessages.some(message => message.settingAlert && !message.settingReviewed) && <section className="mio-email-settings-banner" role="status"><strong>⚠ {dashboardMessages.filter(message => message.settingAlert && !message.settingReviewed).length} hearing / setting emails need review.</strong><button onClick={() => { setFilters({ matter: '', client: '', counsel: '', mailbox: '' }); setIncludeReviewedSettings(false); setView('alerts') }}>Review hearing & setting alerts</button><small>Verify the notice and date before calendaring. Sending a reply does not clear these alerts.</small></section>}
       {notice && <div className="mio-email-notice" role="status">{notice}</div>}
       {archiveNotice && <div className="mio-email-notice" role="status">{archiveNotice}</div>}
+      {Object.keys(pendingFilings).length > 0 && <div className="mio-email-notice" role="status">{Object.keys(pendingFilings).length} conversation(s) still need filing to a matter folder. <button onClick={retryPendingFilings}>Retry filing</button></div>}
       {warnings.map((warning, i) => <div key={i} className="mio-email-error" role="alert">{warning.accountEmail}: {warning.error}</div>)}
       {!loading && !(status.accounts || []).length && (
         <div className="mio-email-connection" role="status">
@@ -634,10 +656,12 @@ export default function EmailDashboard({ userId, peopleFor = () => [], onAddCase
       {showBillingReview && archiveMessages === null && !postReplyMove && <EmailBillingReview rows={billingRows} matters={matchingMatters} onChange={setBillingRows} onApprove={async context => {
         const result = await onApproveBilling(context)
         const source = [...messages, ...browserMessages].find(item => item.accountEmail === context.source_email_account && (item.id === context.source_email_message_id || item.internetMessageId && item.internetMessageId === context.source_email_internet_message_id))
-        if (source) await syncConversation(source, context.matter_id)
-        else {
-          const saved = await archiveService?.list()
-          if (!saved?.some(item => item.matter_id === context.matter_id && item.payload.accountEmail === context.source_email_account && item.payload.internetMessageId === String(context.source_email_internet_message_id || '').toLowerCase())) throw new Error('Time was saved, but the email is no longer in the dashboard. Open its Outlook folder and file the conversation from there.')
+        if (source) {
+          try { await syncConversation(source, context.matter_id) }
+          catch(error) { retainFiling(source,context.matter_id,error.message);setArchiveNotice(`Billing saved; conversation filing needs retry: ${error.message}`) }
+        } else {
+          const saved = await archiveService?.list().catch(() => [])
+          if (!saved?.some(item => item.matter_id === context.matter_id && item.payload.accountEmail === context.source_email_account && item.payload.internetMessageId === String(context.source_email_internet_message_id || '').toLowerCase())) setArchiveNotice('Billing saved. The source email is no longer loaded; open it in Browse folders to file its conversation if it is not already on the filing retry list.')
         }
         return result
       }} defaultsFor={billingDefaultsFor} onClose={() => setShowBillingReview(false)} />}
