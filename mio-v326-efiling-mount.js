@@ -9,6 +9,7 @@ const IMPORT_ANCHOR = "import MioAgentPanel from './MioAgentPanel.jsx'"
 
 const IMPORTS = `import MioAgentPanel from './MioAgentPanel.jsx'
 import MioEfilingPanel from './efiling/MioEfilingPanel.jsx'
+import MioEfilingHistoryDashboard from './efiling/MioEfilingHistoryDashboard.jsx'
 import { createEfilingRuntime, efilingFilerFromTeamMember, efilingMatterDocuments } from './efiling/mioEfilingRuntime.js'
 import { supabase as mioEfilingSupabase } from './supabaseClient.js'
 import { createSupabaseEfilingRepository } from './efiling/mioEfilingRepository.js'
@@ -45,6 +46,24 @@ const EFILING_MOUNT = `{clientDashboardTab === 'filings' && mioEfilingRuntime.en
 )}
 {clientDashboardTab === 'filings' && renderMatterFilingsPanel(selectedTemplateMatter())}`
 
+const PAGE_REG_ANCHOR = `  { value: 'efile', label: 'eFile' },`
+
+const PAGE_REG = `  { value: 'efile', label: 'eFile' },
+  { value: 'efiling_history', label: 'E-Filing History' },`
+
+const SIDEBAR_ANCHOR = `        {canOpenPage('efile') && <a href="#efile" onClick={(e) => { if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0) return; e.preventDefault(); setPage('efile') }} style={{ display: 'block', marginBottom: 10 }}>eFile</a>}`
+
+const SIDEBAR = `        {canOpenPage('efile') && <a href="#efile" onClick={(e) => { if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0) return; e.preventDefault(); setPage('efile') }} style={{ display: 'block', marginBottom: 10 }}>eFile</a>}
+        {canOpenPage('efiling_history') && isFirmStaffMember() && <a href="#efiling_history" onClick={(e) => { if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0) return; e.preventDefault(); setPage('efiling_history') }} style={{ display: 'block', marginBottom: 10, fontWeight: page === 'efiling_history' ? 900 : undefined, color: page === 'efiling_history' ? '#1d4ed8' : undefined }}>E-Filing History</a>}`
+
+const ROUTE_ANCHOR = `{page === 'efile' && canOpenPage('efile') && renderMioEfileAgentPage()}`
+
+const ROUTE = `{page === 'efiling_history' && canOpenPage('efiling_history') && isFirmStaffMember() && (
+  <MioEfilingHistoryDashboard provider={mioEfilingRuntime.provider} matters={matters} ownerId={session?.user?.id || ''} />
+)}
+{page === 'efile' && canOpenPage('efile') && renderMioEfileAgentPage()}`
+
+
 function once(code, from, to, label) {
   const parts = code.split(from)
   if (parts.length !== 2) throw Error(`V326 ${label || 'anchor'} count=${parts.length}: source anchor not unique or missing`)
@@ -56,6 +75,9 @@ export function applyEfilingMount(source = '') {
   if (code.includes('mioEfilingRuntime')) throw Error('V326 e-filing mount transform ran twice')
   code = once(code, IMPORT_ANCHOR, IMPORTS, 'e-filing imports')
   code = once(code, FILINGS_ANCHOR, EFILING_MOUNT, 'e-filing filings mount')
+  code = once(code, PAGE_REG_ANCHOR, PAGE_REG, 'e-filing history page registration')
+  code = once(code, SIDEBAR_ANCHOR, SIDEBAR, 'e-filing history sidebar link')
+  code = once(code, ROUTE_ANCHOR, ROUTE, 'e-filing history route')
   return code
 }
 
