@@ -10,6 +10,7 @@ const IMPORT_ANCHOR = "import MioAgentPanel from './MioAgentPanel.jsx'"
 const IMPORTS = `import MioAgentPanel from './MioAgentPanel.jsx'
 import MioEfilingPanel from './efiling/MioEfilingPanel.jsx'
 import MioEfilingHistoryDashboard from './efiling/MioEfilingHistoryDashboard.jsx'
+import MioEfilingStageConnect from './efiling/MioEfilingStageConnect.jsx'
 import { createEfilingRuntime, efilingFilerFromTeamMember, efilingMatterDocuments } from './efiling/mioEfilingRuntime.js'
 import { supabase as mioEfilingSupabase } from './supabaseClient.js'
 import { createSupabaseEfilingRepository } from './efiling/mioEfilingRepository.js'
@@ -59,7 +60,10 @@ const SIDEBAR = `        {canOpenPage('efile') && <a href="#efile" onClick={(e) 
 const ROUTE_ANCHOR = `{page === 'efile' && canOpenPage('efile') && renderMioEfileAgentPage()}`
 
 const ROUTE = `{page === 'efiling_history' && canOpenPage('efiling_history') && isFirmStaffMember() && (
-  <MioEfilingHistoryDashboard provider={mioEfilingRuntime.provider} matters={matters} ownerId={session?.user?.id || ''} />
+  <>
+    <MioEfilingStageConnect accessToken={session?.access_token || ''} firmStaff={isFirmStaffMember()} />
+    <MioEfilingHistoryDashboard provider={mioEfilingRuntime.provider} matters={matters} ownerId={session?.user?.id || ''} />
+  </>
 )}
 {page === 'efile' && canOpenPage('efile') && renderMioEfileAgentPage()}`
 
