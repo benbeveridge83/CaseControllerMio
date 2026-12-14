@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { normalizeTexasOpinion } from '../lib/paralegal/texasOpinionImport.js'
+import { answerTexasResearch } from '../lib/paralegal/texasOpinions.js'
+
+const raw = {
+  doc_type:'opinion', court:'tx-txctapp14', date:'2025-01-16', title:'Example Family Appeal',
+  citation:'123 S.W.3d 456', extra:{cluster_id:'46', cl_opinion_id:'44', opinion_type:'020lead'},
+  text:'Memorandum Opinion filed January 16, 2025. ' + 'The court considered the change in circumstances. '.repeat(10)
+}
+
+test('only identifiable, plausibly court-issued records enter the index', () => {
+  assert.equal(normalizeTexasOpinion(raw).id,'cl-44')
+  assert.equal(normalizeTexasOpinion(raw).source_url,'https://www.courtlistener.com/opinion/46/')
+  assert.equal(normalizeTexasOpinion({...raw,text:'ACCEPTED 14-24-00000-CV ' + raw.text}),null)
+  assert.equal(normalizeTexasOpinion({...raw,court:'tx-txctapp15',date:'2023-01-01'}),null)
+  assert.equal(normalizeTexasOpinion({...raw,court:'tx-texapp'}),null)
+  assert.equal(normalizeTexasOpinion({...raw,date:'2025-02-30'}),null)
+})
+
+test('research supplies numbered excerpts and returns source metadata with the draft', async () => {
+  const requests = []
+  const source = {id:'cl-44',title:raw.title,excerpt:'Changed circumstances.'}
+  const result = await answerTexasResearch({
+    question:'Draft a modification argument', keywords:'changed circumstances', draft:true,
+    db:{rpc:async (name, args)=>{ requests.push({name,args}); return {data:[source]} }},
+    modelRequest:async ({messages,system})=>{
+      assert.match(system,/attorney-review argument/)
+      assert.deepEqual(JSON.parse(messages[0].content).materials,[{...source,sourceNumber:1}])
+      return {text:'Review the changed circumstances [1].'}
+    }
+  })
+  assert.deepEqual(requests,[{name:'mio_search_texas_opinions',args:{keywords:'changed circumstances',loose:false}}])
+  assert.equal(result.sources[0].id,'cl-44')
+})
+
+test('no-hit requests do not ask the model to make up authority', async () => {
+  const result = await answerTexasResearch({
+    question:'Help me draft a brief about mandamus',
+    db:{rpc:async (_,args)=>{ assert.equal(args.keywords,'about mandamus'); return {data:[]} }},
+    modelRequest:()=>assert.fail('Model should not be called without sources')
+  })
+  assert.deepEqual(result.sources,[])
+})
+
+test('configured OpenAI key powers Paralegal when Claude credentials are absent', async () => {
+  const {requestParalegalModel} = await import('../lib/paralegal/claude.js')
+  const messages = [{role:'user',content:'Summarize the authority.'}]
+  const result = await requestParalegalModel({
+    openaiKey:'test-key',system:'Use supplied passages.',messages,maxTokens:1600,
+    fetchImpl:async (url, options) => {
+      assert.equal(url,'https://api.openai.com/v1/responses')
+      const input = JSON.parse(options.body)
+      assert.equal(input.store,false)
+      assert.deepEqual(input.input,messages)
+      return {ok:true,json:async()=>({output:[{type:'message',content:[{type:'output_text',text:'Source-based answer.'}]}]})}
+    }
+  })
+  assert.equal(result.provider,'openai')
+  assert.equal(result.text,'Source-based answer.')
+})

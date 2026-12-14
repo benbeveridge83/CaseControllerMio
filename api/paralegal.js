@@ -4,10 +4,11 @@
 //   /api/paralegal/calendar-actions   -> ?action=calendar_actions (rewrite)
 //   /api/paralegal/email-actions      -> ?action=email_actions (rewrite)
 // All original URLs, methods, query strings, and bodies are preserved.
+import { answerTexasResearch } from '../lib/paralegal/texasOpinions.js'
 import { createHash } from 'node:crypto'
 import { createClient } from '@supabase/supabase-js'
 import { requireParalegalUser } from '../lib/paralegal/auth.js'
-import { askClaudeParalegal } from '../lib/paralegal/claude.js'
+import { askClaudeParalegal, requestParalegalModel } from '../lib/paralegal/claude.js'
 import { createNeedToSetController } from '../src/paralegal/need-to-set-controller.mjs'
 import { createSupabaseReviews } from '../lib/paralegal/reviews.js'
 import { composeScheduleEmail } from '../lib/paralegal/emailCompose.js'
@@ -21,6 +22,7 @@ export default async function handler(req, res) {
   const action = String(req.query?.action || '')
   if (action === 'formspree_notification') return formspreeNotification(req, res)
   if (action === 'calendar_actions') return calendarActions(req, res)
+  if (action === 'texas_research') return texasResearch(req, res)
   if (action === 'email_actions') return emailActions(req, res)
   return askParalegal(req, res)
 }
@@ -68,8 +70,9 @@ async function askParalegal(req, res) {
     await requireParalegalUser(req)
     const body = req.body && typeof req.body === 'object' ? req.body : {}
     const result = await askClaudeParalegal({
-      gatewayKey: process.env.AI_GATEWAY_API_KEY || process.env.VERCEL_OIDC_TOKEN,
+      gatewayKey: process.env.AI_GATEWAY_API_KEY || (!process.env.OPENAI_API_KEY ? process.env.VERCEL_OIDC_TOKEN : undefined),
       apiKey: process.env.ANTHROPIC_API_KEY,
+      openaiKey: process.env.OPENAI_API_KEY, openaiModel: process.env.OPENAI_PARALEGAL_MODEL,
       model: process.env.ANTHROPIC_MODEL || 'claude-sonnet-5',
       message: body.message,
       history: body.history,
@@ -79,6 +82,32 @@ async function askParalegal(req, res) {
   } catch (error) {
     const status = error.statusCode || (error.code === 'INVALID_MESSAGE' || error.code === 'INVALID_SNAPSHOT' ? 400 : error.code === 'CLAUDE_NOT_CONFIGURED' ? 503 : 500)
     return res.status(status).json({ ok: false, error: error.message || 'Paralegal request failed.' })
+  }
+}
+
+async function texasResearch(req, res) {
+  res.setHeader('Cache-Control', 'no-store')
+  if (req.method !== 'POST') return res.status(405).json({ok:false,error:'Method not allowed.'})
+  try {
+    await requireParalegalUser(req)
+    const question = typeof req.body?.message === 'string' ? req.body.message.trim() : ''
+    const keywords = typeof req.body?.keywords === 'string' ? req.body.keywords.trim() : ''
+    if (!question || question.length > 5000 || keywords.length > 320) {
+      return res.status(400).json({ok:false,error:'Enter a question of up to 5,000 characters and up to 320 characters of optional search terms.'})
+    }
+    const userDb = calendarUserDb(req)
+    const db = { rpc:(_name, args) => userDb.rpc('mio_search_firm_texas_opinions', args) }
+    const result = await answerTexasResearch({
+      question, keywords, db, draft:req.body?.draft === true,
+      modelRequest:options => requestParalegalModel({
+        ...options, gatewayKey:process.env.AI_GATEWAY_API_KEY || (!process.env.OPENAI_API_KEY ? process.env.VERCEL_OIDC_TOKEN : undefined),
+        apiKey:process.env.ANTHROPIC_API_KEY, openaiKey:process.env.OPENAI_API_KEY,
+        openaiModel:process.env.OPENAI_PARALEGAL_MODEL, model:process.env.ANTHROPIC_MODEL || undefined
+      })
+    })
+    return res.status(200).json({ok:true,...result})
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({ok:false,error:error.statusCode ? error.message : 'Texas opinion research could not complete the request.'})
   }
 }
 
