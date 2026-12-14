@@ -10,7 +10,9 @@ export function notifyLeadChange(converted=false){
 }
 export function SubmissionDetails({lead}){
  const n=normalizedLead(lead),fields=submissionFields(lead.raw_submission||{})
- return <div className="mio-lead-details"><h3>{n.full_name||'Website inquiry'}</h3><div className="mio-lead-contact">{n.email&&<a href={'mailto:'+n.email}>{n.email}</a>}{n.phone&&<a href={'tel:'+n.phone}>{n.phone}</a>}<span>{new Date(n.submitted_at).toLocaleString()}</span></div>{n.message&&<p style={{whiteSpace:'pre-wrap'}}>{n.message}</p>}<details><summary>All submitted fields</summary><dl>{Object.entries(fields).map(([k,v])=><React.Fragment key={k}><dt>{k}</dt><dd>{typeof v==='object'?JSON.stringify(v):String(v??'')}</dd></React.Fragment>)}</dl></details></div>
+ return <div className="mio-lead-details"><h3>{n.full_name||'Website inquiry'}</h3><div className="mio-lead-contact">{n.email&&<a href={'mailto:'+n.email}>{n.email}</a>}{n.phone&&<a href={'tel:'+n.phone}>{n.phone}</a>}<span>{new Date(n.submitted_at).toLocaleString()}</span></div>{n.message&&<p style={{whiteSpace:'pre-wrap'}}>{n.message}</p>}<details><summary>All submitted fields</summary><dl>{Object.entries(fields).map(([k,v])=><React.Fragment key={k}><dt>{k}</dt><dd>{typeof v==='object'?JSON.stringify(v):String(v??'')}</dd></React.Fragment>)}</dl></details>{lead.notification_state==='sent'&&<p role="status">
+  Outlook accepted the notification{lead.notification_recipients?.length?` for ${lead.notification_recipients.join(', ')}`:''}{lead.notified_at?` on ${new Date(lead.notified_at).toLocaleString()}`:''}. See Exchange message trace for mailbox delivery.
+ </p>}</div>
 }
 export function LeadReview({lead,onSaved}){
  const [types,setTypes]=useState([]),[draft,setDraft]=useState(null),[matches,setMatches]=useState([]),[matchError,setMatchError]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('')
