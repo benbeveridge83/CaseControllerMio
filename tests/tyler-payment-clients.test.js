@@ -3,6 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { paymentAccountTypeDescription, parseTylerPaymentAccountList, parseTylerPaymentAccountTypeList } from '../lib/efiling/tylerPaymentAccount.js'
+import { parseTylerServiceContactList } from '../lib/efiling/tylerServiceContact.js'
 import { createTylerFirmServiceClient } from '../lib/efiling/tylerFirmServiceClient.js'
 import { buildGetFeesCalculationSoap, parseTylerFeesCalculationResponse, createTylerFeesClient } from '../lib/efiling/tylerFeesClient.js'
 import { signTylerSoapEnvelope } from '../lib/efiling/tylerXmlDsig.js'
@@ -23,6 +24,23 @@ const ACCOUNT_TYPE_XML = `<PaymentAccountTypeListResponse xmlns="urn:tyler:efm:s
   <PaymentAccountType><CodeId>-135</CodeId><Code>CC</Code><Description>Credit Card</Description></PaymentAccountType>
   <PaymentAccountType><CodeId>-136</CodeId><Code>DD</Code><Description>Draw Down</Description></PaymentAccountType>
 </PaymentAccountTypeListResponse>`
+
+const SERVICE_CONTACT_LIST_XML = `<ServiceContactListResponse xmlns="urn:tyler:efm:services:schema:ServiceContactListResponse" xmlns:common="urn:tyler:efm:services:schema:Common">
+  <ServiceContact ServiceContactID="b05fbe79-5de0-4d9c-9d8b-d30e59f5cf9a" FirmID="1d343764-75b2-4755-a048-851d40524679">
+    <common:FirstName>John</common:FirstName>
+    <common:LastName>Doe</common:LastName>
+    <common:Email>john.doe@tylertech.com</common:Email>
+    <common:Address><AddressLine1>5101 Tennyson Pkwy</AddressLine1><City>Plano</City><State>TX</State><ZipCode>75024</ZipCode></common:Address>
+    <common:IsPublic>false</common:IsPublic>
+    <common:IsInFirmMasterList>true</common:IsInFirmMasterList>
+  </ServiceContact>
+  <ServiceContact ServiceContactID="c1e72d6f-e6f1-4836-ba77-1c2ffc20441c" FirmID="1d343764-75b2-4755-a048-851d40524679">
+    <common:FirstName>Mark</common:FirstName>
+    <common:LastName>Smith</common:LastName>
+    <common:Email>mts@hotmail.com</common:Email>
+    <common:IsInFirmMasterList>false</common:IsInFirmMasterList>
+  </ServiceContact>
+</ServiceContactListResponse>`
 
 const FEES_RESPONSE_XML = `<GetFeesCalculationResponseMessage>
   <MessageStatus><MessageStatusCode>Success</MessageStatusCode></MessageStatus>
@@ -120,5 +138,29 @@ test('getFeesCalculation signs, posts, verifies and parses the quote', async () 
 test('firm service client fails closed when unconfigured', async () => {
   const client = createTylerFirmServiceClient({})
   await assert.rejects(() => client.getPaymentAccountList(), /endpoint/)
+})
+
+
+test('parseTylerServiceContactList extracts firm service contacts', () => {
+  const contacts = parseTylerServiceContactList(SERVICE_CONTACT_LIST_XML)
+  assert.equal(contacts.length, 2)
+  assert.equal(contacts[0].serviceContactId, 'b05fbe79-5de0-4d9c-9d8b-d30e59f5cf9a')
+  assert.equal(contacts[0].name, 'John Doe')
+  assert.equal(contacts[0].email, 'john.doe@tylertech.com')
+  assert.equal(contacts[0].isInFirmMasterList, 'true')
+  assert.match(contacts[0].address, /5101 Tennyson Pkwy/)
+  assert.equal(contacts[1].name, 'Mark Smith')
+})
+
+test('getServiceContactList signs, posts, verifies and parses', async () => {
+  const calls = []
+  const http = async (url, options) => {
+    calls.push({ url, options })
+    return { ok: true, status: 200, headers: { get: () => 'text/xml' }, text: async () => SERVICE_CONTACT_LIST_XML }
+  }
+  const contacts = await firmClient(http).getServiceContactList()
+  assert.equal(contacts.length, 2)
+  assert.equal(contacts[0].serviceContactId, 'b05fbe79-5de0-4d9c-9d8b-d30e59f5cf9a')
+  assert.equal(calls[0].options.headers.SOAPAction, 'urn:tyler:efm:services/IEfmFirmService/GetServiceContactList')
 })
 
