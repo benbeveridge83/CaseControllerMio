@@ -59,3 +59,31 @@ test('configured OpenAI key powers Paralegal when Claude credentials are absent'
   assert.equal(result.provider,'openai')
   assert.equal(result.text,'Source-based answer.')
 })
+
+test('OpenAI retries a missing model using a model available to the project', async () => {
+  const {requestParalegalModel} = await import('../lib/paralegal/claude.js')
+  const calls = []
+  const result = await requestParalegalModel({
+    openaiKey:'test-key',openaiModel:'missing-model',system:'Use sources.',messages:[],maxTokens:1600,
+    fetchImpl:async (url,{body}) => {
+      if (url.endsWith('/models')) return {ok:true,json:async()=>({data:[{id:'gpt-5.4'}]})}
+      const {model} = JSON.parse(body)
+      calls.push(model)
+      if (model === 'missing-model') return {ok:false,status:404}
+      return {ok:true,status:200,json:async()=>({output_text:'Answer.'})}
+    }
+  })
+  assert.deepEqual(calls,['missing-model','gpt-5.4'])
+  assert.equal(result.text,'Answer.')
+})
+
+test('research still returns the retrieved opinions when generation is unavailable', async () => {
+  const source = {id:'cl-44',title:raw.title,excerpt:'Changed circumstances.'}
+  const result = await answerTexasResearch({
+    question:'Explain modification', keywords:'changed circumstances',
+    db:{rpc:async()=>({data:[source]})},
+    modelRequest:async()=>{throw Object.assign(new Error('upstream failure'),{statusCode:503})}
+  })
+  assert.equal(result.generationUnavailable,true)
+  assert.equal(result.sources[0].id,'cl-44')
+})
