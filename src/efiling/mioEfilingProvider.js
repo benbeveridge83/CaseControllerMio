@@ -5,6 +5,7 @@
 //      and configuration are present.
 
 import { efilingId, EFILING_FEE_STATUS } from './mioEfilingModel.js'
+import { filingToHistoryRow } from '../../lib/efiling/tylerFilingHistory.js'
 
 export const EFILING_PROVIDER_METHODS = Object.freeze([
   'getCourts',
@@ -16,6 +17,8 @@ export const EFILING_PROVIDER_METHODS = Object.freeze([
   'submitFiling',
   'getFilingStatus',
   'getStampedDocuments',
+  'getFirmFilingHistory',
+  'getFirmServiceContacts',
 ])
 
 export const TYLER_EFM_NOT_CONFIGURED_MESSAGE = 'Tyler EFM credentials are not configured. Complete TCP access, X.509 certificate, Stage account, and TOGA setup before enabling live Stage calls.'
@@ -56,6 +59,36 @@ function defaultMockPaymentAccounts() {
   return [
     { id: 'acct-firm-trust', label: 'Firm IOLTA Trust Account', lastFour: '•••• 1001', active: true },
     { id: 'acct-firm-operating', label: 'Firm Operating Account', lastFour: '•••• 2002', active: true },
+  ]
+}
+
+// Read-only imported filing history + firm service contacts for the mock
+// provider. These mirror the shape produced by the real read-only Tyler clients
+// (lib/efiling/tylerDataRetrieval.js), so the dashboard renders identically in
+// mock and live modes. No live filing occurs and no payment is charged.
+function defaultMockFilingHistory() {
+  const now = () => new Date().toISOString()
+  return [
+    filingToHistoryRow(
+      { filingId: 'f4ee599a-c9f8-4e77-9937-65ae754a3494', envelopeId: '3121', caseNumber: 'CV-2000-10', caseTitle: 'Jane Doe vs. John Doe', court: 'harris:dc', filingDescription: 'Petition', filerName: 'John Stevens', filingProvider: 'OFS EFSP Filing Interface', sendingMdeLocationId: 'https://efilingmanager.com:8000', filedDate: now(), status: 'accepted' },
+      { status: 'accepted', statusText: 'filing has been accepted by the court', envelopeFees: [{ reason: 'Grand Total', amount: '12.00', chargeIndicator: true }], payment: { transactionAmount: '12.00', transactionId: 'T-1', orderId: 'O-1', cardLast4: '3390' }, documents: [{ fileName: 'stamped-petition.pdf', uri: 'https://mock.example.test/stamped/petition.pdf', pageCount: '20' }], serviceRecipients: [{ name: 'Opposing Counsel', email: 'opposing.counsel@example.test', firm: 'Opposing Firm LLP', status: 'Sent' }] },
+    ),
+    filingToHistoryRow(
+      { filingId: 'bf19879d-0e13-4a5b-80a7-e05a141eafbf', envelopeId: '16200', caseNumber: 'CV-2012-0144', caseTitle: 'Test vs Test', court: 'harris:dc', filingDescription: 'Motion', filerName: 'Stephen Ambrose', filingProvider: 'OFS EFSP Filing Interface', sendingMdeLocationId: 'https://efilingmanager.com:8000', filedDate: now(), status: 'accepted' },
+      { status: 'accepted', statusText: 'filing has been accepted by the court', envelopeFees: [{ reason: 'Grand Total', amount: '29.68', chargeIndicator: true }], payment: null, documents: [{ fileName: 'stamped-motion.pdf', uri: 'https://mock.example.test/stamped/motion.pdf', pageCount: '20' }], serviceRecipients: [] },
+    ),
+    filingToHistoryRow(
+      { filingId: 'a1b2c3d4-1111-2222-3333-444455556666', envelopeId: '14951', caseNumber: '2026-00001', caseTitle: 'In the Interest of A. Child', court: 'harris:dc', filingDescription: 'Original Petition', filerName: 'Ben Beveridge', filingProvider: 'Case Controller Mio', sendingMdeLocationId: 'https://case-controller-mio.vercel.app', filedDate: now(), status: 'submitted' },
+      { status: 'submitted', statusText: 'submitted to the court', envelopeFees: [], filingFees: [], payment: null, documents: [], serviceRecipients: [] },
+    ),
+  ]
+}
+
+function defaultMockFirmServiceContacts() {
+  return [
+    { id: 'svc-1', name: 'Counsel, Opposing', email: 'opposing.counsel@example.test', firm: 'Opposing Firm LLP', inFirmMasterList: 'true' },
+    { id: 'svc-2', name: 'Paralegal, Opposing', email: 'paralegal@example.test', firm: 'Opposing Firm LLP', inFirmMasterList: 'false' },
+    { id: 'svc-3', name: 'Reporter, Court', email: 'reporter@example.test', firm: 'Reporting LLC', inFirmMasterList: 'false' },
   ]
 }
 
@@ -134,6 +167,12 @@ export function createMockEfilingProvider(options = {}) {
     },
     async getStampedDocuments(envelopeId = '') {
       return [{ name: 'stamped-copy.pdf', url: 'https://mock.example.test/stamped/' + envelopeId + '.pdf' }]
+    },
+    async getFirmFilingHistory() {
+      return { source: 'mock', syncedAt: clock().toISOString(), filings: options.filingHistory || defaultMockFilingHistory() }
+    },
+    async getFirmServiceContacts() {
+      return { source: 'mock', syncedAt: clock().toISOString(), contacts: options.firmServiceContacts || defaultMockFirmServiceContacts() }
     },
   }
 }
