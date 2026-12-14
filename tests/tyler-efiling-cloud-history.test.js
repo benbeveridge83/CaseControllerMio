@@ -4,12 +4,18 @@ import { applyEfilingMount } from '../mio-v326-efiling-mount.js'
 import { createSupabaseEfilingRepository } from '../src/efiling/mioEfilingRepository.js'
 
 test('Vite mount injects Supabase history without changing mock draft repository', () => {
- const source = "import MioAgentPanel from './MioAgentPanel.jsx'\nconst tab = {clientDashboardTab === 'filings' && renderMatterFilingsPanel(selectedTemplateMatter())}"
- const output = applyEfilingMount(source)
- assert.match(output,/createSupabaseEfilingRepository\(mioEfilingSupabase\)/)
- assert.match(output,/repository=\{mioEfilingRuntime\.repository\}/)
- assert.match(output,/historyRepository=\{mioEfilingHistoryRepository\}/)
- assert.match(output,/ownerId=\{session\?\.user\?\.id \|\| ''\}/)
+  const source = [
+    "import MioAgentPanel from './MioAgentPanel.jsx'",
+    "  { value: 'efile', label: 'eFile' },",
+    "        {canOpenPage('efile') && <a href=\"#efile\" onClick={(e) => { if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0) return; e.preventDefault(); setPage('efile') }} style={{ display: 'block', marginBottom: 10 }}>eFile</a>}",
+    "{page === 'efile' && canOpenPage('efile') && renderMioEfileAgentPage()}",
+    "const tab = {clientDashboardTab === 'filings' && renderMatterFilingsPanel(selectedTemplateMatter())}",
+  ].join('\n')
+  const output = applyEfilingMount(source)
+  assert.match(output,/createSupabaseEfilingRepository\(mioEfilingSupabase\)/)
+  assert.match(output,/repository=\{mioEfilingRuntime\.repository\}/)
+  assert.match(output,/historyRepository=\{mioEfilingHistoryRepository\}/)
+  assert.match(output,/ownerId=\{session\?\.user\?\.id \|\| ''\}/)
 })
 
 test('history uses tenant and matter filters, and cannot write filings', async () => {
