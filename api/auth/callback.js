@@ -19,6 +19,10 @@ export default async function handler(req, res) {
     const { default: tylerSubmit } = await import('../../lib/efiling/tylerSubmitApi.js')
     return tylerSubmit(req, res)
   }
+  if (req.query?.integration === 'tyler_stage_auth') {
+    const { default: tylerStageAuth } = await import('../../lib/efiling/tylerStageAuthHandler.js')
+    return tylerStageAuth(req, res)
+  }
   if (req.query?.integration === 'discovery_objections') {
     const { default: discoveryHandler } = await import('../../lib/discovery-objections-handler.js')
     return discoveryHandler(req, res)

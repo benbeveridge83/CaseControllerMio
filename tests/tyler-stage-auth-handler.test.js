@@ -29,6 +29,8 @@ function env(overrides = {}) {
     TYLER_EFM_STAGE_SIGNING_CERT: identity.certificatePem,
     TYLER_EFM_STAGE_SIGNING_PRIVATE_KEY: identity.privateKeyPem,
     TYLER_EFM_STAGE_USER_EMAIL: 'ben@beveridgelawfirm.com',
+    TYLER_STAGE_ADMIN_EMAILS: 'ben@beveridgelawfirm.com',
+    TYLER_STAGE_ADMIN_ORIGINS: 'https://case-controller-mio.vercel.app',
     SUPABASE_URL: 'https://example.supabase.co',
     SUPABASE_ANON_KEY: 'anon-key',
     ...overrides,
@@ -50,10 +52,10 @@ function mockHttp(overrides = {}) {
   }
 }
 
-function makeReq({ method = 'POST', token = 'tok-1', password = 'stage-secret', email = 'ben@beveridgelawfirm.com' } = {}) {
+function makeReq({ method = 'POST', token = 'tok-1', password = 'stage-secret', origin = '' } = {}) {
   return {
     method,
-    headers: token ? { authorization: `Bearer ${token}` } : {},
+    headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(origin ? { origin } : {}) },
     body: { password },
   }
 }
@@ -67,7 +69,7 @@ function makeRes() {
 
 async function run(body = {}) {
   const http = body.http || mockHttp()
-  const handler = createTylerStageAuthHandler({ http, env: body.env || env() })
+  const handler = createTylerStageAuthHandler({ http, env: body.env || env(), rateLimiter: body.rateLimiter })
   const res = makeRes()
   await handler(makeReq(body.req || {}), res)
   return { res, http }
@@ -114,3 +116,22 @@ test('rejects non-POST methods', async () => {
   const { res } = await run({ req: { method: 'GET' } })
   assert.equal(res._status, 405)
 })
+
+test('fails closed when the administrator allowlist is not configured', async () => {
+  const { res } = await run({ env: env({ TYLER_STAGE_ADMIN_EMAILS: '' }) })
+  assert.equal(res._status, 503)
+  assert.match(res._body.error, /allowlist/)
+})
+
+test('rejects a disallowed Origin header', async () => {
+  const { res } = await run({ req: { origin: 'https://evil.example.com' } })
+  assert.equal(res._status, 403)
+  assert.match(res._body.error, /origin/i)
+})
+
+test('rate limits repeated attempts per user', async () => {
+  const limiter = { allow: () => ({ allowed: false, retryAfterMs: 60000 }) }
+  const { res } = await run({ rateLimiter: limiter })
+  assert.equal(res._status, 429)
+})
+
