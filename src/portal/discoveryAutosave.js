@@ -1,4 +1,4 @@
-export const answerFields=value=>({client_answer:String(value?.client_answer||''),client_comments:String(value?.client_comments||''),rfp_status:String(value?.rfp_status||''),needs_help:!!value?.needs_help})
+export const answerFields=value=>({client_answer:String(value?.client_answer||''),client_comments:String(value?.client_comments||''),rfp_status:String(value?.rfp_status||''),needs_help:!!value?.needs_help,...(value?.prior_file_ids?.length?{prior_file_ids:[...value.prior_file_ids]}:{})})
 export const sameAnswer=(a,b)=>JSON.stringify(answerFields(a))===JSON.stringify(answerFields(b))
 const unique=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)
 export function draftPrefix({owner,matterId,setId,requestId}={}){return owner&&matterId&&setId&&requestId?'mioPortalDiscoveryDraft:v1:'+JSON.stringify([owner.toLowerCase(),matterId,setId,requestId])+':':null}
@@ -65,7 +65,7 @@ export function createDiscoveryAutosave({initial={},scope,storage=null,writer=un
   getSnapshot:snapshot,
   setCallbacks(next){callbacks={...callbacks,...next}},
   start(){disposed=false;if(dirty){backup();emit();if(status!=='conflict')schedule(0)}else{removeConfirmed({...initial,version});emit()}},
-  update(patch){if(readOnly)return;value={...value,...answerFields({...value,...patch})};generation++;dirty=true;status='pending';error=null;attempt=0;backup();emit();schedule(debounceMs)},
+  update(patch){if(readOnly)return;value=answerFields({...value,...patch});generation++;dirty=true;status='pending';error=null;attempt=0;backup();emit();schedule(debounceMs)},
   flush,
   retry(){attempt=0;return flush()},
   online(){if(dirty&&!['conflict','auth'].includes(status)){attempt=0;return flush()}return Promise.resolve(false)},

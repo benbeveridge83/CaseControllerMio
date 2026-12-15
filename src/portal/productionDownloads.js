@@ -1,3 +1,4 @@
+import {priorFiles,priorText} from './priorProduction.js'
 import {fileExtension,fileStem} from './discoveryFileNames.js'
 import {clientResponseText} from './discoveryResponseReview.js'
 import {drawBatesStamp} from '../discovery/batesStamp.js'
@@ -6,7 +7,7 @@ function safeName(value){
  return String(value||'').normalize('NFC').replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g,'_').trim().replace(/[. ]+$/,'')
 }
 
-export function productionFileGroups(requests,files){
+export function productionFileGroups(requests,files,answers=[]){
  const groups=new Map(requests.map((request,index)=>[request.id,{
   requestId:request.id,number:String(request.request_number||index+1),files:[],pending:[]
  }]))
@@ -26,15 +27,24 @@ export function productionFileGroups(requests,files){
   usedNames.add(name.toLowerCase())
   group.files.push({...file,name})
  }
+ // Keep the original objects so stamping later also updates each reference.
+ const ready=new Map([...groups.values()].flatMap(g=>g.files.map(f=>[f.id,f])))
+ for(const answer of answers){
+  const group=groups.get(answer.request_id)
+  if(group&&answer.prior_file_ids?.length){
+   group.references=priorFiles({requests,files},answer).map(f=>ready.get(f.id))
+  }
+ }
  return [...groups.values(),...(unassigned.files.length||unassigned.pending.length?[unassigned]:[])]
 }
 
 export async function productionLog(title,groups){
  const {exportDiscoveryTableDocx}=await import('../discovery/documents.js')
- const rows=groups.map(({number,files,pending})=>[number,[
+ const rows=groups.map(({number,files,pending,references=[]})=>[number,[
   ...files.map(file=>file.bates?`${file.name} — ${batesRange(file.bates)}\n${file.bates.kind}: ${file.bates.filename}`:file.name),
+  ...references.map(f=>`Previously provided — ${f.name}${f.bates?` — ${batesRange(f.bates)}`:''}`),
   ...pending.map(name=>`${name} (upload not confirmed)`),
-  ...(!files.length&&!pending.length?['No files uploaded']:[])
+  ...(!files.length&&!pending.length&&!references.length?['No files uploaded']:[])
  ]])
  const bytes=await exportDiscoveryTableDocx('Production log',title,rows)
  return new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'})
@@ -90,8 +100,11 @@ async function batesResponses(title,requests,answers,groups){
   const files=groupsByRequest.get(request.id)?.files||[]
   const start=files[0]?.bates?.start,end=files.at(-1)?.bates?.end
   const reference=start?(start===end?`See Bates number ${start}.`:`See Bates numbers ${start} through ${end}.`):''
-  const response=clientResponseText(answersByRequest.get(request.id))||'[No written client response]'
-  return {id:request.id,type:'rfp',number:request.request_number||index+1,request:request.request_text,response:[response,reference].filter(Boolean).join('\n\n')}
+  const answer=answersByRequest.get(request.id)
+  const prior=priorFiles({requests,files:groups.flatMap(g=>g.files)},answer)
+  const response=prior.length?[files.length?'Responsive documents are provided with this response.':'',reference,priorText(prior),answer.client_answer].filter(Boolean).join('\n\n')
+   :[clientResponseText(answer)||'[No written client response]',reference].filter(Boolean).join('\n\n')
+  return {id:request.id,type:'rfp',number:request.request_number||index+1,request:request.request_text,response}
  })})
 }
 

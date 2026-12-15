@@ -101,3 +101,21 @@ test('named folder uploads preserve original names and renaming never moves or d
 test('names and folder paths cannot change file types or escape their upload scope',async()=>{
  for(const props of [{filename:'Tax return.pdf',original_filename:'script.html'},{filename:'Tax return.pdf',original_filename:'scan.pdf',folder_name:'../private'},{filename:'Tax return.pdf',original_filename:'scan.pdf',relative_path:'../scan.pdf'}]){const f=fixture();await assert.rejects(discoveryAction(f.db,matter,{action:'discovery_upload_begin',set_id:'set',request_id:'r',size:100,...props}));assert.equal(f.tables.mio_portal_discovery_files.length,0)}
 })
+
+test('prior upload IDs round-trip with the answer and must belong to another request in this release',async()=>{
+ const {db,tables}=fixture()
+ tables.mio_portal_discovery_sets[0].requests.push({id:'original',request_number:'2'})
+ const file={id:'file',set_id:'set',request_id:'original',filename:'Test.pdf',status:'ready'}
+ tables.mio_portal_discovery_files.push(file)
+ db.rpc=async(_,args)=>({data:{request_id:'r',rfp_status:args.p_status,client_answer:args.p_answer,version:3}})
+ const answer={rfp_status:'The requested items were attached to a prior response',prior_file_ids:['file'],client_answer:'Notes'}
+ const save=()=>discoveryAction(db,matter,{action:'discovery_save',set_id:'set',request_id:'r',version:2,answer})
+ const saved=await save()
+ assert.deepEqual(saved.answer.prior_file_ids,['file'])
+ assert.equal(saved.answer.rfp_status,answer.rfp_status)
+ assert.equal(saved.answer.client_answer,'Notes')
+ for(const patch of [{set_id:'other'},{status:'uploading'},{abandoned_at:'yesterday'},{request_id:'r'},{request_id:'removed'}]){
+  tables.mio_portal_discovery_files=[{...file,...patch}]
+  await assert.rejects(save(),/Choose confirmed/)
+ }
+})
