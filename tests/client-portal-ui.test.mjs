@@ -7,11 +7,11 @@ import React,{act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {mountClientPortal} from '../mio-client-portal-mount.js'
 const dir=new URL('../src/portal/',import.meta.url)
-async function setup(){for(const name of ['DocumentRequests','PropertyInventoryPortal','ClientPortal','StaffPortal','StaffClientView','DiscoveryPortal','StaffDiscovery','StaffDiscoveryWorkspace','../discovery/RequestReview','../discovery/Authorities','../discovery/AnalysisProgress']){let s=await fs.readFile(new URL(name+'.jsx',dir),'utf8');s=s.replaceAll("'./ClientPortal.jsx'","'./ClientPortal.test-render.mjs'").replaceAll("'./DiscoveryPortal.jsx'","'./DiscoveryPortal.test-render.mjs'").replaceAll("'./StaffDiscovery.jsx'","'./StaffDiscovery.test-render.mjs'");s=s.replace(/(['"])([^'"]+)\.jsx\1/g,(_,quote,path)=>quote+path+'.test-render.mjs'+quote).replace(/import ['"][^'"]+\.css['"];?/g,'');const r=await transformWithOxc(s,name+'.jsx',{jsx:{runtime:'automatic'}});await fs.writeFile(new URL(name+'.test-render.mjs',dir),r.code)}const dom=new JSDOM('<div id="root"></div>',{url:'https://case-controller-mio.vercel.app/?client-portal=1'});for(const k of ['window','document','HTMLElement','Event'])globalThis[k]=dom.window[k];globalThis.IS_REACT_ACT_ENVIRONMENT=true;return createRoot(document.getElementById('root'))}
+async function setup(){for(const name of ['DocumentRequests','PropertyInventoryPortal','ClientPortal','StaffPortal','StaffClientView','PriorDocuments','DiscoveryPortal','StaffDiscovery','StaffDiscoveryWorkspace','../discovery/RequestReview','../discovery/Authorities','../discovery/AnalysisProgress']){let s=await fs.readFile(new URL(name+'.jsx',dir),'utf8');s=s.replaceAll("'./ClientPortal.jsx'","'./ClientPortal.test-render.mjs'").replaceAll("'./DiscoveryPortal.jsx'","'./DiscoveryPortal.test-render.mjs'").replaceAll("'./StaffDiscovery.jsx'","'./StaffDiscovery.test-render.mjs'");s=s.replace(/(['"])([^'"]+)\.jsx\1/g,(_,quote,path)=>quote+path+'.test-render.mjs'+quote).replace(/import ['"][^'"]+\.css['"];?/g,'');const r=await transformWithOxc(s,name+'.jsx',{jsx:{runtime:'automatic'}});await fs.writeFile(new URL(name+'.test-render.mjs',dir),r.code)}const dom=new JSDOM('<div id="root"></div>',{url:'https://case-controller-mio.vercel.app/?client-portal=1'});for(const k of ['window','document','HTMLElement','Event'])globalThis[k]=dom.window[k];globalThis.IS_REACT_ACT_ENVIRONMENT=true;return createRoot(document.getElementById('root'))}
 test('staff invitation uses selected matter and offers the client-view window',async()=>{const root=await setup(),{default:C}=await import(new URL('StaffPortal.test-render.mjs',dir)),calls=[],snapshot={matter:{id:'m',name:'Matter'},agreement:{status:'not_sent'},forms:[],invoices:[]},api=async(a,b)=>{calls.push([a,b]);return a==='staff_overview'?snapshot:{grants:[],events:[]}};await act(async()=>root.render(React.createElement(C,{matterId:'m',matters:[{id:'m',name:'Test',clients:{email:'client@example.com'}}],api,templates:[{id:'t',name:'Family Intake'}]})));const button=t=>[...document.querySelectorAll('button')].find(b=>b.textContent===t);assert.match(document.body.textContent,/office@beveridgelawfirm.com/);assert.match(document.body.textContent,/Assign intake form/);await act(async()=>button('Invite client').click());assert(calls.some(([a,b])=>a==='invite'&&b.matter_id==='m'));assert(button('Interact as Client'));assert.equal(button('Preview client view'),undefined);await act(async()=>root.unmount())})
 test('payments show partial balance, PDF and pay actions disabled in preview',async()=>{const root=await setup(),{PortalContent:C}=await import(new URL('ClientPortal.test-render.mjs',dir));await act(async()=>root.render(React.createElement(C,{snapshot:{matter:{id:'m'},agreement:{status:'not_sent'},forms:[],invoices:[{id:'i',invoice_number:'INV-1',total:100,amount_paid:35,balance:65}]},preview:true})));await act(async()=>[...document.querySelectorAll('button')].find(b=>b.textContent.startsWith('Payments')).click());assert.match(document.body.textContent,/65\.00/);assert.match(document.body.textContent,/View \/ Download PDF/);assert.equal([...document.querySelectorAll('button')].find(b=>b.textContent==='Pay $65.00').disabled,true);await act(async()=>root.unmount())})
 test('both staff entry points mount and source anchor drift fails the build',async()=>{const app=await fs.readFile(new URL('../src/App.jsx',import.meta.url),'utf8'),out=mountClientPortal(app);assert.match(out,/value:'client_portal',label:'Client Portal'/);assert.match(out,/clientDashboardTab === 'client_portal'/);assert.match(out,/page === 'client_portal'/);assert.throws(()=>mountClientPortal('invalid'))})
-test.after(async()=>{for(const n of ['DocumentRequests','PropertyInventoryPortal','ClientPortal','StaffPortal','StaffClientView','DiscoveryPortal','StaffDiscovery','StaffDiscoveryWorkspace','../discovery/RequestReview','../discovery/Authorities','../discovery/AnalysisProgress'])await fs.unlink(new URL(n+'.test-render.mjs',dir)).catch(()=>{})})
+test.after(async()=>{for(const n of ['DocumentRequests','PropertyInventoryPortal','ClientPortal','StaffPortal','StaffClientView','PriorDocuments','DiscoveryPortal','StaffDiscovery','StaffDiscoveryWorkspace','../discovery/RequestReview','../discovery/Authorities','../discovery/AnalysisProgress'])await fs.unlink(new URL(n+'.test-render.mjs',dir)).catch(()=>{})})
 
 test('signing out the wrong account keeps the invitation registration flow',async()=>{const root=await setup(),{default:C}=await import(new URL('ClientPortal.test-render.mjs',dir)),original=globalThis.fetch;window.location.hash='#invite/'+'a'.repeat(64);globalThis.fetch=async(url,options)=>{const {action}=JSON.parse(options.body);return new Response(JSON.stringify(action==='invite_info'?{email:'invited@example.com',existing_account:true}:action==='session'?{email:'wrong@example.com',matters:[]}:{ok:true}),{status:200,headers:{'Content-Type':'application/json'}})};try{await act(async()=>root.render(React.createElement(C)));const signout=[...document.querySelectorAll('button')].find(b=>b.textContent==='Sign out');await act(async()=>signout.click());assert.match(document.body.textContent,/Sign in to accept invitation/);assert.equal(document.querySelector('input[type=email]').value,'invited@example.com')}finally{globalThis.fetch=original;await act(async()=>root.unmount())}})
 test('a delayed earlier matter response cannot overwrite a newer staff selection',async()=>{const root=await setup(),{default:C}=await import(new URL('StaffPortal.test-render.mjs',dir));let finishOld;const s=id=>({matter:{id,name:id},agreement:{status:'not_sent'},forms:[],invoices:[{id,invoice_number:id==='a'?'PRIVATE-OLD':'CURRENT-NEW',balance:20}]});const api=async(action,b)=>{if(action==='staff_overview')return b.matter_id==='a'?new Promise(resolve=>{finishOld=resolve}):s('b');return {grants:[],summaries:[],events:[]}},matters=[{id:'a',name:'First',clients:{email:'a@example.com'}},{id:'b',name:'Second',clients:{email:'b@example.com'}}];await act(async()=>root.render(React.createElement(C,{matterId:'a',matters,api})));await act(async()=>root.render(React.createElement(C,{matterId:'b',matters,api})));await act(async()=>finishOld(s('a')));assert.match(document.body.textContent,/CURRENT-NEW/);assert.doesNotMatch(document.body.textContent,/PRIVATE-OLD/);await act(async()=>root.unmount())})
@@ -299,4 +299,49 @@ test('a failed attorney review save retains the edit and its device backup inste
 test('a delayed refresh cannot overwrite edits started while it was loading, and comparison rebases only by explicit adoption',async()=>{
  const root=await setup(),{default:C}=await import(new URL('StaffDiscoveryWorkspace.test-render.mjs',dir));let calls=0,finish,saveBody;const base={id:'s',title:'Interrogatories',discovery_type:'interrogatories',requests:[{id:'r',request_number:'1',request_text:'Identify income'}],answers:[{request_id:'r',client_answer:'Old client wording',version:1}],files:[],reviews:[]},data=set=>({set,exports:[],context:{staff_id:'owner',personal:{rules:[]},templates:[]}}),fresh={...base,answers:[{request_id:'r',client_answer:'New client wording',version:2}]};const api=async(action,body)=>{if(action==='staff_discovery_workspace'){calls++;if(calls===2)return new Promise(resolve=>{finish=resolve});return data(calls===1?base:fresh)}if(action==='staff_discovery_review_save'){saveBody=body;return {review:{version:1,client_version:body.client_version,review:body.review}}}throw Error(action)};const button=text=>[...document.querySelectorAll('button')].find(b=>b.textContent===text)
  try{await act(async()=>root.render(React.createElement(C,{setId:'s',matterId:'m',title:'Interrogatories',api})));await act(async()=>button('Review & assemble responses').click());await act(async()=>document.querySelector('.portal-attorney-request-toggle').click());await act(async()=>button('Refresh client answers').click());await act(async()=>button('Adopt client answer').click());await act(async()=>finish(data(fresh)));assert.match(document.body.textContent,/Your current edits were kept/);assert.match(document.body.textContent,/Old client wording/);await act(async()=>button('Compare latest saved responses').click());assert.match(document.body.textContent,/New client wording/);await act(async()=>button('Adopt client answer').click());await act(async()=>button('Save review for request 1').click());assert.equal(saveBody.client_version,2);assert.equal(saveBody.review.response_mode,'client')}finally{await act(async()=>root.unmount())}
+})
+
+test('prior documents picker autosaves, restores, cancels and clears references',async()=>{
+ const root=await setup(),{DiscoveryRequest}=await import(new URL('DiscoveryPortal.test-render.mjs',dir))
+ const proto=window.HTMLDialogElement.prototype
+ proto.showModal=function(){this.open=true}
+ proto.close=function(){this.open=false}
+ const requests=['a','b'].map((id,i)=>({id,request_number:i+1,client_must_respond:true}))
+ const files=['one','two','pending','here'].map((filename,i)=>({id:filename,filename,request_id:i===3?'a':'b',status:i===2?'uploading':'ready',size_bytes:100}))
+ const set={id:'s',requests,files,answers:[],discovery_type:'production'}
+ const api=async(action,b)=>{
+  assert.equal(action,'discovery_save')
+  const answer={request_id:'a',...b.answer,version:b.version+1}
+  set.answers=[answer]
+  return {answer}
+ }
+ const render=key=>act(async()=>root.render(React.createElement(DiscoveryRequest,{key,set,request:requests[0],api,matterId:'m'})))
+ const select=async index=>act(async()=>{const el=document.querySelector('select');el.selectedIndex=index;el.dispatchEvent(new Event('change',{bubbles:true}))})
+ const click=el=>act(async()=>el.click())
+ const button=label=>[...document.querySelectorAll('button')].find(b=>b.textContent.includes(label))
+ const checks=()=>document.querySelectorAll('dialog input[type=checkbox]')
+ const wait=()=>act(async()=>new Promise(r=>setTimeout(r,800)))
+ await render(1)
+ await select(3)
+ assert.ok(document.querySelector('dialog').open)
+ assert.equal(checks().length,2)
+ await click(checks()[0])
+ await click(button('Use selected files'))
+ await wait()
+ assert.deepEqual(set.answers[0].prior_file_ids,['one'])
+ await render(2)
+ await click(button('Change selected documents'))
+ assert.ok(checks()[0].checked)
+ await click(checks()[1])
+ await click(document.querySelector('dialog button'))
+ await click(button('Change selected documents'))
+ assert.ok(!checks()[1].checked)
+ await click(checks()[1])
+ await click(button('Use selected files'))
+ await wait()
+ assert.deepEqual(set.answers[0].prior_file_ids,['one','two'])
+ await select(2)
+ await wait()
+ assert.equal(set.answers[0].prior_file_ids,undefined)
+ await act(async()=>root.unmount())
 })
