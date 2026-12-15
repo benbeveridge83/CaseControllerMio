@@ -6,7 +6,7 @@ import {runAnalysisQueue} from '../discovery/analysisQueue.js'
 import RequestReview from '../discovery/RequestReview.jsx'
 import AnalysisProgress from '../discovery/AnalysisProgress.jsx'
 import {clientResponseText,readyFileIds,reviewProblems,analysisType,responseSourceIsCurrent} from './discoveryResponseReview.js'
-import {openPortalDownload} from './portalDownloads.js'
+import {downloadPortalBlob,openPortalDownload} from './portalDownloads.js'
 import '../discoveryObjections.css'
 
 const initialReview=(set,r)=>{
@@ -16,6 +16,7 @@ const initialReview=(set,r)=>{
 export default function StaffDiscoveryWorkspace({setId,title,matterId,api}){
  const [open,setOpen]=useState(false),[workspace,setWorkspace]=useState(null),[edits,setEdits]=useState({}),[dirty,setDirty]=useState({}),[expanded,setExpanded]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(''),[regime,setRegime]=useState(''),[level,setLevel]=useState('2'),[strategy,setStrategy]=useState(2),[context,setContext]=useState(''),[job,setJob]=useState({phase:'idle',failures:{}})
  const apiRef=useRef(api);apiRef.current=api
+ const [batesPrefix,setBatesPrefix]=useState('BATES-'),[batesStart,setBatesStart]=useState('1')
  const editsRef=useRef(edits),dirtyRef=useRef(dirty),workspaceRef=useRef(workspace),busyRef=useRef(''),abort=useRef(null),backupKey=useRef(''),mounted=useRef(true)
  editsRef.current=edits;dirtyRef.current=dirty;workspaceRef.current=workspace
  const pending=Object.values(dirty).some(Boolean),locked=!!busy
@@ -93,6 +94,23 @@ export default function StaffDiscoveryWorkspace({setId,title,matterId,api}){
    setNotice('Word draft created and saved in this discovery set. Adopted answers are ready for attorney review.'+(remainingEdits?' Unsaved edits are still open. The Word draft uses saved responses.':''))
   }catch(e){setError(e.message)}finally{lock('')}
  }
+ async function downloadProduction(kind){
+  if(busyRef.current)return
+  lock('production');setError('');setNotice('Preparing production download…')
+  try{
+   const {productionBatesSettings,productionDownloadName,productionFileGroups,productionLog,productionZip}=await import('./productionDownloads.js')
+   const bates=kind==='bates'?productionBatesSettings(batesPrefix,batesStart):null
+   const production=await apiRef.current('staff_discovery_production_export',{matter_id:matterId,set_id:setId,include_files:kind!=='log',include_answers:!!bates})
+   const groups=productionFileGroups(production.requests,production.files)
+   const count=groups.reduce((total,group)=>total+group.files.length,0)
+   const pendingCount=groups.reduce((total,group)=>total+group.pending.length,0)
+   const pendingNote=pendingCount?` ${pendingCount} pending ${pendingCount===1?'upload is':'uploads are'} identified in the production log.`:''
+   if(kind==='zip'&&!count){setNotice(pendingCount?'Client uploads are awaiting confirmation. The production log lists the pending files.':'There are no client uploads for this production set.');return}
+   const blob=kind==='log'?await productionLog(production.title,groups):await productionZip({...production,groups,bates},(file,total)=>setNotice(`Preparing production file ${file} of ${total}…`))
+   downloadPortalBlob(blob,productionDownloadName(production.title,kind))
+   setNotice((kind==='log'?'Production log ready.':`Production ZIP ready with ${count} client ${count===1?'file':'files'}.`)+pendingNote)
+  }catch(e){setNotice('');setError(e.message)}finally{lock('')}
+ }
  const s=workspace?.set,approved=s?s.requests.filter(r=>!dirty[r.id]&&!reviewProblems(s,r,edits[r.id]).length).length:0
  const responseTemplates=(workspace?.context.templates||[]).filter(t=>/responses?|answers?/i.test(t.name)&&/discovery|interrogator|production|disclos|admission/i.test(t.name))
  return <section className="portal-discovery-workspace"><div className="portal-row"><div><strong>{title}</strong><small>Review client answers · analyze objections · assemble responses</small></div><button disabled={pending||locked} onClick={()=>setOpen(v=>!v)}>{open?'Close response review':'Review & assemble responses'}</button></div>
@@ -110,6 +128,21 @@ export default function StaffDiscoveryWorkspace({setId,title,matterId,api}){
     <button disabled={locked||pending} onClick={()=>void assemble(true)}>Download working draft with placeholders</button>
     {busy==='analyze'&&<button onClick={()=>abort.current?.abort()}>Stop analysis</button>}
    </div>
+   {s.discovery_type==='production'&&<section aria-label="Production downloads">
+    <div className="portal-actions">
+     <button disabled={locked} onClick={()=>void downloadProduction('zip')}>Download all production files</button>
+     <button disabled={locked} onClick={()=>void downloadProduction('log')}>Download production log</button>
+     <button disabled={locked} onClick={()=>void downloadProduction('bates')}>Download and Bates stamp</button>
+    </div>
+    <details>
+     <summary>Bates stamp settings</summary>
+     <div className="portal-actions">
+      <label>Bates prefix <input value={batesPrefix} maxLength={30} onChange={e=>setBatesPrefix(e.target.value)} disabled={locked}/></label>
+      <label>Bates starting number <input type="number" min="1" max="999999999" step="1" value={batesStart} onChange={e=>setBatesStart(e.target.value)} disabled={locked}/></label>
+     </div>
+     <small>The Bates ZIP includes originals, stamped copies or cover sheets, the client’s written responses, and the production log.</small>
+    </details>
+   </section>}
    {busy==='analyze'||job.phase!=='idle'?<AnalysisProgress job={job} total={job.total||s.requests.length} completed={job.analyzed||0} disabled={locked} onAnalyze={()=>void analyze(s.requests.filter(r=>!editsRef.current[r.id]?.review.analysis).map(r=>r.id))} onStop={()=>abort.current?.abort()}/>:null}
    {s.requests.map(r=>{
     const value=edits[r.id],review=value.review,answer=s.answers.find(a=>a.request_id===r.id),files=s.files.filter(f=>f.request_id===r.id),problems=reviewProblems(s,r,value),expandedRow=expanded===r.id

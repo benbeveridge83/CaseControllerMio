@@ -7,13 +7,14 @@ function fixture(){
  const tables={mio_portal_discovery_sets:[{id:'set',matter_id:'matter',client_id:'client',recipient_email:'client@example.com',source_set_id:'native',title:'RFP',discovery_type:'production',requests:[{id:'r',request_number:'1',request_text:'Produce statements',client_must_respond:false,attorney_comments:'Optional guidance'}]}],mio_portal_discovery_answers:[{set_id:'set',request_id:'r',client_answer:'Original client words',attorney_response:'PRIVATE attorney draft',version:2}],mio_portal_discovery_files:[]},calls=[]
  const db={
   from(table){
-   let predicates=[],mode='select',payload
+   let predicates=[],mode='select',payload,range
    const q={
     select(){return q},
     eq(k,v){predicates.push(r=>r[k]===v);return q},
     is(k,v){predicates.push(r=>(r[k]??null)===v);return q},
     in(k,v){predicates.push(r=>v.includes(r[k]));return q},
     order(){return q},maybeSingle(){q.one=true;return q},
+    range(from,to){range=[from,to];return q},
     insert(v){mode='insert';payload=v;return q},update(v){mode='update';payload=v;return q},upsert(v){mode='upsert';payload=v;return q},
     then(resolve){
      let rows=tables[table]||[],matches=rows.filter(r=>predicates.every(p=>p(r)))
@@ -24,7 +25,7 @@ function fixture(){
       if(existing)Object.assign(existing,payload);else rows.push(payload)
       tables[table]=rows
      }
-     return Promise.resolve({data:q.one?matches[0]||null:matches,error:null}).then(resolve)
+     return Promise.resolve({data:q.one?matches[0]||null:range?matches.slice(range[0],range[1]+1):matches,error:null}).then(resolve)
     }
    }
    return q
@@ -36,7 +37,8 @@ function fixture(){
     return {
      createSignedUploadUrl:async path=>{calls.push(['upload',path]);return {data:{signedUrl:'https://storage.example/upload'}}},
      info:async()=>({data:{size:100}}),
-     createSignedUrl:async(path,ttl)=>{calls.push(['download',path,ttl]);return {data:{signedUrl:'https://storage.example/private'}}}
+     createSignedUrl:async(path,ttl)=>{calls.push(['download',path,ttl]);return {data:{signedUrl:'https://storage.example/private'}}},
+     createSignedUrls:async(paths,ttl)=>{calls.push(['batch-download',paths,ttl]);return {data:paths.map((path,index)=>({path,signedUrl:'https://storage.example/file-'+index}))}}
     }
    }
   }
@@ -44,6 +46,31 @@ function fixture(){
  return {db,tables,calls}
 }
 test('portal projection includes optional requests and excludes attorney drafts and storage paths',async()=>{const f=fixture(),out=await discoveryList(f.db,matter);assert.equal(out.sets[0].requests[0].client_must_respond,false);assert.equal(out.sets[0].answers[0].client_answer,'Original client words');assert.doesNotMatch(JSON.stringify(out),/PRIVATE|source_user_id|attorney_response|"path"/);assert.match(JSON.stringify(out),/Optional guidance/)})
+test('production manifests include every completed upload for the staff-selected set, including old storage names',async()=>{
+ const f=fixture(),body={action:'staff_discovery_production_export',set_id:'set',include_files:true,include_answers:true}
+ const upload=(id,props={})=>({id,set_id:'set',request_id:'r',filename:`${id}.pdf`,path:`matter/set/${id}/document.pdf`,size_bytes:100,status:'ready',...props})
+ f.tables.mio_portal_discovery_files.push(
+  ...Array.from({length:500},(_,i)=>upload(`f-${i}`)),
+  upload('old',{request_id:'removed-request',path:'matter/set/old/Original filename.pdf'}),
+  upload('pending',{status:'uploading'}),upload('canceled',{abandoned_at:'yesterday'}),upload('other',{set_id:'other-set'})
+ )
+ const manifest=await discoveryAction(f.db,matter,body,{staff:true})
+ assert.equal(manifest.files.length,502)
+ assert.equal(manifest.files.filter(file=>file.url).length,501)
+ assert.equal(manifest.files.find(file=>file.id==='old').request_id,'removed-request')
+ assert.deepEqual(f.calls.filter(([action])=>action==='batch-download').map(([,paths])=>paths.length),[500,1])
+ assert.equal(manifest.files.find(file=>file.id==='pending').url,undefined)
+ assert.equal(manifest.answers[0].client_answer,'Original client words')
+ assert.doesNotMatch(JSON.stringify(manifest),/PRIVATE|attorney_comments|"path"|canceled|other-set/)
+ await assert.rejects(discoveryAction(f.db,matter,body),e=>e.status===404)
+ await assert.rejects(discoveryAction(f.db,{...matter,id:'other-matter'},body,{staff:true}),e=>e.status===404)
+ const log=await discoveryAction(f.db,matter,{...body,include_files:false,include_answers:false},{staff:true})
+ assert.equal(log.files.length,502)
+ assert(log.files.every(file=>!file.url))
+ assert.deepEqual(log.answers,[])
+ f.tables.mio_portal_discovery_files[0].path='other-matter/set/f-0/document.pdf'
+ await assert.rejects(discoveryAction(f.db,matter,body,{staff:true}),/invalid storage reference/i)
+})
 test('another client association cannot see released sets or save their answers',async()=>{const f=fixture();assert.deepEqual(await discoveryList(f.db,{...matter,client_id:'other'}),{sets:[]});await assert.rejects(discoveryAction(f.db,{...matter,client_id:'other'},{action:'discovery_save',set_id:'set',request_id:'r',version:2,answer:{client_answer:'bad'}}),e=>e.status===404);assert.equal(f.calls.length,0)})
 test('client answer save whitelists fields and returns no attorney draft',async()=>{const f=fixture(),r=await discoveryAction(f.db,matter,{action:'discovery_save',set_id:'set',request_id:'r',version:2,answer:{client_answer:'Changed',attorney_response:'overwrite',needs_help:true}});assert.equal(r.answer.client_answer,'Changed');assert.equal(r.answer.attorney_response,undefined);assert.equal(f.calls[0][1].p_version,2);assert.equal(f.calls[0][1].p_help,true);assert.equal(f.calls[0][1].attorney_response,undefined)})
 test('uploads are scoped to one request in the private bucket, with file limits',async()=>{const f=fixture();for(const props of [{filename:'script.html',size:100},{filename:'a.pdf',size:26214401},{filename:'a.pdf',size:0}])await assert.rejects(discoveryAction(f.db,matter,{action:'discovery_upload_begin',set_id:'set',request_id:'r',...props}));const result=await discoveryAction(f.db,matter,{action:'discovery_upload_begin',set_id:'set',request_id:'r',filename:'sample.pdf',size:100});assert.equal(result.content_type,'application/pdf');assert.equal(f.tables.mio_portal_discovery_files[0].status,'uploading');assert.match(f.tables.mio_portal_discovery_files[0].path,/^matter\/set\/.+\/document.pdf$/);assert(f.calls.some(c=>c[0]==='bucket'&&c[1]==='portal-discovery'))})
