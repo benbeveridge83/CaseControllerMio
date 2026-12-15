@@ -18,6 +18,33 @@ function fixture(){
 test('assembly preserves original numbering and only includes explicitly approved responses and selected objections',()=>{const s=set();s.reviews=[approved(s,'r19',{drafts:{objection:{text:'SELECTED attorney objection',selected:true},privilege:{text:'UNSELECTED privilege',selected:false}}}),approved(s,'r20',{response_mode:'attorney',attorney_response:'Attorney revised employer answer'})];const out=responseAssembly(s);assert.deepEqual(out.requests.map(r=>r.number),['19','20']);assert.equal(out.requests[0].response,'Client original income answer');assert.equal(out.requests[1].response,'Attorney revised employer answer');assert.equal(out.objections[0].text,'SELECTED attorney objection');assert.deepEqual(out.privileges,[]);assert.doesNotMatch(JSON.stringify(out),/PRIVATE|UNSELECTED/);assert.equal(s.answers[1].client_answer,'Client original employer answer')})
 test('changed client answers, request wording and upload lists invalidate approval',()=>{for(const change of [s=>s.answers[0].version++,s=>s.requests[0].request_text+=' CHANGED',s=>s.files.push({id:'f',request_id:'r19',status:'ready'}),s=>s.files.push({id:'f',request_id:'r19',status:'uploading'})]){const s=set();s.reviews=s.requests.map(r=>approved(s,r.id));change(s);assert(reviewProblems(s,s.requests[0],s.reviews[0]).length);assert.throws(()=>responseAssembly(s),/19/)}})
 test('working drafts retain every request with explicit placeholders and never insert unapproved client answers',()=>{const s=set(),out=responseAssembly(s,{working:true});assert.equal(out.requests.length,2);assert.deepEqual(out.requests.map(r=>r.number),['19','20']);assert(out.requests.every(r=>r.response.includes('ATTORNEY REVIEW NEEDED')));assert.doesNotMatch(JSON.stringify(out),/Client original/);assert.throws(()=>responseAssembly(s),/Review and save approval/)})
+test('bulk adoption exports saved draft answers without approving them or including draft objections',async()=>{
+ const f=fixture(),s=set()
+ s.requests.push({id:'r21',request_number:'21',request_text:'Identify the TEST ONLY work address.'})
+ f.tables.mio_portal_discovery_sets[0].requests=s.requests
+ f.tables.mio_portal_discovery_reviews=[
+  approved(s,'r19',{status:'draft',drafts:{objection:{text:'PRIVATE unapproved objection',selected:true}}}),
+  approved(s,'r20',{status:'draft',response_mode:'attorney',attorney_response:'Saved attorney answer'})
+ ]
+ const body={action:'staff_discovery_assemble',set_id:'set',working:true,include_draft_responses:true}
+ const result=await discoveryAction(f.db,matter,body,{staff:true,user})
+ const draft=f.tables.mio_portal_discovery_response_drafts[0]
+ const zip=await JSZip.loadAsync(f.blobs.get(draft.path))
+ const xml=await zip.file('word/document.xml').async('string')
+ assert.equal(result.draft.kind,'working')
+ assert.match(xml,/Client original income answer/)
+ assert.match(xml,/Saved attorney answer/)
+ assert.match(xml,/INTERROGATORY NO. 21/)
+ assert.match(xml,/ATTORNEY REVIEW NEEDED/)
+ assert.doesNotMatch(xml,/PRIVATE|Client original employer answer/)
+ assert.equal(f.tables.mio_portal_discovery_reviews[0].review.status,'draft')
+ await assert.rejects(discoveryAction(f.db,matter,{...body,working:false},{staff:true,user}),e=>e.status===409)
+
+ s.reviews=f.tables.mio_portal_discovery_reviews
+ assert.match(responseAssembly(s,{working:true}).requests[0].response,/ATTORNEY REVIEW NEEDED/)
+ s.answers[0].version++
+ assert.match(responseAssembly(s,{working:true,includeDraftResponses:true}).requests[0].response,/client answer changed/)
+})
 test('selected incomplete objection placeholders block reviewed assembly while unselected suggestions are excluded',()=>{const s=set();s.reviews=s.requests.map(r=>approved(s,r.id));s.reviews[0].review.drafts={objection:{text:'Draft [ADD FACTS]',selected:true}};assert.throws(()=>responseAssembly(s),/19/);s.reviews[0].review.drafts.objection.selected=false;assert.deepEqual(responseAssembly(s).objections,[]);assert.throws(()=>normalizeResponseReview({response_mode:'invalid',status:'approved'}))})
 test('client source projection exposes only filename metadata and original downloads stay matter scoped',async()=>{const f=fixture(),doc={id:'doc',filename:'Original requests.pdf',file_name:'Original requests.pdf',matter_id:'matter',storage_path:'staff/matter/doc/source.pdf',file_data:'PRIVATE',size_bytes:100};f.source([{set_id:'set',document:doc}]);const list=await discoveryList(f.db,matter);assert.equal(list.sets[0].source_document.filename,'Original requests.pdf');assert.doesNotMatch(JSON.stringify(list),/storage_path|file_data|attorney_response/);const download=await discoveryAction(f.db,matter,{action:'discovery_source_download',set_id:'set'});assert.equal(new URL(download.url).searchParams.get('download'),'Original requests.pdf');assert(f.calls.some(c=>c[0]==='bucket'&&c[1]==='case-documents'));await assert.rejects(discoveryAction(f.db,{...matter,client_id:'other'},{action:'discovery_source_download',set_id:'set'}),e=>e.status===404);doc.storage_path='staff/other/doc/source.pdf';await assert.rejects(discoveryAction(f.db,matter,{action:'discovery_source_download',set_id:'set'}),e=>e.status===409)})
 test('source files kept inline are copied to the private bucket rather than returned as oversized API payloads',async()=>{const f=fixture();f.source([{set_id:'set',document:{id:'doc',matter_id:'matter',file_name:'Original.pdf',file_data:'data:application/pdf;base64,'+Buffer.from('TEST PDF ONLY').toString('base64')}}]);const result=await discoveryAction(f.db,matter,{action:'discovery_source_download',set_id:'set'});assert(result.url);assert.equal(result.file_base64,undefined);assert([...f.blobs.keys()][0].startsWith('originals/matter/set/'))})
