@@ -28,13 +28,23 @@ export function reviewProblems(set,request,entry){
  }
  return problems
 }
-export function responseAssembly(set,{working=false}={}){
+export function responseSourceIsCurrent(set, request, entry){
+ const answer=set.answers.find(a=>a.request_id===request.id)
+ return entry.review.request_text===request.request_text
+  && entry.client_version===(answer?.version||0)
+  && JSON.stringify(entry.review.file_ids||[])===JSON.stringify(readyFileIds(set,request.id))
+}
+
+export function responseAssembly(set,{working=false,includeDraftResponses=false}={}){
  const pending=[],drafts={}
  const requests=set.requests.map(request=>{
   const entry=(set.reviews||[]).find(v=>v.request_id===request.id),problems=reviewProblems(set,request,entry),answer=set.answers.find(a=>a.request_id===request.id)
   if(problems.length)pending.push({number:request.request_number,problems})
   else drafts[request.id]=entry.review.drafts||{}
-  return {id:request.id,type:analysisType(set.discovery_type),number:request.request_number,request:request.request_text,response:problems.length?'[ATTORNEY REVIEW NEEDED — '+problems.join('; ')+']':entry.review.response_mode==='client'?clientResponseText(answer):entry.review.attorney_response}
+  const mode=entry?.review.response_mode
+  const chosenResponse=mode==='client'?clientResponseText(answer):mode==='attorney'?entry.review.attorney_response:''
+  const includeDraft=working&&includeDraftResponses&&chosenResponse?.trim()&&responseSourceIsCurrent(set,request,entry)
+  return {id:request.id,type:analysisType(set.discovery_type),number:request.request_number,request:request.request_text,response:!problems.length||includeDraft?chosenResponse:'[ATTORNEY REVIEW NEEDED — '+problems.join('; ')+']'}
  })
  if(!requests.length)throw new Error('This set has no requests to assemble.')
  if(!working&&pending.length)throw new Error('Review and save approval for request(s) '+pending.map(r=>r.number).join(', ')+'. A working draft is available with clearly marked placeholders.')

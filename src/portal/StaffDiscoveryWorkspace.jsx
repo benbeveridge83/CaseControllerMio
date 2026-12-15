@@ -5,7 +5,7 @@ import {mergeAiDrafts} from '../discovery/drafts.js'
 import {runAnalysisQueue} from '../discovery/analysisQueue.js'
 import RequestReview from '../discovery/RequestReview.jsx'
 import AnalysisProgress from '../discovery/AnalysisProgress.jsx'
-import {clientResponseText,readyFileIds,reviewProblems,analysisType} from './discoveryResponseReview.js'
+import {clientResponseText,readyFileIds,reviewProblems,analysisType,responseSourceIsCurrent} from './discoveryResponseReview.js'
 import {openPortalDownload} from './portalDownloads.js'
 import '../discoveryObjections.css'
 
@@ -38,11 +38,19 @@ export default function StaffDiscoveryWorkspace({setId,title,matterId,api}){
  useEffect(()=>{if(!open||!workspace)return;const timer=setInterval(()=>{if(!busyRef.current&&!Object.values(dirtyRef.current).some(Boolean))void reload().catch(e=>{if(mounted.current)setError(e.message)})},15000);return()=>clearInterval(timer)},[open,!!workspace])
  useEffect(()=>{const stop=e=>{if(Object.values(dirtyRef.current).some(Boolean)||busyRef.current){e.preventDefault();e.returnValue=''}};window.addEventListener('beforeunload',stop);return()=>window.removeEventListener('beforeunload',stop)},[])
  function lock(value){busyRef.current=value;setBusy(value)}
+ async function saveReview(id){
+  const value=editsRef.current[id]
+  const result=await apiRef.current('staff_discovery_review_save',{matter_id:matterId,set_id:setId,request_id:id,client_version:value.client_version,review_version:value.version,review:value.review})
+  if(!result.review?.version)throw new Error('The review save could not be confirmed. Your edits are still here.')
+  update({...editsRef.current,[id]:result.review},{...dirtyRef.current,[id]:false})
+  setWorkspace(current=>({...current,set:{...current.set,reviews:[...current.set.reviews.filter(review=>review.request_id!==id),result.review]}}))
+ }
  async function save(ids){
   if(busyRef.current)return;lock('save');setError('');setNotice('')
-  try{for(const id of ids){if(!dirtyRef.current[id])continue;const value=editsRef.current[id],result=await apiRef.current('staff_discovery_review_save',{matter_id:matterId,set_id:setId,request_id:id,client_version:value.client_version,review_version:value.version,review:value.review});if(!result.review?.version)throw new Error('The review save could not be confirmed. Your edits are still here.')
-   update({...editsRef.current,[id]:result.review},{...dirtyRef.current,[id]:false})
-  }setNotice('Attorney review saved separately from the client’s original answers.')}catch(e){setError(e.message)}finally{lock('')}
+  try{
+   for(const id of ids){if(dirtyRef.current[id])await saveReview(id)}
+   setNotice('Attorney review saved separately from the client’s original answers.')
+  }catch(e){setError(e.message)}finally{lock('')}
  }
  async function analyze(ids){
   if(busyRef.current)return;if(workspaceRef.current.context.personal_error){setError(workspaceRef.current.context.personal_error);return}if(!regime){setError('Select the filing-date rules regime before running objection analysis.');return}
@@ -52,10 +60,38 @@ export default function StaffDiscoveryWorkspace({setId,title,matterId,api}){
    change(result.id,{drafts,analysis:result,analysis_context:{regime,level,strategy,context}})
   }});setNotice('Analysis results are drafts. Edit and select only the objections or privileges you want, then save your review.')}catch(e){if(e.name!=='AbortError')setError(e.message)}finally{abort.current=null;lock('')}
  }
+ async function downloadDraft(working,includeDraftResponses=false){
+  const result=await apiRef.current('staff_discovery_assemble',{matter_id:matterId,set_id:setId,working,...(includeDraftResponses?{include_draft_responses:true}:{})})
+  if(!result.draft||!result.url)throw new Error('The assembled draft could not be confirmed.')
+  setWorkspace(current=>({...current,exports:[result.draft,...current.exports]}))
+  openPortalDownload(result,{sameTab:includeDraftResponses})
+ }
  async function assemble(working){
   if(busyRef.current)return;if(Object.values(dirtyRef.current).some(Boolean)){setError('Save your attorney review changes before assembling a document.');return}
   lock('assemble');setError('');setNotice('')
-  try{const result=await apiRef.current('staff_discovery_assemble',{matter_id:matterId,set_id:setId,working});if(!result.draft||!result.url)throw new Error('The assembled draft could not be confirmed.');setWorkspace(w=>({...w,exports:[result.draft,...w.exports]}));openPortalDownload(result);setNotice('Word draft created and saved in this discovery set. Complete your response form before service.')}catch(e){setError(e.message)}finally{lock('')}
+  try{await downloadDraft(working);setNotice('Word draft created and saved in this discovery set. Complete your response form before service.')}catch(e){setError(e.message)}finally{lock('')}
+ }
+ async function adoptAllAndDownload(){
+  if(busyRef.current)return
+  lock('adopt');setError('');setNotice('')
+  try{
+   const set=workspaceRef.current.set
+   const answered=new Set(set.answers.filter(clientResponseText).map(answer=>answer.request_id))
+   const toSave=[]
+   for(const request of set.requests){
+    const {id}=request
+    const entry=editsRef.current[id]
+    if(!answered.has(id)||entry.review.response_mode==='attorney')continue
+    if(entry.review.response_mode!=='client'||!responseSourceIsCurrent(set,request,entry)){
+     rebase(id,{response_mode:'client',attorney_response:''})
+    }
+    if(dirtyRef.current[id])toSave.push(id)
+   }
+   for(const id of toSave)await saveReview(id)
+   await downloadDraft(true,true)
+   const remainingEdits=Object.values(dirtyRef.current).some(Boolean)
+   setNotice('Word draft created and saved in this discovery set. Adopted answers are ready for attorney review.'+(remainingEdits?' Unsaved edits are still open. The Word draft uses saved responses.':''))
+  }catch(e){setError(e.message)}finally{lock('')}
  }
  const s=workspace?.set,approved=s?s.requests.filter(r=>!dirty[r.id]&&!reviewProblems(s,r,edits[r.id]).length).length:0
  const responseTemplates=(workspace?.context.templates||[]).filter(t=>/responses?|answers?/i.test(t.name)&&/discovery|interrogator|production|disclos|admission/i.test(t.name))
@@ -66,7 +102,14 @@ export default function StaffDiscoveryWorkspace({setId,title,matterId,api}){
    <header className="portal-review-header"><div><h3>Attorney response review</h3><p>{approved} of {s.requests.length} requests reviewed and saved. Client originals stay separate.</p></div><button disabled={locked} onClick={async()=>{try{openPortalDownload(await apiRef.current('staff_discovery_source_download',{matter_id:matterId,set_id:setId}))}catch(e){setError(e.message)}}}>Download original discovery</button><button disabled={pending||locked} onClick={()=>void reload().catch(e=>setError(e.message))}>Refresh client answers</button><button disabled={locked} onClick={()=>void compareLatest()}>Compare latest saved responses</button></header>
    <p className="portal-notice">This creates an editable Word review draft using Mio’s existing exporter. {responseTemplates.length?'Response-related templates found: '+responseTemplates.map(t=>t.name).join(', ')+'.':'No interrogatory or production response template was found.'} Your custom caption, signature, service certificate and any verification can be supplied in your preferred response form. <a href="/#drafting" target="_blank" rel="noreferrer">Open Drafting Studio</a></p>
    {workspace.context.personal_error&&<p className="portal-error">{workspace.context.personal_error}</p>}<div className="portal-review-controls"><label>Rules regime<select aria-label="Response rules regime" value={regime} disabled={locked} onChange={e=>setRegime(e.target.value)}><option value="">Choose the applicable filing-date regime</option>{REGIMES.map(r=><option key={r.id} value={r.id}>{r.label}</option>)}</select></label><label>Discovery control level<select value={level} disabled={locked} onChange={e=>setLevel(e.target.value)}>{['unknown','1','2','3'].map(v=><option key={v} value={v}>{v==='unknown'?'Not specified':v}</option>)}</select></label><label>Objection drafting threshold<select value={strategy} disabled={locked} onChange={e=>setStrategy(Number(e.target.value))}>{DRAFTING_STRATEGIES.map(v=><option key={v.id} value={v.id}>{v.label}</option>)}</select></label><label>Relevant facts and court-ordered limits<textarea value={context} maxLength={12000} disabled={locked} onChange={e=>setContext(e.target.value)} rows="3"/></label><small>Uses the existing Discovery Objections engine and your confirmed saved rules/examples ({workspace.context.personal.rules.length} saved rules). AI suggestions are never selected automatically.</small></div>
-   <div className="portal-actions"><button disabled={locked} onClick={()=>void analyze(s.requests.map(r=>r.id))}>Analyze objections for all requests</button><button disabled={locked||!pending} onClick={()=>void save(Object.keys(dirtyRef.current))}>Save all review changes</button><button disabled={locked||pending||approved!==s.requests.length} onClick={()=>void assemble(false)}>Assemble reviewed Word responses</button><button disabled={locked||pending} onClick={()=>void assemble(true)}>Download working draft with placeholders</button>{busy==='analyze'&&<button onClick={()=>abort.current?.abort()}>Stop analysis</button>}</div>
+   <div className="portal-actions">
+    <button disabled={locked||!s.answers.some(clientResponseText)} onClick={()=>void adoptAllAndDownload()}>{busy==='adopt'?'Adopting answers and preparing Word…':'Adopt all and download'}</button>
+    <button disabled={locked} onClick={()=>void analyze(s.requests.map(r=>r.id))}>Analyze objections for all requests</button>
+    <button disabled={locked||!pending} onClick={()=>void save(Object.keys(dirtyRef.current))}>Save all review changes</button>
+    <button disabled={locked||pending||approved!==s.requests.length} onClick={()=>void assemble(false)}>Assemble reviewed Word responses</button>
+    <button disabled={locked||pending} onClick={()=>void assemble(true)}>Download working draft with placeholders</button>
+    {busy==='analyze'&&<button onClick={()=>abort.current?.abort()}>Stop analysis</button>}
+   </div>
    {busy==='analyze'||job.phase!=='idle'?<AnalysisProgress job={job} total={job.total||s.requests.length} completed={job.analyzed||0} disabled={locked} onAnalyze={()=>void analyze(s.requests.filter(r=>!editsRef.current[r.id]?.review.analysis).map(r=>r.id))} onStop={()=>abort.current?.abort()}/>:null}
    {s.requests.map(r=>{
     const value=edits[r.id],review=value.review,answer=s.answers.find(a=>a.request_id===r.id),files=s.files.filter(f=>f.request_id===r.id),problems=reviewProblems(s,r,value),expandedRow=expanded===r.id
