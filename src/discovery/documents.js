@@ -241,6 +241,22 @@ function splitInlineResponse(node) {
   return { requestNode:before, responseNode:after }
 }
 
+function createDiscoveryDocx(body) {
+  const zip = new JSZip()
+  zip.file('[Content_Types].xml','<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+  zip.file('_rels/.rels','<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+  zip.file('word/document.xml',`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="${W}"><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>`)
+  return zip
+}
+
+export function exportDiscoveryTableDocx(title, subtitle, rows) {
+  const cell = (lines, width, header) => `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/></w:tcPr>${lines.map(line => paragraphXml(line,header)).join('')}</w:tc>`
+  const row = ([number, files], header = false) => `<w:tr>${header?'<w:trPr><w:tblHeader/></w:trPr>':''}${cell([number],1680,header)}${cell(files,7680,header)}</w:tr>`
+  const borders = ['top','left','bottom','right','insideH','insideV'].map(side=>`<w:${side} w:val="single" w:sz="4" w:color="A4ADB6"/>`).join('')
+  const table = `<w:tbl><w:tblPr><w:tblW w:w="9360" w:type="dxa"/><w:tblBorders>${borders}</w:tblBorders><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="1680"/><w:gridCol w:w="7680"/></w:tblGrid>${row(['Request No.',['Client files']],true)}${rows.map(values=>row(values)).join('')}</w:tbl>`
+  return createDiscoveryDocx(paragraphXml(title,true)+paragraphXml(subtitle)+table).generateAsync({type:'uint8array',compression:'DEFLATE'})
+}
+
 export async function exportDiscoveryDocx({ originalBytes, requests, objections = [], privileges = [], privilegePlacement = 'before_request', title = 'Discovery responses', preamble = [] }) {
   if (!Array.isArray(requests) || !requests.length) throw new Error('There are no requests to export.')
   if (!['before_request','after_request'].includes(privilegePlacement)) throw new Error('Choose a valid privilege placement.')
@@ -283,14 +299,11 @@ export async function exportDiscoveryDocx({ originalBytes, requests, objections 
     }
     zip.file('word/document.xml',new XMLSerializer().serializeToString(loaded.doc))
   } else {
-    zip = new JSZip()
     const body = paragraphXml(title,true) + preamble.filter(Boolean).map(line=>paragraphXml(line)).join('') + requests.map(r => {
       const {objection,privilege} = additions(r)
       return (privilegePlacement === 'before_request' ? privilege : '') + paragraphXml(`${TITLES[r.type] || 'REQUEST'} NO. ${r.number}: ${r.request}`,true) + (privilegePlacement === 'after_request' ? privilege : '') + objection + paragraphXml(`RESPONSE: ${r.response || ''}`)
     }).join('')
-    zip.file('[Content_Types].xml','<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
-    zip.file('_rels/.rels','<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
-    zip.file('word/document.xml',`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="${W}"><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>`)
+    zip = createDiscoveryDocx(body)
   }
   return zip.generateAsync({type:'uint8array',compression:'DEFLATE'})
 }
