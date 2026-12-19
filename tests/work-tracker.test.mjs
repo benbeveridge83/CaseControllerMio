@@ -72,6 +72,34 @@ test('memory work tracker: proposed billing activity → approval flow', async (
   assert.equal(rejected.reviewStatus, 'rejected')
 })
 
+test('memory work tracker: follow-up fields keep an assignment open', async () => {
+  const t = createMemoryWorkTracker()
+  const a = await t.createAssignment({ userId: 'u1', instruction: 'Confirm the hearing', matterIds: ['m1'] })
+  const open = await t.updateAssignment('u1', a.id, { status: 'awaiting', awaiting: 'court response', nextAction: 'confirm hearing date', followUpDate: '2026-02-01' })
+  assert.equal(open.status, 'awaiting')
+  assert.equal(open.awaiting, 'court response')
+  assert.equal(open.nextAction, 'confirm hearing date')
+  assert.equal(open.followUpDate, '2026-02-01')
+})
+
+test('memory work tracker: postBillingEntry is idempotent and returns a deterministic id', async () => {
+  const t = createMemoryWorkTracker()
+  const a = await t.createAssignment({ userId: 'u1', instruction: 'Summarize', matterIds: [] })
+  const b = await t.createBillingActivity({ userId: 'u1', assignmentId: a.id, description: 'Summary' })
+  const id1 = await t.postBillingEntry({ activity: b })
+  assert.equal(id1, `paralegal:${b.id}`)
+  const id2 = await t.postBillingEntry({ activity: { ...b, billingEntryId: 'already-posted' } })
+  assert.equal(id2, 'already-posted')
+})
+
+test('memory work tracker: billing suggestion is editable and not derived from AI time', async () => {
+  const t = createMemoryWorkTracker()
+  const b = await t.createBillingActivity({ userId: 'u1', description: 'Drafted motion', aiDurationMs: 420000, suggestedDurationMs: 360000, durationBasis: 'Editable minimum', suggestionBasis: 'Drafted motion' })
+  assert.equal(b.aiDurationMs, 420000)
+  assert.equal(b.suggestedDurationMs, 360000)
+  assert.notEqual(b.suggestedDurationMs, b.aiDurationMs)
+})
+
 test('supabase work tracker: requires a service role', () => {
   assert.throws(() => createSupabaseWorkTracker({ url: '', serviceKey: '' }), /not configured/)
 })

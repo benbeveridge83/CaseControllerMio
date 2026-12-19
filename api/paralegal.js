@@ -271,10 +271,10 @@ async function statusRoute(req, res) {
   }
 }
 
-function suggestBillableDuration(aiMs) {
-  const min = 6 * 60 * 1000 // 6 minutes (0.1h)
-  const ms = Math.max(Number(aiMs) || 0, min)
-  return Math.ceil(ms / min) * min
+function suggestedBillableDuration() {
+  // Editable minimum placeholder (0.1h). Never derived from AI execution time:
+  // AI time is tracked separately and is not billable attorney time.
+  return 6 * 60 * 1000
 }
 
 async function agentRoute(req, res) {
@@ -304,9 +304,26 @@ async function agentRoute(req, res) {
         ctx,
         config: { env: process.env, model: body.model || '' },
       })
-      await tracker.updateAssignment(user.id, assignment.id, { status: 'completed', completionSummary: result.text, completedAt: new Date().toISOString() })
+      // An assignment remains open while awaiting court responses, approvals, or
+      // other outstanding actions; a completed AI request does not complete it.
+      const followUps = Array.isArray(ctx.followUps) ? ctx.followUps : []
+      if (followUps.length) {
+        const f = followUps[0]
+        await tracker.updateAssignment(user.id, assignment.id, { status: 'awaiting', awaiting: f.awaiting || '', followUpDate: f.followUpDate || null, nextAction: f.nextAction || '', completionSummary: result.text })
+      } else {
+        await tracker.updateAssignment(user.id, assignment.id, { status: 'completed', completionSummary: result.text, completedAt: new Date().toISOString() })
+      }
       const aiMs = Date.now() - startedAt
-      await tracker.createBillingActivity({ userId: user.id, assignmentId: assignment.id, description: result.text, aiDurationMs: aiMs, suggestedDurationMs: suggestBillableDuration(aiMs), durationBasis: 'AI execution duration rounded up to the nearest 0.1h (6 minutes)', classification: 'paralegal_agent' })
+      await tracker.createBillingActivity({
+        userId: user.id,
+        assignmentId: assignment.id,
+        description: result.text,
+        aiDurationMs: aiMs,
+        suggestedDurationMs: suggestedBillableDuration(),
+        durationBasis: 'Editable minimum (0.1h) — not derived from AI execution time. Review the substantive work and set the appropriate billable duration.',
+        suggestionBasis: result.text,
+        classification: 'paralegal_agent',
+      })
       return res.status(200).json({ ok: true, mode: 'agent', ...result, assignment })
     } catch (innerError) {
       await tracker.updateAssignment(user.id, assignment.id, { status: 'error', error: innerError.message || 'Unknown error', completedAt: new Date().toISOString() })
