@@ -1,0 +1,53 @@
+name: Held Funds Safety Checks
+on:
+  pull_request:
+    paths:
+      - 'src/MioHeldFunds.jsx'
+      - 'src/mioHeldFunds.js'
+      - 'mio-held-funds-mount.js'
+      - 'vite.config.js'
+      - 'tests/held-funds.test.js'
+      - 'tests/sql/held-funds*'
+      - 'supabase/migrations/20261219155000_mio_held_funds.sql'
+      - '.github/workflows/held-funds.yml'
+permissions:
+  contents: read
+jobs:
+  held-funds-safety:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture-only
+          POSTGRES_DB: held_fixture
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: fixture-only
+      PGDATABASE: held_fixture
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: node --test tests/held-funds.test.js
+      - name: Isolated database behavior and concurrency
+        run: |
+          psql -v ON_ERROR_STOP=1 -f tests/sql/held-funds-schema.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261219155000_mio_held_funds.sql
+          psql -v ON_ERROR_STOP=1 -f tests/sql/held-funds-behavior.sql
+          bash tests/sql/held-funds-race.sh
+      - run: npm ci
+      - run: npm run build
