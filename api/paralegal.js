@@ -25,7 +25,7 @@ import { courtRoute } from '../lib/court/courtRoute.js'
 import { computerUseRoute } from '../lib/court/computerUseRoute.js'
 import { gatewayHealthRoute } from '../lib/paralegal/gatewayHealthRoute.js'
 import { sandboxTestRoute } from '../lib/court/sandboxTestRoute.js'
-import { assignmentsRoute, billingRoute, activityRoute } from '../lib/paralegal/workRoute.js'
+import { assignmentsRoute, billingRoute, activityRoute, briefingRoute } from '../lib/paralegal/workRoute.js'
 import { createWorkTracker } from '../lib/paralegal/workTracker.js'
 import { PUBLIC_SUPABASE_URL, PUBLIC_SUPABASE_KEY } from '../src/mioSupabasePublic.js'
 
@@ -47,6 +47,7 @@ export default async function handler(req, res) {
     case 'assignments': return assignmentsRoute(req, res)
     case 'billing_activities': return billingRoute(req, res)
     case 'activity_history': return activityRoute(req, res)
+    case 'briefing': return briefingRoute(req, res)
     default: return askParalegal(req, res)
   }
 }
@@ -272,9 +273,11 @@ async function statusRoute(req, res) {
 }
 
 function suggestedBillableDuration() {
-  // Editable minimum placeholder (0.1h). Never derived from AI execution time:
-  // AI time is tracked separately and is not billable attorney time.
-  return 6 * 60 * 1000
+  // Returns 0 = "unset". No automated estimate is applied: a suggested billable
+  // duration is only set when there is a substantive basis, otherwise it stays
+  // unset for the user to fill during review. AI time is tracked separately and
+  // is never treated as billable attorney time.
+  return 0
 }
 
 async function agentRoute(req, res) {
@@ -320,7 +323,7 @@ async function agentRoute(req, res) {
         description: result.text,
         aiDurationMs: aiMs,
         suggestedDurationMs: suggestedBillableDuration(),
-        durationBasis: 'Editable minimum (0.1h) — not derived from AI execution time. Review the substantive work and set the appropriate billable duration.',
+        durationBasis: 'No automated estimate — review the substantive work and set the appropriate billable duration.',
         suggestionBasis: result.text,
         classification: 'paralegal_agent',
       })
