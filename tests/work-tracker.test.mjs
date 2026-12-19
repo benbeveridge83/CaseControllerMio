@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createMemoryWorkTracker, createSupabaseWorkTracker, matchIncomingResponse, resolveIncomingResponse } from '../lib/paralegal/workTracker.js'
+import { isTestingSupabase, TESTING_SUPABASE_REF } from '../src/mioSupabasePublic.js'
 
 function fakeDb() {
   const tables = {
@@ -132,6 +133,29 @@ test('associateIncoming resumes a matched awaiting assignment', async () => {
   assert.equal(assoc[0].nextAction, 'confirm hearing date')
   const updated = await t.getAssignment('u-assoc', a.id)
   assert.equal(updated.status, 'in_progress')
+})
+
+test('configurable follow-up reminder is stored and surfaced when due', async () => {
+  const t = createMemoryWorkTracker()
+  const a = await t.createAssignment({ userId: 'u-rem', instruction: 'Confirm hearing', matterIds: ['m1'] })
+  const past = new Date(Date.now() - 60000).toISOString()
+  const future = new Date(Date.now() + 60000).toISOString()
+  await t.updateAssignment('u-rem', a.id, { followUpDate: past })
+  const due = (await t.listAssignments('u-rem')).filter((x) => x.followUpDate && new Date(x.followUpDate).getTime() <= Date.now() && x.status !== 'completed')
+  assert.equal(due.length, 1)
+  await t.updateAssignment('u-rem', a.id, { followUpDate: future })
+  const notDue = (await t.listAssignments('u-rem')).filter((x) => x.followUpDate && new Date(x.followUpDate).getTime() <= Date.now() && x.status !== 'completed')
+  assert.equal(notDue.length, 0)
+})
+
+test('isTestingSupabase matches the exact hostname and rejects lookalikes', () => {
+  assert.equal(isTestingSupabase(`https://${TESTING_SUPABASE_REF}.supabase.co`), true)
+  assert.equal(isTestingSupabase(`https://${TESTING_SUPABASE_REF}.supabase.co/rest/v1`), true)
+  assert.equal(isTestingSupabase(`https://evil-${TESTING_SUPABASE_REF}.supabase.co`), false)
+  assert.equal(isTestingSupabase(`https://${TESTING_SUPABASE_REF}.evil.example`), false)
+  assert.equal(isTestingSupabase('https://example.supabase.co'), false)
+  assert.equal(isTestingSupabase(''), false)
+  assert.equal(isTestingSupabase('not a url'), false)
 })
 
 test('matchIncomingResponse associates a court response to an awaiting assignment', () => {

@@ -24,8 +24,14 @@ export const PUBLIC_SUPABASE_KEY = clientKey || readEnv('SUPABASE_ANON_KEY') || 
 // The isolated testing branch the Paralegal Preview must target.
 export const TESTING_SUPABASE_REF = 'gcsqcaxmcayhbtacdnmz'
 
+// Exact hostname validation: the resolved URL must be precisely
+// <ref>.supabase.co — a loose substring match would accept a malicious host.
 export function isTestingSupabase(url = '') {
-  return String(url || '').includes(TESTING_SUPABASE_REF)
+  try {
+    return new URL(String(url)).hostname === `${TESTING_SUPABASE_REF}.supabase.co`
+  } catch {
+    return false
+  }
 }
 
 

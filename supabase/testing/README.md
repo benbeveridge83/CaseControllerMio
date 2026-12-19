@@ -91,6 +91,20 @@ The fixtures reference a fixed staff UUID. Create the matching staff account fir
    `00000000-0000-0000-0000-000000000001` with that UUID.
 4. Apply fixtures via the SQL editor (or `psql` with the branch connection string).
 
+### Staff password rotation (applied 2026-12-21)
+
+The synthetic staff password is **not committed** anywhere. `03_staff_and_fixtures.sql`
+sets a non-login placeholder, and the real password is rotated out-of-band:
+
+- The live password was rotated on the testing branch via the local (uncommitted)
+  migration `20261221000000_rotate_staff_password.sql` (a single
+  `UPDATE auth.users SET encrypted_password = extensions.crypt(…, extensions.gen_salt('bf', 10))`).
+- The new password is stored only in `paralegal-testing-install/TESTING_PASSWORD.txt`
+  (local file, gitignored — never committed, never in chat).
+- To rotate again: update that file, regenerate the rotation migration, and re-run
+  `npx supabase db push --remote=gcsqcaxmcayhbtacdnmz`, or use the dashboard
+  (Authentication → Users → Reset password).
+
 ## Verification
 
 ```bash

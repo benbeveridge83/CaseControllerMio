@@ -1,8 +1,11 @@
 -- Synthetic staff login + fixtures for the paralegal-testing branch.
--- Creates a working staff account (paralegal.test@beveridgelawfirm.com) with a
--- known password via pgcrypto crypt(), then inserts clearly-synthetic fixtures.
+-- Creates a working staff account (paralegal.test@beveridgelawfirm.com), then
+-- inserts clearly-synthetic fixtures. The password is NOT committed: this file
+-- sets a placeholder, and the real password is rotated via the dashboard or the
+-- local (uncommitted) rotation migration. See the testing README for details.
 
--- 1. Synthetic staff user. Login: paralegal.test@beveridgelawfirm.com / ParalegalTest123!
+-- 1. Synthetic staff user. Login: paralegal.test@beveridgelawfirm.com
+--    (password is rotated out-of-band; the placeholder below is not a valid login).
 insert into auth.users (
   instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
   created_at, updated_at, raw_app_meta_data, raw_user_meta_data, is_super_admin, is_sso_user
@@ -12,7 +15,7 @@ values (
   '00000000-0000-0000-0000-000000000001'::uuid,
   'authenticated', 'authenticated',
   'paralegal.test@beveridgelawfirm.com',
-  extensions.crypt('ParalegalTest123!', extensions.gen_salt('bf', 10)),
+  extensions.crypt('rotate-me-via-dashboard-not-a-login', extensions.gen_salt('bf', 10)),
   now(), now(), now(),
   '{"provider":"email","providers":["email"]}'::jsonb,
   '{}'::jsonb, false, false
