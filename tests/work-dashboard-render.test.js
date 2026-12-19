@@ -61,7 +61,7 @@ test('dashboard opens the exact task, shows client names without fetching mail, 
   assert.equal(document.querySelector('.desk-task .desk-matter-trust'),null)
   await act(async()=>root.render(React.createElement(Dashboard,props)))
   const opened=[];window.open=(...args)=>{opened.push(args);return null}
-  for(const [panel,page] of [['.desk-queue.settings','need_to_set'],['.desk-queue.orders','orders'],['.desk-queue.service','matters'],['.desk-withdrawals','withdrawals'],['.desk-workflow','workflow'],['.desk-trust','billing'],['.desk-billing','billing']]){
+  for(const [panel,page] of [['.desk-queue.settings','need_to_set'],['.desk-queue.orders','orders'],['.desk-queue.service','matters'],['.desk-withdrawals','withdrawals'],['.desk-workflow','workflow'],['.desk-trust','billing'],['.desk-billing','billing?tab=financial_performance']]){
    const link=document.querySelector(`${panel} .desk-open-page`)
    assert.equal(link.hash,`#${page}`);assert.equal(link.target,'_blank');assert.match(link.rel,/noopener/)
    await act(async()=>link.click())

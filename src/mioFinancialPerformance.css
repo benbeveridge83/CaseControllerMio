@@ -1,0 +1,25 @@
+.mio-perf{max-width:100%;color:#203449;background:#fff;border:1px solid #dbe3ed;border-radius:10px;padding:18px;box-sizing:border-box}
+.mio-perf-heading,.mio-perf-period,.mio-perf-detail>header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.mio-perf-heading h2{font-size:23px;margin:0 0 4px}.mio-perf-heading p{margin:0;color:#64748b}
+.mio-perf button{cursor:pointer;border:1px solid #cbd5e1;background:#fff;color:#203449;border-radius:6px;padding:8px 11px;font:inherit}
+.mio-perf button:disabled{cursor:default;opacity:.55}.mio-perf button[aria-pressed=true]{background:#173d60;border-color:#173d60;color:#fff}
+.mio-perf-filters{display:flex;align-items:end;flex-wrap:wrap;gap:16px;margin:22px 0 12px}
+.mio-perf-units,.mio-perf-date{display:flex;align-items:end;gap:5px;flex-wrap:wrap}
+.mio-perf-filters label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:600;color:#475569}
+.mio-perf-filters input,.mio-perf-filters select{font:inherit;font-size:14px;border:1px solid #cbd5e1;border-radius:6px;background:#fff;color:#203449;padding:8px}
+.mio-perf-period{margin-bottom:12px}.mio-perf-period strong{font-size:17px}.mio-perf-period span,.mio-perf-note{font-size:12px;line-height:1.5;color:#526579}
+.mio-perf-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+.mio-perf-metric{display:flex;flex-direction:column;gap:7px;border:1px solid #dbe4ee;border-top:4px solid #245781;background:#f8fafc;border-radius:8px;padding:15px;min-width:0}
+.mio-perf-metric:nth-child(3){border-top-color:#15766e}.mio-perf-metric:nth-child(4){border-top-color:#2f855a}
+.mio-perf-metric span{font-size:13px;font-weight:600;color:#42566c}.mio-perf-metric strong{font-size:27px;color:#12334e;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.mio-perf-metric small{font-size:11px;color:#526579;line-height:1.4}
+.mio-perf-table-wrap{overflow:auto;border:1px solid #dbe3ed;border-radius:7px;margin-top:12px}
+.mio-perf-table{border-collapse:collapse;width:100%;font-size:13px;min-width:720px;font-variant-numeric:tabular-nums}
+.mio-perf-table th,.mio-perf-table td{padding:10px 12px;text-align:right;border-bottom:1px solid #e2e8f0;white-space:nowrap}
+.mio-perf-table th:first-child,.mio-perf-table td:first-child{text-align:left}
+.mio-perf-table thead,.mio-perf-table tfoot{background:#eff4f9;color:#173d60;font-weight:700}
+.mio-perf-table tr.selected{background:#e4f1fc}.mio-perf-table tbody tr:hover{background:#f3f7fb}.mio-perf-table td button{padding:4px 8px;color:#1d557e;text-decoration:underline;border:0;background:transparent}
+.mio-perf-table td button[aria-pressed=true]{background:#173d60;color:white}
+.mio-perf-review,.mio-perf-error{background:#fff4dc;color:#854d0e;border:1px solid #f2d18d;border-radius:6px;padding:11px}.mio-perf-error{background:#fef2f2;color:#991b1b;border-color:#fecaca}
+.mio-perf-message{padding:25px;background:#eff6ff;border-radius:7px}
+.mio-perf-detail{margin-top:18px}.mio-perf-detail h3{font-size:16px;margin:6px 0}.mio-perf-detail summary{cursor:pointer;color:#365d82}.mio-perf-detail td:nth-child(2),.mio-perf-detail th:nth-child(2),.mio-perf-detail td:nth-child(3),.mio-perf-detail th:nth-child(3),.mio-perf-detail td:nth-child(4),.mio-perf-detail th:nth-child(4){text-align:left}
+@media(max-width:600px){.mio-perf{padding:12px}.mio-perf-metrics{grid-template-columns:1fr 1fr}.mio-perf-metric{padding:10px}.mio-perf-metric strong{font-size:20px}}
