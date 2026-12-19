@@ -106,6 +106,14 @@
       "destination": "/api/paralegal.js?action=computer_use"
     },
     {
+      "source": "/api/paralegal/gateway-health",
+      "destination": "/api/paralegal.js?action=gateway_health"
+    },
+    {
+      "source": "/api/paralegal/sandbox-test",
+      "destination": "/api/paralegal.js?action=sandbox_test"
+    },
+    {
       "source": "/api/formspree-notifications",
       "destination": "/api/paralegal.js?action=formspree_notification"
     }

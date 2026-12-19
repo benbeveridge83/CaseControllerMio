@@ -35,6 +35,9 @@ export default function ComputerUsePanel() {
 
   function stop() { abortRef.current?.abort() }
 
+  const [sandboxTestResult, setSandboxTestResult] = useState(null)
+  async function testSandbox() { setBusy(true); setSandboxTestResult(null); setError(''); try { setSandboxTestResult(await paralegalAgent.sandboxTest()) } catch (e) { setError(e.message || String(e)) } finally { setBusy(false) } }
+
   return <section style={{ border: '1px solid #cbd5e1', borderRadius: 12, background: '#f8fafc', padding: 14, marginBottom: 16 }}>
     <strong>Computer Use — synthetic demo</strong>
     <div style={{ marginTop: 8, display: 'grid', gap: 8 }}>
@@ -44,8 +47,10 @@ export default function ComputerUsePanel() {
       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
         <button type="button" onClick={start} disabled={busy}>{busy ? 'Running…' : 'Start'}</button>
         {busy && <button type="button" onClick={stop} style={{ background: '#b91c1c', color: '#fff' }}>Stop</button>}
+        <button type="button" onClick={testSandbox} disabled={busy}>Test Sandbox Connection</button>
         <span style={{ fontSize: 12, color: '#475569' }}>Status: {status} · {elapsed}s</span>
       </div>
+      {sandboxTestResult && <div style={{ fontSize: 12, color: sandboxTestResult.ok ? '#15803d' : '#b91c1c', whiteSpace: 'pre-wrap' }}>{(sandboxTestResult.steps || []).join('\n')}{sandboxTestResult.error ? '\nError: ' + sandboxTestResult.error : ''}</div>}
       {error && <p role="alert" style={{ color: '#b91c1c', margin: 0 }}>{error}</p>}
       {screenshot && <img src={`data:image/png;base64,${screenshot}`} alt="Current screenshot" style={{ maxWidth: '100%', border: '1px solid #cbd5e1', borderRadius: 6 }} />}
       {text && <div style={{ whiteSpace: 'pre-wrap' }}>{text}</div>}

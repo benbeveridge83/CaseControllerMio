@@ -46,4 +46,18 @@ export const paralegalAgent = {
     if (!res.ok || !data.ok) throw Object.assign(new Error(data.error || 'Computer Use failed.'), { statusCode: res.status })
     return data
   },
+  async gatewayHealth() {
+    const accessToken = await token()
+    const res = await fetch('/api/paralegal/gateway-health', { headers: { Authorization: `Bearer ${accessToken}` } })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw Object.assign(new Error(data.error || 'Gateway health check failed.'), { statusCode: res.status })
+    return data
+  },
+  async sandboxTest() {
+    const accessToken = await token()
+    const res = await fetch('/api/paralegal/sandbox-test', { method: 'POST', headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' }, body: '{}' })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw Object.assign(new Error(data.error || 'Sandbox test failed.'), { statusCode: res.status })
+    return data
+  },
 }

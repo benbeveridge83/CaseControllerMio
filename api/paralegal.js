@@ -23,6 +23,8 @@ import { resolveConfig, assertConfidentiality, buildAnthropicRequest, describeCo
 import { actionsRoute } from '../lib/paralegal/actionsRoute.js'
 import { courtRoute } from '../lib/court/courtRoute.js'
 import { computerUseRoute } from '../lib/court/computerUseRoute.js'
+import { gatewayHealthRoute } from '../lib/paralegal/gatewayHealthRoute.js'
+import { sandboxTestRoute } from '../lib/court/sandboxTestRoute.js'
 import { PUBLIC_SUPABASE_URL, PUBLIC_SUPABASE_KEY } from '../src/mioSupabasePublic.js'
 
 export default async function handler(req, res) {
@@ -38,6 +40,8 @@ export default async function handler(req, res) {
     case 'connection_test': return connectionTestRoute(req, res)
     case 'court': return courtRoute(req, res)
     case 'computer_use': return computerUseRoute(req, res)
+    case 'gateway_health': return gatewayHealthRoute(req, res)
+    case 'sandbox_test': return sandboxTestRoute(req, res)
     default: return askParalegal(req, res)
   }
 }
