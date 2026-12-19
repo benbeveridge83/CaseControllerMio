@@ -36,7 +36,13 @@ export default function ComputerUsePanel() {
   function stop() { abortRef.current?.abort() }
 
   const [sandboxTestResult, setSandboxTestResult] = useState(null)
-  async function testSandbox() { setBusy(true); setSandboxTestResult(null); setError(''); try { setSandboxTestResult(await paralegalAgent.sandboxTest()) } catch (e) { setError(e.message || String(e)) } finally { setBusy(false) } }
+  async function testSandbox() {
+    if (busy) return
+    setBusy(true); setStatus('testing'); setError(''); setSandboxTestResult(null); setElapsed(0)
+    const startedAt = Date.now()
+    timerRef.current = setInterval(() => setElapsed(Math.round((Date.now() - startedAt) / 1000)), 1000)
+    try { setSandboxTestResult(await paralegalAgent.sandboxTest()) } catch (e) { setError(e.message || String(e)) } finally { clearInterval(timerRef.current); setBusy(false); setStatus('idle') }
+  }
 
   return <section style={{ border: '1px solid #cbd5e1', borderRadius: 12, background: '#f8fafc', padding: 14, marginBottom: 16 }}>
     <strong>Computer Use — synthetic demo</strong>
