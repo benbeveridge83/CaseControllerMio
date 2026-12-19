@@ -13,7 +13,7 @@ function editFunction(code,name,edit) {
 }
 
 export function mountHeldFunds(code) {
-  code="import MioHeldFunds, { useMioHeldFunds, HeldBalanceCards, FirmHeldFunds } from './MioHeldFunds.jsx'\nimport { heldForMatter, heldBalanceCents, totalTrust, combineHeldLedgerRows } from './mioHeldFunds.js'\n"+code;
+  code="import MioHeldFunds, { useMioHeldFunds, HeldBalanceCards, FirmHeldFunds, BulkHeldTrustSummary } from './MioHeldFunds.jsx'\nimport { heldForMatter, heldBalanceCents, totalTrust, combineHeldLedgerRows, heldBalanceIndex, bulkHeldMatterDisplay, bulkHeldColumnTotal } from './mioHeldFunds.js'\n"+code;
   code=once(code,'  const [session, setSession] = useState(null)','  const [session, setSession] = useState(null)\n  const heldFundsStore = useMioHeldFunds(supabase, session?.user?.id || \'\')','session hook');
   code=editFunction(code,'renderClientFinanceTrustLedger',part=>{
     part=once(part,'    const rows = accountingLedgerRows(matter, finance)',`    const heldEntries = heldForMatter(heldFundsStore.entries, matter.id)
@@ -44,6 +44,40 @@ export function mountHeldFunds(code) {
     part=once(part,"label: 'Trust account', amount: finance.trust","label: 'Available trust for fees', amount: finance.trust",'finance summary label');
     const anchor="        {renderClientFinanceSummaryCard({ label: 'Outstanding balance'";
     return once(part,anchor,"        <HeldBalanceCards store={heldFundsStore} matterId={matter.id} availableTrust={finance.trust} />\n"+anchor,'finance summary held cards');
+  });
+  code=once(code,"{ key: 'trust', label: 'Trust', width: 105 },","{ key: 'trust', label: 'Trust', width: 105 },\n  { key: 'trustPlusHeld', label: 'Trust + Held Funds', width: 165 },",'new display column');
+  code=once(code,"  const [billingTab, setBillingTab] = useState('firm_billing')",`  const [billingTab, setBillingTab] = useState('firm_billing')
+  useEffect(() => {
+    if (page === 'billing' && billingTab === 'bulk_billing' && session?.user?.id) void heldFundsStore.refresh()
+  }, [page, billingTab, session?.user?.id, heldFundsStore.refresh])`,'refresh when opening bulk billing');
+  code=editFunction(code,'renderBulkBillingPanel',part=>{
+    part=once(part,'    const rows = matters.map((matter) => {',`    const bulkHeldReady = heldFundsStore.status === 'ready'
+    const bulkHeldIndex = heldBalanceIndex(bulkHeldReady ? heldFundsStore.entries : [])
+    const rows = matters.map((matter) => {`,'held balance index');
+    part=once(part,'        trust: finance.trust,',`        trust: finance.trust,
+        ...bulkHeldMatterDisplay(finance.financialSnapshotResolved ? finance.trust : null, matter.id, bulkHeldIndex, bulkHeldReady),`,'display-only combined matter balance');
+    part=once(part,"      if (column.key === 'outstanding') {",`      if (column.key === 'trustPlusHeld') return <td key={column.key} title="Total trust for this matter, including restricted held funds. Not the amount available for fees." style={{...baseStyle,textAlign:'right',whiteSpace:'nowrap'}}>
+        {row.trustPlusHeld == null ? <span title="Combined balance not yet verified" style={{color:'#94a3b8'}}>—</span> : moneyCell(row.trustPlusHeld)}
+        {row.heldFundsBalance > 0.005 && <div style={{fontSize:10,color:'#7e22ce',marginTop:2}}>Held {money(row.heldFundsBalance)}</div>}
+      </td>
+      if (column.key === 'outstanding') {`,'combined balance cell');
+    part=once(part,"    const bulkColumnTotal = (column) => column.key === 'matter'","    const bulkColumnTotal = (column) => column.key === 'trustPlusHeld' ? bulkHeldColumnTotal(rows, bulkHeldReady) : column.key === 'matter'",'filtered combined column total');
+    part=once(part,"{bulkColumnTotal(column) !== null && <div","{(column.key === 'trustPlusHeld' || bulkColumnTotal(column) !== null) && <div",'show unknown combined header');
+    part=once(part,"{money(bulkColumnTotal(column))}</div>","{bulkColumnTotal(column) == null ? '—' : money(bulkColumnTotal(column))}</div>",'combined header value');
+    // V314's existing blue reconciliation panel reports only ordinary trust.
+    // Add the pooled summary in that same panel without changing its fee totals.
+    const ordinaryNote="The Trust column below totals only filtered matters. Use the all-matter total when comparing Mio's pooled trust ledger to the bank.";
+    const combinedSummary='<BulkHeldTrustSummary store={heldFundsStore} index={bulkHeldIndex} allOrdinaryCents={allMatterTrustCents} filteredRows={rows} onOpenHeld={() => {setBillingTab(\'held_funds\');heldFundsStore.refresh()}} />';
+    if(part.includes(ordinaryNote)){
+      part=once(part,ordinaryNote+'</div>',"The Trust column below totals only filtered matters and excludes held funds.</div>\n          "+combinedSummary,'pooled reconciliation summary');
+    } else {
+      // Raw App unit-test fixture (before V314 composes the ordinary panel).
+      part=once(part,'    const bulkColumnTotal = (column) =>',`    const allMatterTrustCents = matters.reduce((sum,matter)=>sum+Math.round(financeNumber((bulkFinanceByMatterId.get(String(matter.id))||clientFinanceNumbers(matter)).trust)*100),0)
+    const bulkColumnTotal = (column) =>`,'raw summary fallback amount');
+      const anchor="        <div style={{ marginTop: 10, border: '1px solid #86efac'";
+      part=once(part,anchor,'        '+combinedSummary+'\n'+anchor,'raw summary fallback mount');
+    }
+    return part;
   });
   code=editFunction(code,'renderBillingPage',part=>{
     const button=`          <button type="button" style={tabButtonStyle('firm_billing')} onClick={() => setBillingTab('firm_billing')}>`;

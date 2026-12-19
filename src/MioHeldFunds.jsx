@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { HELD_TABLE, heldBalanceCents, heldForMatter, heldPortfolio, heldScope, heldDateKey, openHeldDeposits, makeHeldRecord, sameHeldRecord, totalTrust } from './mioHeldFunds.js';
+import { HELD_TABLE, heldBalanceCents, heldForMatter, heldPortfolio, heldScope, heldDateKey, pooledHeldTrustSummary, openHeldDeposits, makeHeldRecord, sameHeldRecord, totalTrust } from './mioHeldFunds.js';
 
 const dollars = value => new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(value);
 const errorText = error => error?.message || String(error);
@@ -199,4 +199,23 @@ export function FirmHeldFunds({supabase,userId,store,matters=[]}) {
         })}{!visible.length&&<tr><td colSpan={8} style={{...cell,textAlign:'center'}}>No held transactions in this view.</td></tr>}</tbody>
       </table></div>}
   </section>;
+}
+
+// Shown beside the ordinary-trust reconciliation. Restricted funds are
+// included only in these display totals, never in the payment engine.
+export function BulkHeldTrustSummary({store,index,allOrdinaryCents,filteredRows,onOpenHeld}) {
+  const summary=pooledHeldTrustSummary({allOrdinaryCents,filteredRows,index,ready:store.status==='ready'});
+  const value=key=>summary?.[key] == null?'—':dollars(summary[key]/100);
+  return <div style={{borderTop:'1px solid #bfdbfe',marginTop:9,paddingTop:9}}>
+    <div style={{display:'flex',flexWrap:'wrap',gap:'8px 28px',alignItems:'baseline'}}>
+      <strong>Pooled trust + held funds: {value('pooledCombinedCents')}</strong>
+      <span>All matters (trust + held): {value('allMatterCombinedCents')}</span>
+      <span>Trust + held in current filters: {value('filteredCombinedCents')}</span>
+      <span>Held funds on matters: {value('assignedCents')}</span>
+      <span>Held funds without a matter: {value('unassignedCents')}</span>
+      <button type="button" onClick={onOpenHeld}>Open Held Funds</button>
+    </div>
+    <div style={{fontSize:12,marginTop:5}}>Use pooled trust + held funds to compare this ledger to the bank. Unassigned held funds are included only in the pooled total; the table totals only filtered matters. Held funds are unavailable for fee payments.</div>
+    {!summary&&<div role="status" style={{fontSize:12,color:'#92400e',marginTop:4}}>{store.status==='error'?'Held funds could not be verified.':'Loading held funds…'} <button type="button" onClick={store.refresh}>Refresh held funds</button></div>}
+  </div>;
 }

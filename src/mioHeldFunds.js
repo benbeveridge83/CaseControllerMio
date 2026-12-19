@@ -106,3 +106,44 @@ export function sameHeldRecord(saved, record) {
   return !!saved && Object.keys(record).every(key => key === 'amount_cents'
     ? Number(saved[key]) === Number(record[key]) : saved[key] === record[key]);
 }
+
+// The Bulk Billing table uses ordinary trust for all payment decisions.
+// These values are display-only and retain integer cents until rendering.
+export function heldBalanceIndex(entries) {
+  const byMatter = new Map();
+  let unassignedCents = 0, assignedCents = 0;
+  for (const row of entries || []) {
+    const scope = heldScope(row.matter_id);
+    const delta = (row.kind === 'disbursement' ? -1 : 1) * Number(row.amount_cents);
+    if (scope === null) unassignedCents += delta;
+    else {
+      assignedCents += delta;
+      byMatter.set(scope, (byMatter.get(scope) || 0) + delta);
+    }
+  }
+  return {byMatter, unassignedCents, assignedCents, totalCents:assignedCents+unassignedCents};
+}
+
+export function bulkHeldMatterDisplay(ordinaryTrust, matterId, index, ready) {
+  if (!ready || ordinaryTrust == null || !Number.isFinite(Number(ordinaryTrust)))
+    return {heldFundsBalance:null,trustPlusHeld:null};
+  const heldCents = index.byMatter.get(String(matterId)) || 0;
+  return {heldFundsBalance:heldCents/100,trustPlusHeld:(Math.round(Number(ordinaryTrust)*100)+heldCents)/100};
+}
+
+export function bulkHeldColumnTotal(rows, ready) {
+  if (!ready || rows.some(row => row.trustPlusHeld == null || !Number.isFinite(Number(row.trustPlusHeld)))) return null;
+  return rows.reduce((sum,row) => sum+Math.round(row.trustPlusHeld*100),0)/100;
+}
+
+export function pooledHeldTrustSummary({allOrdinaryCents, filteredRows, index, ready}) {
+  if (!ready || !Number.isFinite(allOrdinaryCents)) return null;
+  const filteredCombined=bulkHeldColumnTotal(filteredRows,ready);
+  return {
+    allMatterCombinedCents:allOrdinaryCents+index.assignedCents,
+    unassignedCents:index.unassignedCents,
+    assignedCents:index.assignedCents,
+    filteredCombinedCents:filteredCombined == null ? null : Math.round(filteredCombined*100),
+    pooledCombinedCents:allOrdinaryCents+index.totalCents
+  };
+}
