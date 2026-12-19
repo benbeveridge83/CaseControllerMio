@@ -9,7 +9,7 @@ import { createClient } from '@supabase/supabase-js'
 import { requireParalegalUser } from '../lib/paralegal/auth.js'
 import { askClaudeParalegal } from '../lib/paralegal/claude.js'
 import { createNeedToSetController } from '../src/paralegal/need-to-set-controller.mjs'
-import { createSupabaseReviews } from '../lib/paralegal/reviews.js'
+import { createSupabaseReviews, createMemoryReviews } from '../lib/paralegal/reviews.js'
 import { composeScheduleEmail } from '../lib/paralegal/emailCompose.js'
 import { createMicrosoftTokenStore } from '../lib/paralegal/microsoft/tokenStore.js'
 import { sendMail } from '../lib/paralegal/microsoft/graph.js'
@@ -172,6 +172,14 @@ async function listCalendarEvents(req, res) {
 }
 
 // Approval-gated email actions: prepare a review card, then send on approval.
+// In synthetic/no-database previews, reviews fall back to an ephemeral in-memory
+// store so the flow works without a production Supabase service role key.
+function reviewsStore() {
+  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || PUBLIC_SUPABASE_URL
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY
+  return url && key ? createSupabaseReviews() : createMemoryReviews()
+}
+
 function revisionFor(row) {
   return createHash('sha256').update(JSON.stringify([row.currentStep, row.latestUpdate, row.waitingOn, row.nextAction])).digest('hex').slice(0, 32)
 }
@@ -210,7 +218,7 @@ async function prepareEmail(req, res, user, body) {
     getSession: async () => ({ ownerId: user.id, ready: true }),
     readTasks: async () => tasks,
     composeEmail: async (_account, task, command) => composeScheduleEmail(task, { action: command.action, instruction: command.instruction, contacts }),
-    reviews: createSupabaseReviews(),
+    reviews: reviewsStore(),
   })
   const review = await controller.prepare({ taskId: body.taskId, action: body.emailAction, instruction: body.instruction })
   return res.status(200).json({ ok: true, review })
@@ -219,7 +227,7 @@ async function prepareEmail(req, res, user, body) {
 async function sendEmail(req, res, user, body) {
   const reviewId = String(body.reviewId || '')
   if (!reviewId) return res.status(400).json({ ok: false, error: 'A reviewId is required to send.' })
-  const reviews = createSupabaseReviews()
+  const reviews = reviewsStore()
   const review = await reviews.load(user.id, reviewId)
   if (!review) return res.status(404).json({ ok: false, error: 'Review not found.' })
   if (Date.parse(review.expiresAt) <= Date.now()) return res.status(409).json({ ok: false, error: 'Review expired; prepare a fresh draft.' })
