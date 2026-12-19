@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {heldCents,heldForMatter,heldBalanceCents,heldPortfolio,openHeldDeposits,totalTrust,combineHeldLedgerRows,makeHeldRecord,sameHeldRecord} from '../src/mioHeldFunds.js';
+import {heldCents,heldForMatter,heldBalanceCents,heldPortfolio,heldBalanceIndex,bulkHeldMatterDisplay,bulkHeldColumnTotal,pooledHeldTrustSummary,openHeldDeposits,totalTrust,combineHeldLedgerRows,makeHeldRecord,sameHeldRecord} from '../src/mioHeldFunds.js';
 import {mountHeldFunds} from '../mio-held-funds-mount.js';
 
 const receipt={id:'deposit',matter_id:'matter1',kind:'receipt',transaction_date:'2026-12-02',amount_cents:2600000,remaining_cents:2000000,payer_payee:'Title company',reference:'closing-123',memo:'House-sale proceeds',created_at:'2026-12-02T18:00:00Z'};
@@ -91,4 +91,56 @@ test('Held Funds is reachable in firm Billing and from matter accounting',()=>{
   assert.match(mounted,/billingTab === 'held_funds' \? \(/);
   assert.match(mounted,/<FirmHeldFunds supabase=/);
   assert.match(mounted,/onOpenFirm=\{canOpenPage\('billing'\)/);
+});
+
+test('Bulk Billing Trust + Held is cents-accurate and excludes unassigned funds from each matter',()=>{
+  const unassigned={...receipt,id:'unassigned',matter_id:null,amount_cents:123456};
+  const other={...receipt,id:'closed',matter_id:'closed',amount_cents:300000};
+  const index=heldBalanceIndex([receipt,disbursement,unassigned,other]);
+  assert.equal(index.byMatter.get('matter1'),2000000);
+  assert.equal(index.unassignedCents,123456);
+  assert.equal(index.assignedCents,2300000);
+  const visible=[{trust:735.84,...bulkHeldMatterDisplay(735.84,'matter1',index,true)},
+    {trust:-0.03,...bulkHeldMatterDisplay(-0.03,'other',index,true)}];
+  assert.deepEqual(visible[0],{trust:735.84,heldFundsBalance:20000,trustPlusHeld:20735.84});
+  assert.deepEqual(visible[1],{trust:-0.03,heldFundsBalance:0,trustPlusHeld:-0.03});
+  assert.equal(bulkHeldColumnTotal(visible,true),20735.81);
+  const summary=pooledHeldTrustSummary({allOrdinaryCents:1382389,filteredRows:visible,index,ready:true});
+  assert.deepEqual(summary,{allMatterCombinedCents:3682389,unassignedCents:123456,assignedCents:2300000,filteredCombinedCents:2073581,pooledCombinedCents:3805845});
+});
+test('Combined totals do not present a false zero when held data or ordinary trust is unresolved',()=>{
+  const index=heldBalanceIndex([receipt]);
+  assert.deepEqual(bulkHeldMatterDisplay(735.84,'matter1',index,false),{heldFundsBalance:null,trustPlusHeld:null});
+  assert.deepEqual(bulkHeldMatterDisplay(null,'matter1',index,true),{heldFundsBalance:null,trustPlusHeld:null});
+  assert.equal(bulkHeldColumnTotal([{trustPlusHeld:null}],true),null);
+  assert.equal(bulkHeldColumnTotal([],false),null);
+  assert.equal(pooledHeldTrustSummary({allOrdinaryCents:100,filteredRows:[],index,ready:false}),null);
+});
+test('combined column defaults on, remains sortable and excludes held funds from payment controls and trust minimum',()=>{
+  const source=fs.readFileSync(fs.existsSync('src/App.jsx')?'src/App.jsx':'fixtureApp.jsx','utf8');
+  const mounted=mountHeldFunds(source);
+  assert.match(mounted,/{ key: 'trust', label: 'Trust', width: 105 },\s*{ key: 'trustPlusHeld', label: 'Trust \+ Held Funds'/);
+  assert.match(mounted,/trust: finance.trust,\s*\.\.\.bulkHeldMatterDisplay/);
+  assert.match(mounted,/column.key === 'trustPlusHeld' \? bulkHeldColumnTotal/);
+  assert.match(mounted,/column.key === 'actions'.*row.trust <= 0.005/);
+  assert.match(mounted,/BulkHeldTrustSummary store=\{heldFundsStore\}/);
+  assert.match(mounted,/billingTab === 'bulk_billing'.*heldFundsStore.refresh/);
+});
+test('combined summary extends the composed ordinary reconciliation instead of duplicating it',()=>{
+  const source=fs.readFileSync(fs.existsSync('src/App.jsx')?'src/App.jsx':'fixtureApp.jsx','utf8')
+    .replace("    const bulkColumnTotal = (column) =>","    const allMatterTrustCents=0\n    const bulkColumnTotal = (column) =>")
+    .replace("        <div style={{ marginTop: 10, border: '1px solid #86efac'","        <div><div>The Trust column below totals only filtered matters. Use the all-matter total when comparing Mio's pooled trust ledger to the bank.</div></div>\n        <div style={{ marginTop: 10, border: '1px solid #86efac'");
+  const mounted=mountHeldFunds(source);
+  assert.match(mounted,/The Trust column below totals only filtered matters and excludes held funds.<\/div>\s*<BulkHeldTrustSummary/);
+  assert.equal((mounted.match(/const allMatterTrustCents/g)||[]).length,1);
+});
+test('Held Funds and Financial Performance mounts compose without breaking either Billing tab',async()=>{
+  const {applyFinancialPerformanceMount}=await import('../mio-financial-performance-mount.js');
+  const source=fs.readFileSync(fs.existsSync('src/App.jsx')?'src/App.jsx':'fixtureApp.jsx','utf8');
+  const mounted=applyFinancialPerformanceMount(mountHeldFunds(source));
+  assert.ok(mounted.includes("billingTab === 'held_funds' ? ("));
+  assert.ok(mounted.includes("billingTab === 'financial_performance' ? ("));
+  assert.ok(mounted.includes('<FirmHeldFunds supabase='));
+  assert.ok(mounted.includes('<MioFinancialPerformance key='));
+  assert.ok(mounted.includes("if (page === 'billing' && billingTab === 'bulk_billing'"));
 });
