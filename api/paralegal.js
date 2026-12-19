@@ -25,6 +25,8 @@ import { courtRoute } from '../lib/court/courtRoute.js'
 import { computerUseRoute } from '../lib/court/computerUseRoute.js'
 import { gatewayHealthRoute } from '../lib/paralegal/gatewayHealthRoute.js'
 import { sandboxTestRoute } from '../lib/court/sandboxTestRoute.js'
+import { assignmentsRoute, billingRoute, activityRoute } from '../lib/paralegal/workRoute.js'
+import { createWorkTracker } from '../lib/paralegal/workTracker.js'
 import { PUBLIC_SUPABASE_URL, PUBLIC_SUPABASE_KEY } from '../src/mioSupabasePublic.js'
 
 export default async function handler(req, res) {
@@ -42,6 +44,9 @@ export default async function handler(req, res) {
     case 'computer_use': return computerUseRoute(req, res)
     case 'gateway_health': return gatewayHealthRoute(req, res)
     case 'sandbox_test': return sandboxTestRoute(req, res)
+    case 'assignments': return assignmentsRoute(req, res)
+    case 'billing_activities': return billingRoute(req, res)
+    case 'activity_history': return activityRoute(req, res)
     default: return askParalegal(req, res)
   }
 }
@@ -266,22 +271,47 @@ async function statusRoute(req, res) {
   }
 }
 
+function suggestBillableDuration(aiMs) {
+  const min = 6 * 60 * 1000 // 6 minutes (0.1h)
+  const ms = Math.max(Number(aiMs) || 0, min)
+  return Math.ceil(ms / min) * min
+}
+
 async function agentRoute(req, res) {
   res.setHeader('Cache-Control', 'no-store')
   if (req.method !== 'POST') return res.status(405).json({ ok: false, error: 'Method not allowed.' })
+  let assignment = null
   try {
     const user = await requireParalegalUser(req)
     const body = req.body || {}
+    const tracker = createWorkTracker()
+    const instruction = String(body.message || '').trim()
+    // Persistent assignment: every actionable instruction is tracked, and divided
+    // into matter-specific subtasks. Completion and a proposed billing activity are
+    // recorded when the loop finishes (or errors).
+    const matterIds = [...new Set(mapSnapshotToTasks(body.snapshot || []).map((t) => t.matterId).filter(Boolean))]
+    assignment = await tracker.createAssignment({ userId: user.id, instruction, matterIds })
+    for (const matterId of matterIds) await tracker.createItem({ userId: user.id, assignmentId: assignment.id, matterId, description: `${instruction} — matter ${matterId}` })
+
+    const startedAt = Date.now()
     const ctx = buildAgentContext({ user, req, body })
-    const result = await runAgentLoop({
-      message: body.message,
-      history: body.history,
-      snapshot: body.snapshot,
-      registry: defaultToolRegistry,
-      ctx,
-      config: { env: process.env, model: body.model || '' },
-    })
-    return res.status(200).json({ ok: true, mode: 'agent', ...result })
+    try {
+      const result = await runAgentLoop({
+        message: body.message,
+        history: body.history,
+        snapshot: body.snapshot,
+        registry: defaultToolRegistry,
+        ctx,
+        config: { env: process.env, model: body.model || '' },
+      })
+      await tracker.updateAssignment(user.id, assignment.id, { status: 'completed', completionSummary: result.text, completedAt: new Date().toISOString() })
+      const aiMs = Date.now() - startedAt
+      await tracker.createBillingActivity({ userId: user.id, assignmentId: assignment.id, description: result.text, aiDurationMs: aiMs, suggestedDurationMs: suggestBillableDuration(aiMs), durationBasis: 'AI execution duration rounded up to the nearest 0.1h (6 minutes)', classification: 'paralegal_agent' })
+      return res.status(200).json({ ok: true, mode: 'agent', ...result, assignment })
+    } catch (innerError) {
+      await tracker.updateAssignment(user.id, assignment.id, { status: 'error', error: innerError.message || 'Unknown error', completedAt: new Date().toISOString() })
+      throw innerError
+    }
   } catch (error) {
     const status = error.statusCode || (error.code === 'INVALID_MESSAGE' ? 400 : (error.code === 'PROVIDER_NOT_CONFIGURED' || error.code === 'PROVIDER_CONFIDENTIALITY_REJECTED') ? 503 : 500)
     return res.status(status).json({ ok: false, error: error.message || 'Paralegal agent failed.' })

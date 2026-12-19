@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { paralegalAgent } from './agent-client.js'
+import { paralegalWork } from './paralegal-work-client.js'
 import ComputerUsePanel from './ComputerUsePanel.jsx'
 
 const QUICK_PROMPTS = [
@@ -9,7 +10,11 @@ const QUICK_PROMPTS = [
   'What is the next step on this matter?',
 ]
 
+const TABS = ['Chat', 'Assignments', 'Billing Review', 'Activity History']
+const STATUS_LABEL = { proposed: 'Proposed', approved: 'Approved', rejected: 'Rejected', nonbillable: 'Non-billable' }
+
 export default function ParalegalDashboard({ getSnapshot }) {
+  const [tab, setTab] = useState('Chat')
   const [messages, setMessages] = useState([])
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
@@ -20,10 +25,34 @@ export default function ParalegalDashboard({ getSnapshot }) {
   const abortRef = useRef(null)
   const recognitionRef = useRef(null)
   const [listening, setListening] = useState(false)
+  const [assignments, setAssignments] = useState([])
+  const [items, setItems] = useState([])
+  const [activities, setActivities] = useState([])
+  const [activity, setActivity] = useState(null)
+  const [workError, setWorkError] = useState('')
+  const [newInstruction, setNewInstruction] = useState('')
 
   async function loadStatus() { try { setStatus(await paralegalAgent.providerStatus()) } catch { setStatus(null) } }
   async function testConnection() { setBusy(true); setTestResult(null); setError(''); try { setTestResult(await paralegalAgent.connectionTest()) } catch (e) { setError(e.message || String(e)) } finally { setBusy(false) } }
   useEffect(() => { void loadStatus() }, [])
+
+  async function loadWork() {
+    try { const { assignments: a, items: i } = await paralegalWork.assignments(); const acts = await paralegalWork.billing(); setAssignments(a); setItems(i); setActivities(acts) } catch (e) { setWorkError(e.message || String(e)) }
+  }
+  useEffect(() => { void loadWork() }, [tab])
+  async function loadActivity() { try { setActivity(await paralegalWork.activity('')) } catch (e) { setWorkError(e.message || String(e)) } }
+  useEffect(() => { if (tab === 'Activity History') void loadActivity() }, [tab])
+  async function createAssignment() {
+    const instruction = newInstruction.trim()
+    if (!instruction) return
+    setWorkError(''); setBusy(true)
+    try { await paralegalWork.createAssignment(instruction); setNewInstruction(''); await loadWork() } catch (e) { setWorkError(e.message || String(e)) } finally { setBusy(false) }
+  }
+  async function reviewBilling(id, reviewStatus) {
+    setWorkError('')
+    try { await paralegalWork.reviewBilling(id, reviewStatus); await loadWork() } catch (e) { setWorkError(e.message || String(e)) }
+  }
+  function fmtMs(ms) { const m = Math.round((Number(ms) || 0) / 60000); return m ? `${m}m` : '0m' }
 
   async function submit(text = message) {
     const question = String(text || '').trim()
@@ -36,11 +65,11 @@ export default function ParalegalDashboard({ getSnapshot }) {
     try {
       const snapshot = typeof getSnapshot === 'function' ? getSnapshot() : []
       const result = await paralegalAgent.ask({ message: question, history: prior, snapshot, signal: abortRef.current.signal })
-      const toolSteps = (result.steps || []).filter((s) => s.toolCalls && s.toolCalls.length)
-        .map((s) => `• ${s.toolCalls.join(', ')}`).join('\n')
+      const toolSteps = (result.steps || []).filter((s) => s.toolCalls && s.toolCalls.length).map((s) => `• ${s.toolCalls.join(', ')}`).join('\n')
       const content = (result.text || '') + (toolSteps ? `\n\nTools used:\n${toolSteps}` : '')
       setMessages((current) => [...current, { role: 'assistant', content }])
       setUsage(result.usage || null)
+      void loadWork()
     } catch (e) {
       if (e && (e.name === 'AbortError' || e.code === 'ABORT_ERR')) setMessages((current) => [...current, { role: 'assistant', content: 'Stopped.' }])
       else setError(e.message || String(e))
@@ -86,7 +115,13 @@ export default function ParalegalDashboard({ getSnapshot }) {
       </div>
     </div>
 
-    <div style={{ padding: 14, display: 'grid', gap: 10 }}>
+    <div style={{ display: 'flex', gap: 4, padding: '8px 14px', borderBottom: '1px solid #dbeafe', flexWrap: 'wrap' }}>
+      {TABS.map((t) => <button type="button" key={t} onClick={() => setTab(t)} style={{ fontSize: 12, fontWeight: tab === t ? 800 : 500, background: tab === t ? '#2563eb' : '#eef2f7', color: tab === t ? '#fff' : '#334155', border: '1px solid #cbd5e1', borderRadius: 6, padding: '5px 10px' }}>{t}</button>)}
+    </div>
+
+    {workError && <p style={{ padding: '0 14px', color: '#b91c1c', fontSize: 12 }}>{workError}</p>}
+
+    {tab === 'Chat' && <div style={{ padding: 14, display: 'grid', gap: 10 }}>
       {error && <p role="alert" style={{ color: '#b91c1c', margin: 0 }}>{error}</p>}
       {testResult && <p style={{ margin: 0, fontSize: 11, color: testResult.ok ? '#15803d' : '#b91c1c' }}>{testResult.ok ? `✓ Connected · ${testResult.model || ''} · ${testResult.latencyMs}ms` : `Connection failed: ${testResult.error || ''}`}</p>}
       {!messages.length && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -106,7 +141,59 @@ export default function ParalegalDashboard({ getSnapshot }) {
         <button type="button" onClick={() => void submit()} disabled={busy || !message.trim()} style={{ background: '#2563eb', color: '#fff', fontWeight: 800 }}>{busy ? 'Working…' : 'Ask'}</button>
         {busy && <button type="button" onClick={stop} style={{ background: '#b91c1c', color: '#fff', fontWeight: 800 }}>Stop</button>}
       </div>
-    </div>
+    </div>}
+
+    {tab === 'Assignments' && <div style={{ padding: 14, display: 'grid', gap: 10 }}>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <input value={newInstruction} onChange={(e) => setNewInstruction(e.target.value)} placeholder="New assignment instruction…" style={{ flex: 1 }} />
+        <button type="button" onClick={() => void createAssignment()} disabled={busy || !newInstruction.trim()} style={{ background: '#2563eb', color: '#fff', fontWeight: 800 }}>Create</button>
+      </div>
+      {!assignments.length && <p style={{ fontSize: 12, color: '#64748b' }}>No assignments yet. Assignments are created automatically when you ask Paralegal to do something.</p>}
+      {assignments.map((a) => <div key={a.id} style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: 10, background: '#fff' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+          <strong style={{ fontSize: 13 }}>{a.instruction}</strong>
+          <span style={{ fontSize: 11, fontWeight: 800, color: a.status === 'completed' ? '#15803d' : a.status === 'error' ? '#b91c1c' : a.status === 'cancelled' ? '#64748b' : '#b45309' }}>{a.status}</span>
+        </div>
+        <div style={{ fontSize: 11, color: '#64748b', marginTop: 4 }}>{a.matterIds && a.matterIds.length ? `Matters: ${a.matterIds.join(', ')}` : 'No matter specified'} · {a.createdAt ? new Date(a.createdAt).toLocaleString() : ''}</div>
+        {a.completionSummary && <div style={{ fontSize: 12, marginTop: 6, whiteSpace: 'pre-wrap' }}>{a.completionSummary}</div>}
+        {a.error && <div style={{ fontSize: 12, marginTop: 6, color: '#b91c1c' }}>{a.error}</div>}
+        {(a.status === 'running' || a.status === 'pending') && <button type="button" style={{ fontSize: 11, marginTop: 8 }} onClick={async () => { await paralegalWork.cancelAssignment(a.id); void loadWork() }}>Cancel</button>}
+        {items.filter((i) => i.assignmentId === a.id).map((i) => <div key={i.id} style={{ fontSize: 11, color: '#475569', marginTop: 4, paddingLeft: 12 }}>· {i.description} — {i.status}</div>)}
+      </div>)}
+    </div>}
+
+    {tab === 'Billing Review' && <div style={{ padding: 14, display: 'grid', gap: 10 }}>
+      <p style={{ fontSize: 12, color: '#475569', margin: 0 }}>Proposed billing activities awaiting review. Approving records the activity for billing; AI time is never auto-posted as attorney time.</p>
+      {!activities.length && <p style={{ fontSize: 12, color: '#64748b' }}>No proposed billing activities yet.</p>}
+      {activities.map((b) => <div key={b.id} style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: 10, background: b.reviewStatus === 'proposed' ? '#fffbeb' : '#fff' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+          <strong style={{ fontSize: 13 }}>{b.description}</strong>
+          <span style={{ fontSize: 11, fontWeight: 800, color: b.reviewStatus === 'proposed' ? '#b45309' : b.reviewStatus === 'approved' ? '#15803d' : '#64748b' }}>{STATUS_LABEL[b.reviewStatus] || b.reviewStatus}</span>
+        </div>
+        <div style={{ fontSize: 11, color: '#64748b', marginTop: 4 }}>Matter: {b.matterId || '—'} · AI duration: {fmtMs(b.aiDurationMs)} · Suggested billable: {fmtMs(b.suggestedDurationMs)} · {b.durationBasis || ''}</div>
+        {b.reviewStatus === 'proposed' && <div style={{ marginTop: 8, display: 'flex', gap: 6 }}>
+          <button type="button" style={{ fontSize: 11, background: '#15803d', color: '#fff' }} onClick={() => void reviewBilling(b.id, 'approved')}>Approve</button>
+          <button type="button" style={{ fontSize: 11, background: '#b91c1c', color: '#fff' }} onClick={() => void reviewBilling(b.id, 'rejected')}>Reject</button>
+          <button type="button" style={{ fontSize: 11 }} onClick={() => void reviewBilling(b.id, 'nonbillable')}>Non-billable</button>
+        </div>}
+      </div>)}
+    </div>}
+
+    {tab === 'Activity History' && <div style={{ padding: 14, display: 'grid', gap: 10 }}>
+      {!activity && <p style={{ fontSize: 12, color: '#64748b' }}>Loading activity…</p>}
+      {activity && <>
+        {!activity.assignments.length && !activity.billing.length && <p style={{ fontSize: 12, color: '#64748b' }}>No recorded activity yet.</p>}
+        {activity.assignments.map((a) => <div key={a.id} style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: 8, background: '#fff', fontSize: 12 }}>
+          <strong>{a.instruction}</strong> <span style={{ color: '#64748b' }}>— {a.status}</span>
+          <div style={{ color: '#64748b', fontSize: 11 }}>{a.createdAt ? new Date(a.createdAt).toLocaleString() : ''}</div>
+        </div>)}
+        {activity.billing.map((b) => <div key={b.id} style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: 8, background: '#fff', fontSize: 12 }}>
+          <strong>{b.description}</strong> <span style={{ color: '#64748b' }}>— {STATUS_LABEL[b.reviewStatus] || b.reviewStatus}</span>
+          <div style={{ color: '#64748b', fontSize: 11 }}>Suggested billable: {fmtMs(b.suggestedDurationMs)} · AI: {fmtMs(b.aiDurationMs)}</div>
+        </div>)}
+      </>}
+    </div>}
+
     <ComputerUsePanel />
   </section>
 }
