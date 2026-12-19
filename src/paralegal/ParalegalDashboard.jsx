@@ -10,7 +10,7 @@ const QUICK_PROMPTS = [
   'What is the next step on this matter?',
 ]
 
-const TABS = ['Chat', 'Assignments', 'Billing Review', 'Activity History']
+const TABS = ['Chat', 'Assignments', 'Billing Review', 'Activity History', 'Briefing']
 const STATUS_LABEL = { proposed: 'Proposed', approved: 'Approved', rejected: 'Rejected', nonbillable: 'Non-billable' }
 
 export default function ParalegalDashboard({ getSnapshot }) {
@@ -31,6 +31,7 @@ export default function ParalegalDashboard({ getSnapshot }) {
   const [activity, setActivity] = useState(null)
   const [workError, setWorkError] = useState('')
   const [newInstruction, setNewInstruction] = useState('')
+  const [briefing, setBriefing] = useState(null)
 
   async function loadStatus() { try { setStatus(await paralegalAgent.providerStatus()) } catch { setStatus(null) } }
   async function testConnection() { setBusy(true); setTestResult(null); setError(''); try { setTestResult(await paralegalAgent.connectionTest()) } catch (e) { setError(e.message || String(e)) } finally { setBusy(false) } }
@@ -42,6 +43,9 @@ export default function ParalegalDashboard({ getSnapshot }) {
   useEffect(() => { void loadWork() }, [tab])
   async function loadActivity() { try { setActivity(await paralegalWork.activity('')) } catch (e) { setWorkError(e.message || String(e)) } }
   useEffect(() => { if (tab === 'Activity History') void loadActivity() }, [tab])
+  async function loadBriefing() { try { setBriefing(await paralegalWork.briefing()) } catch (e) { setWorkError(e.message || String(e)) } }
+  useEffect(() => { if (tab === 'Briefing') void loadBriefing() }, [tab])
+  async function splitBilling(id) { setWorkError(''); try { await paralegalWork.splitBilling(id, 2); await loadWork() } catch (e) { setWorkError(e.message || String(e)) } }
   async function createAssignment() {
     const instruction = newInstruction.trim()
     if (!instruction) return
@@ -170,11 +174,13 @@ export default function ParalegalDashboard({ getSnapshot }) {
           <strong style={{ fontSize: 13 }}>{b.description}</strong>
           <span style={{ fontSize: 11, fontWeight: 800, color: b.reviewStatus === 'proposed' ? '#b45309' : b.reviewStatus === 'approved' ? '#15803d' : '#64748b' }}>{STATUS_LABEL[b.reviewStatus] || b.reviewStatus}</span>
         </div>
-        <div style={{ fontSize: 11, color: '#64748b', marginTop: 4 }}>Matter: {b.matterId || '—'} · AI duration: {fmtMs(b.aiDurationMs)} · Suggested billable: {fmtMs(b.suggestedDurationMs)} · {b.durationBasis || ''}</div>
+        <div style={{ fontSize: 11, color: '#64748b', marginTop: 4 }}>Matter: {b.matterId || '—'} · AI duration: {fmtMs(b.aiDurationMs)} · Suggested billable: {b.suggestedDurationMs ? fmtMs(b.suggestedDurationMs) : 'unset'} · {b.durationBasis || ''}</div>
+        {b.duplicateOfExisting && <div style={{ fontSize: 11, color: '#b45309', marginTop: 2 }}>⚠ Possible duplicate of an existing billing entry</div>}
         {b.reviewStatus === 'proposed' && <div style={{ marginTop: 8, display: 'flex', gap: 6 }}>
           <button type="button" style={{ fontSize: 11, background: '#15803d', color: '#fff' }} onClick={() => void reviewBilling(b.id, 'approved')}>Approve</button>
           <button type="button" style={{ fontSize: 11, background: '#b91c1c', color: '#fff' }} onClick={() => void reviewBilling(b.id, 'rejected')}>Reject</button>
           <button type="button" style={{ fontSize: 11 }} onClick={() => void reviewBilling(b.id, 'nonbillable')}>Non-billable</button>
+          <button type="button" style={{ fontSize: 11 }} onClick={() => void splitBilling(b.id)}>Split</button>
         </div>}
       </div>)}
     </div>}
@@ -190,6 +196,24 @@ export default function ParalegalDashboard({ getSnapshot }) {
         {activity.billing.map((b) => <div key={b.id} style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: 8, background: '#fff', fontSize: 12 }}>
           <strong>{b.description}</strong> <span style={{ color: '#64748b' }}>— {STATUS_LABEL[b.reviewStatus] || b.reviewStatus}</span>
           <div style={{ color: '#64748b', fontSize: 11 }}>Suggested billable: {fmtMs(b.suggestedDurationMs)} · AI: {fmtMs(b.aiDurationMs)}</div>
+        </div>)}
+      </>}
+    </div>}
+
+    {tab === 'Briefing' && <div style={{ padding: 14, display: 'grid', gap: 10 }}>
+      {!briefing && <p style={{ fontSize: 12, color: '#64748b' }}>Loading briefing…</p>}
+      {briefing && <>
+        <strong style={{ fontSize: 13 }}>Daily briefing</strong>
+        <div style={{ fontSize: 12 }}>Working on: <strong>{briefing.workingOn?.length || 0}</strong> open assignments</div>
+        <div style={{ fontSize: 12 }}>Waiting on court responses: <strong>{briefing.waitingOnCourt?.length || 0}</strong></div>
+        <div style={{ fontSize: 12 }}>Follow-up due today: <strong>{briefing.followUpToday?.length || 0}</strong></div>
+        <div style={{ fontSize: 12 }}>Needs your approval (billing): <strong>{briefing.billingReviewCount || 0}</strong></div>
+        <div style={{ fontSize: 12 }}>Completed yesterday: <strong>{briefing.completedYesterday?.length || 0}</strong></div>
+        {briefing.workingOn?.map((a) => <div key={a.id} style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: 8, background: '#fff', fontSize: 12 }}>
+          <strong>{a.instruction}</strong> <span style={{ color: '#64748b' }}>— {a.status}{a.awaiting ? ` (awaiting ${a.awaiting})` : ''}</span>
+        </div>)}
+        {briefing.needsApproval?.map((b) => <div key={b.id} style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: 8, background: '#fff', fontSize: 12 }}>
+          <strong>{b.description}</strong> <span style={{ color: '#b45309' }}>— proposed</span>
         </div>)}
       </>}
     </div>}

@@ -27,5 +27,7 @@ export const paralegalWork = {
   async billing(status = '', matterId = '') { const d = await request('/api/paralegal/billing_activities'); return d.activities || [] },
   async createBilling(fields) { const d = await request('/api/paralegal/billing_activities', { method: 'POST', body: fields }); return d.activity },
   async reviewBilling(id, reviewStatus, opts = {}) { const d = await request('/api/paralegal/billing_activities', { method: 'POST', body: { id, reviewStatus, ...opts } }); return d.activity },
+  async splitBilling(id, count) { const d = await request('/api/paralegal/billing_activities', { method: 'POST', body: { split: { id, count } } }); return d.activities || [] },
+  async briefing() { const d = await request('/api/paralegal/briefing'); return d.briefing || {} },
   async activity(matterId = '') { const d = await request(`/api/paralegal/activity_history${matterId ? `?matterId=${encodeURIComponent(matterId)}` : ''}`); return d },
 }

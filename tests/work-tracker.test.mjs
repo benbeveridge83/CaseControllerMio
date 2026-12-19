@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createMemoryWorkTracker, createSupabaseWorkTracker } from '../lib/paralegal/workTracker.js'
+import { createMemoryWorkTracker, createSupabaseWorkTracker, matchIncomingResponse } from '../lib/paralegal/workTracker.js'
 
 function fakeDb() {
   const tables = {
@@ -86,9 +86,10 @@ test('memory work tracker: postBillingEntry is idempotent and returns a determin
   const t = createMemoryWorkTracker()
   const a = await t.createAssignment({ userId: 'u1', instruction: 'Summarize', matterIds: [] })
   const b = await t.createBillingActivity({ userId: 'u1', assignmentId: a.id, description: 'Summary' })
-  const id1 = await t.postBillingEntry({ activity: b })
+  const approved = { ...b, approvedDurationMs: 3600000 }
+  const id1 = await t.postBillingEntry({ activity: approved, rate: 300 })
   assert.equal(id1, `paralegal:${b.id}`)
-  const id2 = await t.postBillingEntry({ activity: { ...b, billingEntryId: 'already-posted' } })
+  const id2 = await t.postBillingEntry({ activity: { ...approved, billingEntryId: 'already-posted' }, rate: 300 })
   assert.equal(id2, 'already-posted')
 })
 
@@ -111,4 +112,26 @@ test('supabase work tracker: maps inserted relational fields', async () => {
   assert.ok(a.id)
   assert.equal(a.instruction, 'x')
   assert.deepEqual(a.matterIds, ['m1'])
+})
+
+test('matchIncomingResponse associates a court response to an awaiting assignment', () => {
+  const awaiting = [
+    { id: 'a1', status: 'awaiting', matterIds: ['m1'], awaiting: 'court response' },
+    { id: 'a2', status: 'completed', matterIds: ['m2'], awaiting: '' },
+  ]
+  assert.equal(matchIncomingResponse(awaiting, { matterId: 'm1', subject: 'Re: scheduling' })?.id, 'a1')
+  assert.equal(matchIncomingResponse(awaiting, { subject: 'Hearing order received' })?.id, 'a1')
+  assert.equal(matchIncomingResponse(awaiting, { subject: 'unrelated' }), null)
+  assert.equal(matchIncomingResponse([], { subject: 'x' }), null)
+})
+
+test('postBillingEntry requires a positive rate (not merely duration)', async () => {
+  const t = createMemoryWorkTracker()
+  const a = await t.createAssignment({ userId: 'u-rate', instruction: 'Draft', matterIds: [] })
+  const b = await t.createBillingActivity({ userId: 'u-rate', assignmentId: a.id, description: 'Draft' })
+  const approved = { ...b, approvedDurationMs: 3600000 }
+  await assert.rejects(t.postBillingEntry({ activity: approved, rate: 0 }), /positive billing rate/)
+  await assert.rejects(t.postBillingEntry({ activity: { ...approved, approvedDurationMs: 0 }, rate: 300 }), /approved billable duration/)
+  const id = await t.postBillingEntry({ activity: approved, rate: 300 })
+  assert.equal(id, `paralegal:${b.id}`)
 })
