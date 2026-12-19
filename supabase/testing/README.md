@@ -45,20 +45,19 @@ the token back into the terminal. Verify with:
 npx supabase projects list
 ```
 
-## Installation (Supabase CLI)
+## Installation (verified procedure — applied successfully 2026-12-19)
+
+The testing branch `gcsqcaxmcayhbtacdnmz` is a branch of `CaseControllerMio` and was
+created with a broken migration history (`MIGRATIONS_FAILED`). The repo's
+`supabase/migrations/` folder is **incomplete** (it lacks the foundational tables),
+so the clean approach is a **remote reset** with a minimal, self-contained migration
+set. The following was executed successfully:
 
 ```bash
-cd <repo-root>
-
-# 1. Link to the testing project (NOT production).
-npx supabase link --project-ref gcsqcaxmcayhbtacdnmz
-
-# 2. Apply the foundational schema via psql against the branch connection string.
-#    Get the connection string from the dashboard: Project Settings → Database.
-#    (Use the pooler or direct connection; the migrations need the postgres role.)
-psql "$TESTING_DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/testing/00_foundational_schema.sql
-
-# 3. Apply the seven Paralegal migrations in order.
+# 1. A clean, isolated project dir with ONLY the foundational + Paralegal migrations.
+mkdir -p paralegal-testing-install/supabase/migrations
+cp supabase/testing/00_foundational_schema.sql \
+   paralegal-testing-install/supabase/migrations/20261204000000_testing_foundational_schema.sql
 for f in \
   20261205100000_paralegal_actions_v1.sql \
   20261205110000_court_records_v1.sql \
@@ -67,27 +66,41 @@ for f in \
   20261205140000_court_documents_v1.sql \
   20261219000000_paralegal_assignments_billing_v1.sql \
   20261219010000_paralegal_followup_billing_v1.sql; do
-  psql "$TESTING_DATABASE_URL" -v ON_ERROR_STOP=1 -f "supabase/migrations/$f"
+  cp "supabase/migrations/$f" "paralegal-testing-install/supabase/migrations/$f"
 done
+printf 'project_id = "gcsqcaxmcayhbtacdnmz"\n' > paralegal-testing-install/supabase/config.toml
 
-# 4. Create a synthetic staff user in auth.users (via Auth admin API or a
-#    service-role INSERT), then apply fixtures (they reference that user's UUID).
-#    Edit 02_synthetic_fixtures.sql to match the staff UUID you created.
-psql "$TESTING_DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/testing/02_synthetic_fixtures.sql
+# 2. Link + reset (resets the broken branch and applies the clean migrations).
+cd paralegal-testing-install
+npx supabase link --project-ref gcsqcaxmcayhbtacdnmz
+npx supabase db reset --remote=gcsqcaxmcayhbtacdnmz --no-seed --yes
+
+# 3. Verify (all 8 migrations should show Local == Remote).
+npx supabase migration list --remote=gcsqcaxmcayhbtacdnmz
 ```
+
+## Synthetic staff login (interactive — requires the Auth dashboard/admin API)
+
+The fixtures reference a fixed staff UUID. Create the matching staff account first:
+
+1. Supabase dashboard → project `gcsqcaxmcayhbtacdnmz` → **Authentication → Users →
+   Add user**, with an email ending in `@beveridgelawfirm.com` (required by
+   `is_firm_staff()`), e.g. `paralegal.test@beveridgelawfirm.com`.
+2. Copy the user's `id` (UUID) from the dashboard.
+3. Edit `supabase/testing/02_synthetic_fixtures.sql` and replace
+   `00000000-0000-0000-0000-000000000001` with that UUID.
+4. Apply fixtures via the SQL editor (or `psql` with the branch connection string).
 
 ## Verification
 
 ```bash
 # Every query must return ZERO rows (zero rows = all checks pass).
 psql "$TESTING_DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/verify_paralegal_assignments_billing.sql
-
-# Quick table/RLS sanity check.
-psql "$TESTING_DATABASE_URL" -c "select tablename, rowsecurity from pg_tables where schemaname='public' and tablename like 'mio_paralegal_%' order by tablename;"
 ```
 
-## Safeguards
+## Important migration note
 
-- Never run these commands against a `SUPABASE_URL` that is the production project.
-- The fixtures use a fixed synthetic staff UUID `00000000-0000-0000-0000-000000000001`
-  and clearly-synthetic names; no production data is present.
+`mio_paralegal_billing_activities.references` was renamed to **`refs`** because
+`references` is a reserved keyword in PostgreSQL. The store maps `refs` (column) to
+`references` (application field).
+

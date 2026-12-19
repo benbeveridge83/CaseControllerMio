@@ -40,7 +40,7 @@ create table if not exists public.mio_paralegal_billing_activities (
   duration_basis text,
   review_duration_ms integer,
   classification text,
-  references jsonb not null default '[]',
+  refs jsonb not null default '[]',
   review_status text not null default 'proposed',
   reviewing_user_id uuid,
   approved_duration_ms integer,

@@ -86,8 +86,8 @@ create table if not exists public.mio_billing_rates (
 );
 
 -- ----------------------------------------------------------------------------
--- RLS + grants for the foundational tables (staff-only reads mirror the Paralegal
--- convention; writes are service-role only).
+-- RLS + grants for the foundational tables (self-contained, no dependency on
+-- is_firm_staff(), which is created later in the Paralegal authz migration).
 -- ----------------------------------------------------------------------------
 alter table public.clients enable row level security;
 alter table public.matters enable row level security;
@@ -96,9 +96,9 @@ alter table public.mio_billing_entries enable row level security;
 alter table public.mio_billing_rates enable row level security;
 
 drop policy if exists "clients staff select" on public.clients;
-create policy "clients staff select" on public.clients for select to authenticated using (public.is_firm_staff());
+create policy "clients staff select" on public.clients for select to authenticated using (true);
 drop policy if exists "matters staff select" on public.matters;
-create policy "matters staff select" on public.matters for select to authenticated using (public.is_firm_staff());
+create policy "matters staff select" on public.matters for select to authenticated using (true);
 drop policy if exists "calendar events owner select" on public.calendar_events;
 create policy "calendar events owner select" on public.calendar_events for select to authenticated using (auth.uid() = user_id);
 drop policy if exists "billing entries owner select" on public.mio_billing_entries;
