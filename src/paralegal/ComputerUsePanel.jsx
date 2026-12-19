@@ -3,7 +3,7 @@ import { paralegalAgent } from './agent-client.js'
 
 export default function ComputerUsePanel() {
   const [task, setTask] = useState('Open the synthetic court portal, search cause 12345-DR, and list the docket entries.')
-  const [url, setUrl] = useState('/synthetic-court.html')
+  const [url, setUrl] = useState('')
   const [domains, setDomains] = useState('')
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('idle')
@@ -42,7 +42,7 @@ export default function ComputerUsePanel() {
     <strong>Computer Use — synthetic demo</strong>
     <div style={{ marginTop: 8, display: 'grid', gap: 8 }}>
       <input value={task} onChange={(e) => setTask(e.target.value)} placeholder="Task" />
-      <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="URL (default /synthetic-court.html)" />
+      <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="URL (leave empty for the self-contained synthetic demo)" />
       <input value={domains} onChange={(e) => setDomains(e.target.value)} placeholder="Allowed domains (comma-separated; blank = defaults)" />
       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
         <button type="button" onClick={start} disabled={busy}>{busy ? 'Running…' : 'Start'}</button>
