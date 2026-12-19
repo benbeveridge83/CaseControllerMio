@@ -8,7 +8,9 @@ on:
       - 'vite.config.js'
       - 'tests/held-funds.test.js'
       - 'tests/sql/held-funds*'
+      - 'tests/sql/unassigned-held-funds*'
       - 'supabase/migrations/20261219155000_mio_held_funds.sql'
+      - 'supabase/migrations/20261219160000_mio_unassigned_held_funds.sql'
       - '.github/workflows/held-funds.yml'
 permissions:
   contents: read
@@ -49,5 +51,8 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261219155000_mio_held_funds.sql
           psql -v ON_ERROR_STOP=1 -f tests/sql/held-funds-behavior.sql
           bash tests/sql/held-funds-race.sh
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261219160000_mio_unassigned_held_funds.sql
+          psql -v ON_ERROR_STOP=1 -f tests/sql/unassigned-held-funds-behavior.sql
+          bash tests/sql/unassigned-held-funds-race.sh
       - run: npm ci
       - run: npm run build

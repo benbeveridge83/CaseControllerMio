@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { HELD_TABLE, heldBalanceCents, heldForMatter, openHeldDeposits, makeHeldRecord, sameHeldRecord, totalTrust } from './mioHeldFunds.js';
+import { HELD_TABLE, heldBalanceCents, heldForMatter, heldPortfolio, heldScope, heldDateKey, openHeldDeposits, makeHeldRecord, sameHeldRecord, totalTrust } from './mioHeldFunds.js';
 
 const dollars = value => new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(value);
 const errorText = error => error?.message || String(error);
@@ -66,7 +66,7 @@ export function HeldBalanceCards({store,matterId,availableTrust}) {
   </>;
 }
 
-export default function MioHeldFunds({supabase,userId,matterId,store}) {
+export default function MioHeldFunds({supabase,userId,matterId,store,onOpenFirm}) {
   const [draft,setDraft]=useState(null);
   const [busy,setBusy]=useState(false);
   const [notice,setNotice]=useState('');
@@ -125,11 +125,12 @@ export default function MioHeldFunds({supabase,userId,matterId,store}) {
   const locked=busy||unconfirmed;
   return <section style={{border:'1px solid #d8b4fe',borderRadius:10,padding:12,marginTop:12,background:'#faf5ff'}}>
     <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:10,flexWrap:'wrap'}}>
-      <div><h3 style={{margin:0}}>Held funds</h3><div className="hint">Record client or third-party proceeds separately from fee retainers. These funds cannot be applied to invoices, ordinary transfers, or replenishment.</div></div>
+      <div><h3 style={{margin:0}}>{matterId===null?'Held funds — no matter assigned':'Held funds'}</h3><div className="hint">{matterId===null?'Record funds held by the firm without attaching them to a matter.':'Record client or third-party proceeds separately from fee retainers.'} These funds cannot be applied to invoices, ordinary transfers, or replenishment.</div></div>
       <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
         <button type="button" onClick={()=>start('receipt')} disabled={!ready||!!draft}>+ Record held receipt</button>
         <button type="button" onClick={()=>start('disbursement')} disabled={!ready||!!draft||!deposits.length}>Record held disbursement</button>
         <button type="button" onClick={store.refresh} disabled={busy}>Refresh held funds</button>
+        {onOpenFirm&&<button type="button" onClick={onOpenFirm} disabled={!!draft||busy}>Firm-wide Held Funds</button>}
       </div>
     </div>
     {store.status==='error'&&<p role="alert" style={{color:'#991b1b'}}>Held funds cannot be verified: {store.error}. Recording is disabled until refreshed.</p>}
@@ -145,9 +146,57 @@ export default function MioHeldFunds({supabase,userId,matterId,store}) {
         <label style={labelStyle}>{draft.kind==='receipt'?'Payer / source':'Payee / recipient'}<input required maxLength={200} value={draft.payer_payee} disabled={locked} onChange={e=>change('payer_payee',e.target.value)}/></label>
         <label style={labelStyle}>Check / bank reference<input required maxLength={200} value={draft.reference} disabled={locked} onChange={e=>change('reference',e.target.value)}/></label>
       </div>
-      <label style={labelStyle}>{draft.kind==='receipt'?'Purpose and ownership of funds':'Purpose and authorization'}<textarea required maxLength={2000} rows={3} value={draft.memo} disabled={locked} onChange={e=>change('memo',e.target.value)} placeholder={draft.kind==='receipt'?'Example: Net proceeds from marital residence sale, held pending agreement or court order':'Basis for authorized disbursement; recipient and supporting record'}/></label>
+      <label style={labelStyle}>{draft.kind==='receipt'?'Purpose and ownership of funds (identify beneficiary)':'Purpose and authorization'}<textarea required maxLength={2000} rows={3} value={draft.memo} disabled={locked} onChange={e=>change('memo',e.target.value)} placeholder={draft.kind==='receipt'?'Example: Net proceeds from marital residence sale, held pending agreement or court order':'Basis for authorized disbursement; recipient and supporting record'}/></label>
       <label style={{display:'flex',gap:8,alignItems:'start'}}><input required type="checkbox" checked={draft.confirmed} disabled={locked} onChange={e=>change('confirmed',e.target.checked)}/><span>{draft.kind==='receipt'?'I verified the deposit against the bank record and confirmed it is not already included in Mio’s ordinary trust or opening balance.':'I verified the authorized disbursement occurred and was not already recorded in Mio.'} This records only the accounting entry.</span></label>
       <div style={{display:'flex',gap:8}}><button type="submit" className="btnPrimary" disabled={busy||(!ready&&!unconfirmed)}>{busy?'Saving and verifying…':unconfirmed?'Retry same entry':'Record held transaction'}</button><button type="button" disabled={locked} onClick={()=>{setDraft(null);setError('')}}>Cancel</button></div>
     </form>}
+  </section>;
+}
+
+// Firm-level portfolio: no-matter entries have their own ledger and cannot
+// appear in a matter's invoiceable trust. Assigned receipts remain visible in
+// this overview for reconciliation, not editable here as unassigned transfers.
+export function FirmHeldFunds({supabase,userId,store,matters=[]}) {
+  const [filter,setFilter]=useState('all');
+  const ready=store.status==='ready';
+  const {unassigned,assigned,total}=heldPortfolio(store.entries);
+  const matterNames=new Map(matters.map(matter=>[String(matter.id),[matter.name||matter.matter_name||'Matter',matter.cause_number].filter(Boolean).join(' — ')]));
+  const receiptMap=new Map(store.entries.filter(row=>row.kind==='receipt').map(row=>[row.id,row]));
+  const visible=store.entries.filter(row=>filter==='all'||(filter==='unassigned'?heldScope(row.matter_id)===null:heldScope(row.matter_id)!==null))
+    .sort((a,b)=>heldDateKey(b).localeCompare(heldDateKey(a))||String(b.created_at).localeCompare(String(a.created_at))||String(b.id).localeCompare(String(a.id)));
+  const tile={padding:14,border:'1px solid #d8b4fe',borderRadius:9,background:'#faf5ff'};
+  const amount=value=>ready?dollars(value/100):'—';
+  const cell={padding:'8px 10px',borderBottom:'1px solid #e2e8f0',verticalAlign:'top'};
+  return <section className="card" style={{display:'grid',gap:14}}>
+    <div><h2 style={{margin:'0 0 4px'}}>Held Funds — firm register</h2><div className="hint">Client and third-party trust proceeds, including deposits with no case assigned. Not fee-retainer balances.</div></div>
+    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(180px,1fr))',gap:10}}>
+      <div style={tile}><div className="hint">All held funds</div><strong style={{fontSize:24,color:'#7e22ce'}}>{amount(total)}</strong></div>
+      <div style={tile}><div className="hint">No matter assigned</div><strong style={{fontSize:24,color:'#7e22ce'}}>{amount(unassigned)}</strong></div>
+      <div style={tile}><div className="hint">Associated with matters</div><strong style={{fontSize:24,color:'#7e22ce'}}>{amount(assigned)}</strong></div>
+    </div>
+    <MioHeldFunds key={String(userId)+':unassigned'} supabase={supabase} userId={userId} matterId={null} store={store}/>
+    <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',flexWrap:'wrap',gap:10}}>
+      <h3 style={{margin:0}}>Held-funds transaction register</h3>
+      <label style={{display:'flex',alignItems:'center',gap:8}}>Show
+        <select value={filter} onChange={e=>setFilter(e.target.value)}>
+          <option value="all">All held funds</option><option value="unassigned">No matter assigned</option><option value="assigned">Associated with matters</option>
+        </select>
+      </label>
+    </div>
+    {!ready?<div role="status">{store.status==='error'?'Could not verify the held-funds register. Use Refresh held funds above.':'Loading held-funds register…'}</div>:
+      <div style={{overflowX:'auto'}}><table style={{width:'100%',minWidth:850,borderCollapse:'collapse'}}>
+        <thead><tr>{['Date','Matter','Payer / payee','Purpose','Reference','Funds in','Funds out','Receipt remaining'].map(label=><th key={label} style={{...cell,background:'#f8fafc',textAlign:['Funds in','Funds out','Receipt remaining'].includes(label)?'right':'left'}}>{label}</th>)}</tr></thead>
+        <tbody>{visible.map(row=>{
+          const receipt=row.kind==='receipt'?row:receiptMap.get(row.deposit_id);
+          return <tr key={row.id}>
+            <td style={cell}>{row.transaction_date}</td><td style={cell}>{row.matter_id?matterNames.get(String(row.matter_id))||String(row.matter_id):<strong>No matter assigned</strong>}</td>
+            <td style={cell}>{row.payer_payee}</td><td style={{...cell,minWidth:180}}>{row.memo}</td>
+            <td style={cell}>{row.reference}{row.kind==='disbursement'&&receipt&&<div className="hint">From receipt {receipt.transaction_date} / {receipt.reference}</div>}</td>
+            <td style={{...cell,textAlign:'right',color:'#166534'}}>{row.kind==='receipt'?dollars(Number(row.amount_cents)/100):'—'}</td>
+            <td style={{...cell,textAlign:'right',color:'#991b1b'}}>{row.kind==='disbursement'?dollars(Number(row.amount_cents)/100):'—'}</td>
+            <td style={{...cell,textAlign:'right',fontWeight:700}}>{row.kind==='receipt'?dollars(Number(row.remaining_cents)/100):'—'}</td>
+          </tr>;
+        })}{!visible.length&&<tr><td colSpan={8} style={{...cell,textAlign:'center'}}>No held transactions in this view.</td></tr>}</tbody>
+      </table></div>}
   </section>;
 }

@@ -13,7 +13,7 @@ function editFunction(code,name,edit) {
 }
 
 export function mountHeldFunds(code) {
-  code="import MioHeldFunds, { useMioHeldFunds, HeldBalanceCards } from './MioHeldFunds.jsx'\nimport { heldForMatter, heldBalanceCents, totalTrust, combineHeldLedgerRows } from './mioHeldFunds.js'\n"+code;
+  code="import MioHeldFunds, { useMioHeldFunds, HeldBalanceCards, FirmHeldFunds } from './MioHeldFunds.jsx'\nimport { heldForMatter, heldBalanceCents, totalTrust, combineHeldLedgerRows } from './mioHeldFunds.js'\n"+code;
   code=once(code,'  const [session, setSession] = useState(null)','  const [session, setSession] = useState(null)\n  const heldFundsStore = useMioHeldFunds(supabase, session?.user?.id || \'\')','session hook');
   code=editFunction(code,'renderClientFinanceTrustLedger',part=>{
     part=once(part,'    const rows = accountingLedgerRows(matter, finance)',`    const heldEntries = heldForMatter(heldFundsStore.entries, matter.id)
@@ -23,7 +23,7 @@ export function mountHeldFunds(code) {
     const cardAnchor='<div style={{ padding: 12, border: \'1px solid #fca5a5\'';
     part=once(part,cardAnchor,'<HeldBalanceCards store={heldFundsStore} matterId={matter.id} availableTrust={finance.trust} />\n        '+cardAnchor,'held balance cards');
     part=once(part,'syncLawPayTransactions(); loadMioInvoicesFromDatabase(); loadMioInvoiceEventsFromDatabase()','syncLawPayTransactions(); loadMioInvoicesFromDatabase(); loadMioInvoiceEventsFromDatabase(); heldFundsStore.refresh()','accounting refresh');
-    part=once(part,"      <div style={{ overflowX: 'auto', marginTop: 12 }}><table",`      <MioHeldFunds key={String(session?.user?.id || '') + ':' + matter.id} supabase={supabase} userId={session?.user?.id || ''} matterId={matter.id} store={heldFundsStore} />
+    part=once(part,"      <div style={{ overflowX: 'auto', marginTop: 12 }}><table",`      <MioHeldFunds key={String(session?.user?.id || '') + ':' + matter.id} supabase={supabase} userId={session?.user?.id || ''} matterId={matter.id} store={heldFundsStore} onOpenFirm={canOpenPage('billing') ? () => {setPage('billing');setBillingTab('held_funds')} : undefined} />
       <div style={{ overflowX: 'auto', marginTop: 12 }}><table`,'held transaction form');
     part=once(part,"'Trust balance','OB amount'].map","'Total trust balance','Held funds','OB amount'].map",'held column');
     part=once(part,"'Trust balance','OB amount'].includes","'Total trust balance','Held funds','OB amount'].includes",'held column alignment');
@@ -44,6 +44,14 @@ export function mountHeldFunds(code) {
     part=once(part,"label: 'Trust account', amount: finance.trust","label: 'Available trust for fees', amount: finance.trust",'finance summary label');
     const anchor="        {renderClientFinanceSummaryCard({ label: 'Outstanding balance'";
     return once(part,anchor,"        <HeldBalanceCards store={heldFundsStore} matterId={matter.id} availableTrust={finance.trust} />\n"+anchor,'finance summary held cards');
+  });
+  code=editFunction(code,'renderBillingPage',part=>{
+    const button=`          <button type="button" style={tabButtonStyle('firm_billing')} onClick={() => setBillingTab('firm_billing')}>`;
+    part=once(part,button,`          <button type="button" style={tabButtonStyle('held_funds')} onClick={() => {setBillingTab('held_funds');heldFundsStore.refresh()}}>Held Funds</button>
+`+button,'firm billing Held Funds tab');
+    return once(part,"{billingTab === 'clio_billing' ? (",`{billingTab === 'held_funds' ? (
+          <FirmHeldFunds supabase={supabase} userId={session?.user?.id || ''} store={heldFundsStore} matters={matters || []} />
+        ) : billingTab === 'clio_billing' ? (`,'firm-wide held funds register');
   });
   return code;
 }
