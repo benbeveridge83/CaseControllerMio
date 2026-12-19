@@ -11,8 +11,18 @@ export function heldCents(value) {
   return cents;
 }
 
+// An explicit null is the firm-level, unassigned ledger. Never infer or
+// include these funds in a matter's balance.
+export const heldScope = id => id == null || id === '' ? null : String(id);
 export function heldForMatter(entries, matterId) {
-  return (entries || []).filter(row => String(row.matter_id) === String(matterId));
+  if (matterId === undefined || matterId === '') return [];
+  return (entries || []).filter(row => heldScope(row.matter_id) === heldScope(matterId));
+}
+
+export function heldPortfolio(entries) {
+  const unassigned = heldForMatter(entries,null);
+  const assigned = (entries || []).filter(row => heldScope(row.matter_id) !== null);
+  return { unassigned: heldBalanceCents(unassigned), assigned: heldBalanceCents(assigned), total: heldBalanceCents(entries) };
 }
 
 export function heldBalanceCents(entries) {
@@ -72,7 +82,8 @@ export function combineHeldLedgerRows(ordinaryRows, heldEntries, openingOB = 0) 
 export function makeHeldRecord({id, matterId, draft, entries}) {
   const kind = draft.kind;
   if (!['receipt','disbursement'].includes(kind)) throw Error('Choose receipt or disbursement.');
-  if (!id || !matterId) throw Error('A matter and transaction identifier are required.');
+  if (!id || matterId === undefined || matterId === '') throw Error('An explicit ledger scope and transaction identifier are required.');
+  const scope = heldScope(matterId);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(draft.date || '')) throw Error('Enter the actual transaction date.');
   const amount_cents = heldCents(draft.amount);
   const payer_payee = String(draft.payer_payee || '').trim();
@@ -82,13 +93,13 @@ export function makeHeldRecord({id, matterId, draft, entries}) {
   if (!draft.confirmed) throw Error('Confirm that the movement occurred and is not already recorded.');
   let deposit_id = null;
   if (kind === 'disbursement') {
-    const deposit = openHeldDeposits(heldForMatter(entries,matterId)).find(row => row.id === draft.deposit_id);
+    const deposit = openHeldDeposits(heldForMatter(entries,scope)).find(row => row.id === draft.deposit_id);
     if (!deposit) throw Error('Choose a held receipt with a remaining balance.');
     if (draft.date < deposit.transaction_date) throw Error('The disbursement cannot predate the receipt.');
     if (amount_cents > Number(deposit.remaining_cents)) throw Error('That amount exceeds the selected receipt’s remaining funds.');
     deposit_id = deposit.id;
   }
-  return { id, matter_id:matterId, kind, deposit_id, transaction_date:draft.date, amount_cents, payer_payee, reference, memo };
+  return { id, matter_id:scope, kind, deposit_id, transaction_date:draft.date, amount_cents, payer_payee, reference, memo };
 }
 
 export function sameHeldRecord(saved, record) {

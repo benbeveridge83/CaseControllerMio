@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {heldCents,heldForMatter,heldBalanceCents,openHeldDeposits,totalTrust,combineHeldLedgerRows,makeHeldRecord,sameHeldRecord} from '../src/mioHeldFunds.js';
+import {heldCents,heldForMatter,heldBalanceCents,heldPortfolio,openHeldDeposits,totalTrust,combineHeldLedgerRows,makeHeldRecord,sameHeldRecord} from '../src/mioHeldFunds.js';
 import {mountHeldFunds} from '../mio-held-funds-mount.js';
 
 const receipt={id:'deposit',matter_id:'matter1',kind:'receipt',transaction_date:'2026-12-02',amount_cents:2600000,remaining_cents:2000000,payer_payee:'Title company',reference:'closing-123',memo:'House-sale proceeds',created_at:'2026-12-02T18:00:00Z'};
@@ -63,4 +63,32 @@ test('prior finance transform operating column remains intact and expands table 
   const mounted=mountHeldFunds(source);
   assert.match(mounted,/'Operating payment','Total trust balance','Held funds'/);
   assert.match(mounted,/invoiceExpanded && <tr><td colSpan="11"/);
+});
+
+test('unassigned funds remain outside every matter balance and count toward the firm register',()=>{
+  const unassignedReceipt={...receipt,matter_id:null,id:'unassigned',amount_cents:500000,remaining_cents:400000};
+  const unassignedPayout={...disbursement,matter_id:null,id:'unassigned-payout',deposit_id:'unassigned',amount_cents:100000};
+  const all=[receipt,disbursement,unassignedReceipt,unassignedPayout];
+  assert.deepEqual(heldPortfolio(all),{total:2400000,assigned:2000000,unassigned:400000});
+  assert.deepEqual(heldForMatter(all,'matter1'),[receipt,disbursement]);
+  assert.deepEqual(heldForMatter(all,null),[unassignedReceipt,unassignedPayout]);
+  assert.deepEqual(heldForMatter(all,undefined),[]);
+  assert.equal(totalTrust(100,heldForMatter(all,'matter1')),20100);
+});
+test('record an explicitly unassigned held receipt and disbursement; block cross-scope payout',()=>{
+  const unassigned={...receipt,matter_id:null,id:'unassigned',remaining_cents:2000000};
+  const record=makeHeldRecord({id:'new',matterId:null,draft:{...draft,kind:'receipt'},entries:[unassigned]});
+  assert.equal(record.matter_id,null);assert.equal(record.deposit_id,null);
+  assert.equal(makeHeldRecord({id:'new2',matterId:null,draft:{...draft,deposit_id:'unassigned'},entries:[receipt,unassigned]}).deposit_id,'unassigned');
+  assert.throws(()=>makeHeldRecord({id:'new',matterId:null,draft,entries:[receipt]}));
+  assert.throws(()=>makeHeldRecord({id:'new',matterId:'matter1',draft:{...draft,deposit_id:'unassigned'},entries:[unassigned]}));
+  assert.throws(()=>makeHeldRecord({id:'new',draft,entries:[unassigned]}));
+});
+test('Held Funds is reachable in firm Billing and from matter accounting',()=>{
+  const source=fs.readFileSync(fs.existsSync('src/App.jsx')?'src/App.jsx':'fixtureApp.jsx','utf8');
+  const mounted=mountHeldFunds(source);
+  assert.match(mounted,/tabButtonStyle\('held_funds'\)/);
+  assert.match(mounted,/billingTab === 'held_funds' \? \(/);
+  assert.match(mounted,/<FirmHeldFunds supabase=/);
+  assert.match(mounted,/onOpenFirm=\{canOpenPage\('billing'\)/);
 });
