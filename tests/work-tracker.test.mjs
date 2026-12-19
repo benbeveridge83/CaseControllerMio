@@ -123,6 +123,17 @@ test('resolveIncomingResponse decides resume + next action', () => {
   assert.equal(resolveIncomingResponse(awaiting, { subject: 'unrelated' }).resume, false)
 })
 
+test('associateIncoming resumes a matched awaiting assignment', async () => {
+  const t = createMemoryWorkTracker()
+  const a = await t.createAssignment({ userId: 'u-assoc', instruction: 'Confirm hearing', matterIds: ['m1'] })
+  await t.updateAssignment('u-assoc', a.id, { status: 'awaiting', awaiting: 'court response', nextAction: 'confirm hearing date' })
+  const assoc = await t.associateIncoming('u-assoc', [{ matterId: 'm1', subject: 'Order received' }])
+  assert.equal(assoc.length, 1)
+  assert.equal(assoc[0].nextAction, 'confirm hearing date')
+  const updated = await t.getAssignment('u-assoc', a.id)
+  assert.equal(updated.status, 'in_progress')
+})
+
 test('matchIncomingResponse associates a court response to an awaiting assignment', () => {
   const awaiting = [
     { id: 'a1', status: 'awaiting', matterIds: ['m1'], awaiting: 'court response' },

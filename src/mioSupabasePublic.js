@@ -1,4 +1,31 @@
 // Public project configuration only. Never put service-role or provider keys here.
-export const PUBLIC_SUPABASE_URL = 'https://vnnkxqpyndidnjbrbywz.supabase.co'
-export const PUBLIC_SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZubmt4cXB5bmRpZG5qYnJieXd6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzc1ODA5MjksImV4cCI6MjA5MzE1NjkyOX0.MHxhT_mLzMZv6r4mvOcNvtR_kGcsY1yuXhYWL2luntI'
+//
+// The Supabase project is resolved from the ENVIRONMENT so the Paralegal Preview
+// can target the isolated testing branch. On the client, Vite statically replaces
+// `import.meta.env.VITE_*`; on the server, `process.env` is the source of truth.
+// If neither is set, the exports are empty strings so callers FAIL CLOSED rather
+// than falling back to a hardcoded production URL.
+
+let clientUrl = ''
+let clientKey = ''
+try {
+  clientUrl = import.meta.env.VITE_SUPABASE_URL || ''
+  clientKey = import.meta.env.VITE_SUPABASE_ANON_KEY || ''
+} catch {}
+
+function readEnv(key) {
+  try { if (typeof process !== 'undefined' && process.env && process.env[key]) return process.env[key] } catch {}
+  return ''
+}
+
+export const PUBLIC_SUPABASE_URL = clientUrl || readEnv('SUPABASE_URL') || readEnv('VITE_SUPABASE_URL') || readEnv('NEXT_PUBLIC_SUPABASE_URL')
+export const PUBLIC_SUPABASE_KEY = clientKey || readEnv('SUPABASE_ANON_KEY') || readEnv('VITE_SUPABASE_ANON_KEY') || readEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY')
+
+// The isolated testing branch the Paralegal Preview must target.
+export const TESTING_SUPABASE_REF = 'gcsqcaxmcayhbtacdnmz'
+
+export function isTestingSupabase(url = '') {
+  return String(url || '').includes(TESTING_SUPABASE_REF)
+}
+
 

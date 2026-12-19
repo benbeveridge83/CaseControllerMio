@@ -27,9 +27,14 @@ import { gatewayHealthRoute } from '../lib/paralegal/gatewayHealthRoute.js'
 import { sandboxTestRoute } from '../lib/court/sandboxTestRoute.js'
 import { assignmentsRoute, billingRoute, activityRoute, briefingRoute } from '../lib/paralegal/workRoute.js'
 import { createWorkTracker } from '../lib/paralegal/workTracker.js'
-import { PUBLIC_SUPABASE_URL, PUBLIC_SUPABASE_KEY } from '../src/mioSupabasePublic.js'
+import { PUBLIC_SUPABASE_URL, PUBLIC_SUPABASE_KEY, isTestingSupabase } from '../src/mioSupabasePublic.js'
 
 export default async function handler(req, res) {
+  // Fail closed: the Paralegal Preview must target the isolated testing database.
+  const resolvedUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || PUBLIC_SUPABASE_URL || ''
+  if (!resolvedUrl || !isTestingSupabase(resolvedUrl)) {
+    return res.status(503).json({ ok: false, error: 'The Paralegal Preview is not configured for the isolated testing database.' })
+  }
   const action = String(req.query?.action || '')
   switch (action) {
     case 'formspree_notification': return formspreeNotification(req, res)

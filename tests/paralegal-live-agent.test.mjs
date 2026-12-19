@@ -106,7 +106,7 @@ test('server route verifies the Mio user before sending any snapshot to Claude',
     if (String(url).includes('api.anthropic.com')) return {ok:true,json:async()=>({model:'claude-sonnet-5',content:[{type:'text',text:'Ready.'}],usage:{input_tokens:10,output_tokens:2}})}
     throw new Error('unexpected url')
   }
-  process.env.SUPABASE_URL='https://example.supabase.co'
+  process.env.SUPABASE_URL='https://gcsqcaxmcayhbtacdnmz.supabase.co'
   process.env.SUPABASE_ANON_KEY='anon-test'
   process.env.ANTHROPIC_API_KEY='anthropic-test'
   const req={method:'POST',headers:{authorization:'Bearer user-token'},body:{message:'Where are we?',history:[],snapshot:[]}}
@@ -145,7 +145,7 @@ test('Vercel preview uses its OIDC token to reach Claude through AI Gateway befo
     if (String(url).includes('ai-gateway.vercel.sh')) return {ok:true,json:async()=>({model:'anthropic/claude-sonnet-5',content:[{type:'text',text:'Gateway ready.'}],usage:{input_tokens:9,output_tokens:2}})}
     throw new Error('unexpected url '+url)
   }
-  process.env.SUPABASE_URL='https://example.supabase.co'
+  process.env.SUPABASE_URL='https://gcsqcaxmcayhbtacdnmz.supabase.co'
   process.env.SUPABASE_ANON_KEY='anon-test'
   process.env.ANTHROPIC_API_KEY='anthropic-without-credits'
   delete process.env.AI_GATEWAY_API_KEY
