@@ -45,7 +45,8 @@ function dedupe(rows,key) {
  return rows.filter(row=>{const k=id(key(row));if(!k||seen.has(k))return false;seen.add(k);return true})
 }
 const freshTotals = () => ({hours:0,billed:0,trustOut:0,trustReversed:0,directIn:0,directRefund:0,review:0})
-function addTo(t,row) { for(const key of Object.keys(t)) t[key]+=num(row[key]);return t }
+// Only metric keys may be aggregated. Never mutate the period key, date, or labels.
+function addTo(t,row) { for(const key of Object.keys(freshTotals())) t[key]+=num(row[key]);return t }
 
 export function buildPerformanceRecords({entries=[],trustRows=[],invoices=[],requests=[],transactions=[],events=[]}={}) {
  const records=[]
@@ -158,19 +159,78 @@ export function buildPerformanceRecords({entries=[],trustRows=[],invoices=[],req
  return records
 }
 
-export function summarizePerformance(records,unit,anchor,member='all') {
- const {from,to}=reportPeriod(unit,anchor), rows=new Map(),totals=freshTotals()
- if(unit==='year'){
-  for(let month=1;month<=12;month++){const key=from.slice(0,4)+'-'+String(month).padStart(2,'0');rows.set(key,{key,...freshTotals()})}
- }else{
-  for(let day=from;day<=to;day=addDays(day,1))rows.set(day,{key:day,...freshTotals()})
+// Grouping and the report's date range are independent. The canonical key is
+// the start of the calendar period, even when the selected range clips it.
+export const performanceUnits=['day','week','month','year']
+export function performancePeriodKey(unit,date) {
+ const d=reportDate(date)
+ return d?reportPeriod(unit,d).from:''
+}
+export function recentPerformanceRange(unit,anchor=reportDate(new Date())) {
+ const {from,to}=reportPeriod(unit,anchor)
+ const d=utc(from)
+ if(unit==='day')return {from:addDays(from,-29),to}
+ if(unit==='week')return {from:addDays(from,-77),to}
+ if(unit==='month')return {from:iso(new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()-11,1,12))),to}
+ if(unit==='year')return {from:String(d.getUTCFullYear()-4)+'-01-01',to}
+ return {from,to}
+}
+export function recordedPerformanceRange(records,unit,anchor=reportDate(new Date())) {
+ const dates=records.map(r=>reportDate(r.date)).filter(Boolean).sort()
+ if(!dates.length)return recentPerformanceRange(unit,anchor)
+ return {from:reportPeriod(unit,dates[0]).from,to:reportPeriod(unit,dates.at(-1)).to}
+}
+export function performanceDateLabel(date) {
+ const dateKey=reportDate(date)
+ return dateKey?utc(dateKey).toLocaleDateString('en-US',{timeZone:'UTC',month:'short',day:'numeric',year:'numeric'}):'Date unavailable'
+}
+export function performancePeriodLabel(unit,key) {
+ const date=reportDate(key)
+ if(!date)return 'Date unavailable'
+ const d=utc(date)
+ if(unit==='year')return date.slice(0,4)
+ if(unit==='month')return d.toLocaleDateString('en-US',{timeZone:'UTC',month:'short',year:'numeric'})
+ if(unit==='week'){
+  const end=reportPeriod('week',date).to
+  const first=d.toLocaleDateString('en-US',{timeZone:'UTC',month:'short',day:'numeric',...(date.slice(0,4)!==end.slice(0,4)?{year:'numeric'}:{})})
+  return first+' – '+performanceDateLabel(end)
  }
- const details=[]
+ return d.toLocaleDateString('en-US',{timeZone:'UTC',weekday:'short',month:'short',day:'numeric',year:'numeric'})
+}
+export function summarizePerformance(records,unit,range,member='all') {
+ const from=reportDate(range?.from),to=reportDate(range?.to)
+ const rows=new Map(),totals=freshTotals(),details=[]
+ if(!from||!to||from>to)return {from,to,totals,rows:[],details,error:'Select a valid start and end date.'}
+ const latest=performancePeriodKey(unit,to)
+ let key=performancePeriodKey(unit,from)
+ // Bound the number of periods for interactive rendering. The user can choose
+ // a narrower range or a coarser grouping without losing source records.
+ while(key<=latest){
+  if(rows.size>=2000)return {from,to,totals,rows:[],details,error:'This range contains more than 2,000 periods. Choose a shorter range or a larger grouping.'}
+  const period=reportPeriod(unit,key)
+  rows.set(key,{key,from:period.from,to:period.to,...freshTotals()})
+  key=addDays(period.to,1)
+ }
  for(const r of records){
-  if(r.date<from||r.date>to||(r.kind==='billing'&&member!=='all'&&id(r.memberId)!==id(member)))continue
-  const key=unit==='year'?r.date.slice(0,7):r.date
-  if(!rows.has(key))continue
-  addTo(rows.get(key),r);addTo(totals,r);details.push(r)
+  const date=reportDate(r.date)
+  if(!date||date<from||date>to||(r.kind==='billing'&&member!=='all'&&id(r.memberId)!==id(member)))continue
+  const periodKey=performancePeriodKey(unit,date)
+  if(!rows.has(periodKey))continue
+  addTo(rows.get(periodKey),r);addTo(totals,r);details.push({...r,date,periodKey})
  }
- return {from,to,totals,rows:[...rows.values()],details:details.sort((a,b)=>b.date.localeCompare(a.date))}
+ return {from,to,totals,rows:[...rows.values()],details:details.sort((a,b)=>b.date.localeCompare(a.date)),error:''}
+}
+// A shared quantitative axis for each chart. Supports negative net transfers,
+// zero-only periods and hours without making bar widths misleading.
+export function performanceChartScale(values) {
+ const valid=values.map(Number).filter(Number.isFinite)
+ const lowerBound=Math.min(0,...valid),upperBound=Math.max(0,...valid)
+ const max=upperBound===0&&lowerBound===0?0:upperBound
+ return {min:lowerBound,max,span:(max-lowerBound)||1}
+}
+export function performanceChartBar(value,scale) {
+ const n=num(value),clamp=v=>Math.max(0,Math.min(100,v))
+ const zero=clamp((0-scale.min)/scale.span*100)
+ const end=clamp((n-scale.min)/scale.span*100)
+ return {left:Math.min(zero,end),width:Math.abs(end-zero),zero}
 }
