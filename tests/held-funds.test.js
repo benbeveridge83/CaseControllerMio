@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {heldCents,heldForMatter,heldBalanceCents,heldPortfolio,heldBalanceIndex,bulkHeldMatterDisplay,bulkHeldColumnTotal,pooledHeldTrustSummary,openHeldDeposits,totalTrust,combineHeldLedgerRows,makeHeldRecord,sameHeldRecord} from '../src/mioHeldFunds.js';
+import {heldCents,heldForMatter,heldBalanceCents,heldPortfolio,heldBalanceIndex,bulkHeldMatterDisplay,bulkHeldColumnTotal,bulkHeldTableTotal,pooledHeldTrustSummary,openHeldDeposits,totalTrust,combineHeldLedgerRows,makeHeldRecord,sameHeldRecord} from '../src/mioHeldFunds.js';
 import {mountHeldFunds} from '../mio-held-funds-mount.js';
 
 const receipt={id:'deposit',matter_id:'matter1',kind:'receipt',transaction_date:'2026-12-02',amount_cents:2600000,remaining_cents:2000000,payer_payee:'Title company',reference:'closing-123',memo:'House-sale proceeds',created_at:'2026-12-02T18:00:00Z'};
@@ -105,8 +105,9 @@ test('Bulk Billing Trust + Held is cents-accurate and excludes unassigned funds 
   assert.deepEqual(visible[0],{trust:735.84,heldFundsBalance:20000,trustPlusHeld:20735.84});
   assert.deepEqual(visible[1],{trust:-0.03,heldFundsBalance:0,trustPlusHeld:-0.03});
   assert.equal(bulkHeldColumnTotal(visible,true),20735.81);
+  assert.equal(bulkHeldTableTotal(visible,index,true),21970.37);
   const summary=pooledHeldTrustSummary({allOrdinaryCents:1382389,filteredRows:visible,index,ready:true});
-  assert.deepEqual(summary,{allMatterCombinedCents:3682389,unassignedCents:123456,assignedCents:2300000,filteredCombinedCents:2073581,pooledCombinedCents:3805845});
+  assert.deepEqual(summary,{allMatterCombinedCents:3682389,unassignedCents:123456,assignedCents:2300000,filteredCombinedCents:2073581,tableCombinedCents:2197037,pooledCombinedCents:3805845});
 });
 test('Combined totals do not present a false zero when held data or ordinary trust is unresolved',()=>{
   const index=heldBalanceIndex([receipt]);
@@ -114,6 +115,8 @@ test('Combined totals do not present a false zero when held data or ordinary tru
   assert.deepEqual(bulkHeldMatterDisplay(null,'matter1',index,true),{heldFundsBalance:null,trustPlusHeld:null});
   assert.equal(bulkHeldColumnTotal([{trustPlusHeld:null}],true),null);
   assert.equal(bulkHeldColumnTotal([],false),null);
+  assert.equal(bulkHeldTableTotal([],index,false),null);
+  assert.equal(bulkHeldTableTotal([{trustPlusHeld:null}],index,true),null);
   assert.equal(pooledHeldTrustSummary({allOrdinaryCents:100,filteredRows:[],index,ready:false}),null);
 });
 test('combined column defaults on, remains sortable and excludes held funds from payment controls and trust minimum',()=>{
@@ -121,7 +124,7 @@ test('combined column defaults on, remains sortable and excludes held funds from
   const mounted=mountHeldFunds(source);
   assert.match(mounted,/{ key: 'trust', label: 'Trust', width: 105 },\s*{ key: 'trustPlusHeld', label: 'Trust \+ Held Funds'/);
   assert.match(mounted,/trust: finance.trust,\s*\.\.\.bulkHeldMatterDisplay/);
-  assert.match(mounted,/column.key === 'trustPlusHeld' \? bulkHeldColumnTotal/);
+  assert.match(mounted,/column.key === 'trustPlusHeld' \? bulkHeldTableTotal/);
   assert.match(mounted,/column.key === 'actions'.*row.trust <= 0.005/);
   assert.match(mounted,/BulkHeldTrustSummary store=\{heldFundsStore\}/);
   assert.match(mounted,/billingTab === 'bulk_billing'.*heldFundsStore.refresh/);
@@ -143,4 +146,30 @@ test('Held Funds and Financial Performance mounts compose without breaking eithe
   assert.ok(mounted.includes('<FirmHeldFunds supabase='));
   assert.ok(mounted.includes('<MioFinancialPerformance key='));
   assert.ok(mounted.includes("if (page === 'billing' && billingTab === 'bulk_billing'"));
+});
+
+test('unassigned balance contributes exactly once regardless of matter filters, including no matching matters',()=>{
+  const unassigned={...receipt,matter_id:null,id:'unassigned',amount_cents:2653191};
+  const index=heldBalanceIndex([unassigned]);
+  const visible=[{trust:12904.01,...bulkHeldMatterDisplay(12904.01,'current',index,true)}];
+  assert.equal(visible[0].trustPlusHeld,12904.01);
+  assert.equal(bulkHeldTableTotal(visible,index,true),39435.92);
+  assert.equal(bulkHeldTableTotal([],index,true),26531.91);
+  const all=[...visible,{trust:919.88,...bulkHeldMatterDisplay(919.88,'closed',index,true)}];
+  assert.equal(bulkHeldTableTotal(all,index,true),40355.80);
+  const summary=pooledHeldTrustSummary({allOrdinaryCents:1382389,filteredRows:visible,index,ready:true});
+  assert.equal(summary.tableCombinedCents,3943592);
+  assert.equal(summary.pooledCombinedCents,4035580);
+  const paid=heldBalanceIndex([unassigned,{...disbursement,matter_id:null,amount_cents:100001}]);
+  assert.equal(bulkHeldTableTotal(visible,paid,true),38435.91);
+});
+test('unassigned row is rendered outside the selectable matter mapping and never enters bulk actions',()=>{
+  const source=fs.readFileSync(fs.existsSync('src/App.jsx')?'src/App.jsx':'fixtureApp.jsx','utf8');
+  const mounted=mountHeldFunds(source);
+  assert.match(mounted,/<tbody><BulkHeldUnassignedRow ready=\{bulkHeldReady\} index=\{bulkHeldIndex\} columns=\{visibleColumns\}[^\n]+\/>{rows.map\(\(row\) => <tr key=\{row.matter.id\}/);
+  assert.match(mounted,/const visibleIds = rows.map\(\(row\) => String\(row.matter.id\)\)/);
+  const component=fs.readFileSync('src/MioHeldFunds.jsx','utf8').split('export function BulkHeldUnassignedRow')[1].split('export function BulkHeldTrustSummary')[0];
+  assert.match(component,/Held funds — no matter assigned/);
+  assert.match(component,/dollars\(index.unassignedCents\/100\)/);
+  assert.doesNotMatch(component,/checkbox|setBulkBillingSelectedIds|payInvoice|matter_id/);
 });

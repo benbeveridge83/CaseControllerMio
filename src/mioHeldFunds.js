@@ -136,14 +136,25 @@ export function bulkHeldColumnTotal(rows, ready) {
   return rows.reduce((sum,row) => sum+Math.round(row.trustPlusHeld*100),0)/100;
 }
 
+// The non-matter row is included once, independently of matter filters.
+export function bulkHeldTableTotal(rows, index, ready) {
+  const matterTotal=bulkHeldColumnTotal(rows,ready);
+  return matterTotal == null || !Number.isSafeInteger(index?.unassignedCents)
+    ? null : (Math.round(matterTotal*100)+index.unassignedCents)/100;
+}
+
+export const formatHeldMoney = value => new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(value);
+
 export function pooledHeldTrustSummary({allOrdinaryCents, filteredRows, index, ready}) {
   if (!ready || !Number.isFinite(allOrdinaryCents)) return null;
   const filteredCombined=bulkHeldColumnTotal(filteredRows,ready);
+  const tableCombined=bulkHeldTableTotal(filteredRows,index,ready);
   return {
     allMatterCombinedCents:allOrdinaryCents+index.assignedCents,
     unassignedCents:index.unassignedCents,
     assignedCents:index.assignedCents,
     filteredCombinedCents:filteredCombined == null ? null : Math.round(filteredCombined*100),
+    tableCombinedCents:tableCombined == null ? null : Math.round(tableCombined*100),
     pooledCombinedCents:allOrdinaryCents+index.totalCents
   };
 }

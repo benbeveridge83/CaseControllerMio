@@ -13,7 +13,7 @@ function editFunction(code,name,edit) {
 }
 
 export function mountHeldFunds(code) {
-  code="import MioHeldFunds, { useMioHeldFunds, HeldBalanceCards, FirmHeldFunds, BulkHeldTrustSummary } from './MioHeldFunds.jsx'\nimport { heldForMatter, heldBalanceCents, totalTrust, combineHeldLedgerRows, heldBalanceIndex, bulkHeldMatterDisplay, bulkHeldColumnTotal } from './mioHeldFunds.js'\n"+code;
+  code="import MioHeldFunds, { useMioHeldFunds, HeldBalanceCards, FirmHeldFunds, BulkHeldTrustSummary, BulkHeldUnassignedRow } from './MioHeldFunds.jsx'\nimport { heldForMatter, heldBalanceCents, totalTrust, combineHeldLedgerRows, heldBalanceIndex, bulkHeldMatterDisplay, bulkHeldTableTotal, formatHeldMoney } from './mioHeldFunds.js'\n"+code;
   code=once(code,'  const [session, setSession] = useState(null)','  const [session, setSession] = useState(null)\n  const heldFundsStore = useMioHeldFunds(supabase, session?.user?.id || \'\')','session hook');
   code=editFunction(code,'renderClientFinanceTrustLedger',part=>{
     part=once(part,'    const rows = accountingLedgerRows(matter, finance)',`    const heldEntries = heldForMatter(heldFundsStore.entries, matter.id)
@@ -57,13 +57,17 @@ export function mountHeldFunds(code) {
     part=once(part,'        trust: finance.trust,',`        trust: finance.trust,
         ...bulkHeldMatterDisplay(finance.financialSnapshotResolved ? finance.trust : null, matter.id, bulkHeldIndex, bulkHeldReady),`,'display-only combined matter balance');
     part=once(part,"      if (column.key === 'outstanding') {",`      if (column.key === 'trustPlusHeld') return <td key={column.key} title="Total trust for this matter, including restricted held funds. Not the amount available for fees." style={{...baseStyle,textAlign:'right',whiteSpace:'nowrap'}}>
-        {row.trustPlusHeld == null ? <span title="Combined balance not yet verified" style={{color:'#94a3b8'}}>—</span> : moneyCell(row.trustPlusHeld)}
-        {row.heldFundsBalance > 0.005 && <div style={{fontSize:10,color:'#7e22ce',marginTop:2}}>Held {money(row.heldFundsBalance)}</div>}
+        {row.trustPlusHeld == null ? <span title="Combined balance not yet verified" style={{color:'#94a3b8'}}>—</span> : moneyCell(row.trustPlusHeld, formatHeldMoney)}
+        {row.heldFundsBalance > 0.005 && <div style={{fontSize:10,color:'#7e22ce',marginTop:2}}>Held {formatHeldMoney(row.heldFundsBalance)}</div>}
       </td>
       if (column.key === 'outstanding') {`,'combined balance cell');
-    part=once(part,"    const bulkColumnTotal = (column) => column.key === 'matter'","    const bulkColumnTotal = (column) => column.key === 'trustPlusHeld' ? bulkHeldColumnTotal(rows, bulkHeldReady) : column.key === 'matter'",'filtered combined column total');
+    part=once(part,"    const bulkColumnTotal = (column) => column.key === 'matter'","    const bulkColumnTotal = (column) => column.key === 'trustPlusHeld' ? bulkHeldTableTotal(rows, bulkHeldIndex, bulkHeldReady) : column.key === 'matter'",'combined column total including unassigned funds');
     part=once(part,"{bulkColumnTotal(column) !== null && <div","{(column.key === 'trustPlusHeld' || bulkColumnTotal(column) !== null) && <div",'show unknown combined header');
-    part=once(part,"{money(bulkColumnTotal(column))}</div>","{bulkColumnTotal(column) == null ? '—' : money(bulkColumnTotal(column))}</div>",'combined header value');
+    part=once(part,"{money(bulkColumnTotal(column))}</div>","{bulkColumnTotal(column) == null ? '—' : ['trust','trustPlusHeld'].includes(column.key) ? formatHeldMoney(bulkColumnTotal(column)) : money(bulkColumnTotal(column))}</div>",'combined header value');
+    part=once(part,'    const moneyCell = (value) => {','    const moneyCell = (value, formatter = money) => {','optional exact currency formatter');
+    part=once(part,'{money(value)}</span>','{formatter(value)}</span>','exact currency cell formatting');
+    part=once(part,'{moneyCell(row[column.key])}</td>','{moneyCell(row[column.key], column.key === \'trust\' ? formatHeldMoney : money)}</td>','ordinary trust retains cents');
+    part=once(part,'<tbody>{rows.map((row) => <tr key={row.matter.id}', '<tbody><BulkHeldUnassignedRow ready={bulkHeldReady} index={bulkHeldIndex} columns={visibleColumns} onOpenHeld={() => {setBillingTab(\'held_funds\');heldFundsStore.refresh()}} />{rows.map((row) => <tr key={row.matter.id}', 'nonselectable unassigned funds row outside matter list');
     // V314's existing blue reconciliation panel reports only ordinary trust.
     // Add the pooled summary in that same panel without changing its fee totals.
     const ordinaryNote="The Trust column below totals only filtered matters. Use the all-matter total when comparing Mio's pooled trust ledger to the bank.";

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { HELD_TABLE, heldBalanceCents, heldForMatter, heldPortfolio, heldScope, heldDateKey, pooledHeldTrustSummary, openHeldDeposits, makeHeldRecord, sameHeldRecord, totalTrust } from './mioHeldFunds.js';
+import { HELD_TABLE, heldBalanceCents, heldForMatter, heldPortfolio, heldScope, heldDateKey, pooledHeldTrustSummary, formatHeldMoney, openHeldDeposits, makeHeldRecord, sameHeldRecord, totalTrust } from './mioHeldFunds.js';
 
-const dollars = value => new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(value);
+const dollars = formatHeldMoney;
 const errorText = error => error?.message || String(error);
 const today = () => {
   const date = new Date();
@@ -201,6 +201,21 @@ export function FirmHeldFunds({supabase,userId,store,matters=[]}) {
   </section>;
 }
 
+// This row is intentionally outside the array of selectable billing matters.
+// It always represents the entire unassigned balance, regardless of filters.
+export function BulkHeldUnassignedRow({ready,index,columns,onOpenHeld}) {
+  if (!ready || !index.unassignedCents || !columns.some(column=>column.key==='trustPlusHeld')) return null;
+  const label=<><strong>Held funds — no matter assigned</strong><div style={{fontSize:12,marginTop:4}}><button type="button" onClick={onOpenHeld}>Open Held Funds</button> · Not available for fees</div></>;
+  const hasMatter=columns.some(column=>column.key==='matter');
+  const cell={padding:9,borderBottom:'1px solid #ddd6fe',whiteSpace:'nowrap'};
+  return <tr style={{background:'#faf5ff',color:'#6b21a8'}}>
+    <td style={cell} title="Not eligible for bulk billing actions">{hasMatter?'—':label}</td>
+    {columns.map(column=><td key={column.key} style={{...cell,textAlign:column.key==='matter'?'left':'right'}}>
+      {column.key==='matter'?label:column.key==='trustPlusHeld'?<strong>{dollars(index.unassignedCents/100)}</strong>:column.key==='trust'?dollars(0):'—'}
+    </td>)}
+  </tr>;
+}
+
 // Shown beside the ordinary-trust reconciliation. Restricted funds are
 // included only in these display totals, never in the payment engine.
 export function BulkHeldTrustSummary({store,index,allOrdinaryCents,filteredRows,onOpenHeld}) {
@@ -210,12 +225,13 @@ export function BulkHeldTrustSummary({store,index,allOrdinaryCents,filteredRows,
     <div style={{display:'flex',flexWrap:'wrap',gap:'8px 28px',alignItems:'baseline'}}>
       <strong>Pooled trust + held funds: {value('pooledCombinedCents')}</strong>
       <span>All matters (trust + held): {value('allMatterCombinedCents')}</span>
-      <span>Trust + held in current filters: {value('filteredCombinedCents')}</span>
+      <strong>Trust + held shown in table: {value('tableCombinedCents')}</strong>
+      <span>Filtered matters (trust + held): {value('filteredCombinedCents')}</span>
       <span>Held funds on matters: {value('assignedCents')}</span>
       <span>Held funds without a matter: {value('unassignedCents')}</span>
       <button type="button" onClick={onOpenHeld}>Open Held Funds</button>
     </div>
-    <div style={{fontSize:12,marginTop:5}}>Use pooled trust + held funds to compare this ledger to the bank. Unassigned held funds are included only in the pooled total; the table totals only filtered matters. Held funds are unavailable for fee payments.</div>
+    <div style={{fontSize:12,marginTop:5}}>Use pooled trust + held funds to compare this ledger to the bank. The Trust + Held Funds column totals filtered matters plus the separate unassigned held-funds row; matter filters never exclude that unassigned balance. Held funds are unavailable for fee payments.</div>
     {!summary&&<div role="status" style={{fontSize:12,color:'#92400e',marginTop:4}}>{store.status==='error'?'Held funds could not be verified.':'Loading held funds…'} <button type="button" onClick={store.refresh}>Refresh held funds</button></div>}
   </div>;
 }
