@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createMemoryWorkTracker, createSupabaseWorkTracker, matchIncomingResponse } from '../lib/paralegal/workTracker.js'
+import { createMemoryWorkTracker, createSupabaseWorkTracker, matchIncomingResponse, resolveIncomingResponse } from '../lib/paralegal/workTracker.js'
 
 function fakeDb() {
   const tables = {
@@ -112,6 +112,15 @@ test('supabase work tracker: maps inserted relational fields', async () => {
   assert.ok(a.id)
   assert.equal(a.instruction, 'x')
   assert.deepEqual(a.matterIds, ['m1'])
+})
+
+test('resolveIncomingResponse decides resume + next action', () => {
+  const awaiting = [{ id: 'a1', status: 'awaiting', matterIds: ['m1'], awaiting: 'court response', nextAction: 'confirm hearing date' }]
+  const r = resolveIncomingResponse(awaiting, { matterId: 'm1', subject: 'Order received' })
+  assert.equal(r.resume, true)
+  assert.equal(r.assignment.id, 'a1')
+  assert.equal(r.nextAction, 'confirm hearing date')
+  assert.equal(resolveIncomingResponse(awaiting, { subject: 'unrelated' }).resume, false)
 })
 
 test('matchIncomingResponse associates a court response to an awaiting assignment', () => {
