@@ -56,8 +56,10 @@ test('read-only adapter pages past 500 rows; never performs a write; refuses ina
 test('mount adds deep link, tab, guarded content, and fails on changed anchors',()=>{
  const source=`const [billingTab, setBillingTab] = useState('firm_billing')
           <button type="button" style={tabButtonStyle('clio_billing')} onClick={() => setBillingTab('clio_billing')}>
-{billingTab === 'clio_billing' ? (`
+{billingTab === 'held_funds' ? (
+          <HeldFunds />
+        ) : billingTab === 'clio_billing' ? (`
  const result=applyFinancialPerformanceMount(source)
  assert.match(result,/hashParamValue\('tab'\)==='financial_performance'/);assert.match(result,/Financial Performance<\/button>/)
- assert.match(result,/MioFinancialPerformance key=/);assert.throws(()=>applyFinancialPerformanceMount(''),/anchor changed/)
+ assert.match(result,/HeldFunds \/>/);assert.match(result,/\) : billingTab === 'financial_performance'/);assert.match(result,/MioFinancialPerformance key=/);assert.throws(()=>applyFinancialPerformanceMount(''),/anchor changed/)
 })
