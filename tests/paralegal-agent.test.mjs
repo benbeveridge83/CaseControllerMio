@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createToolRegistry } from '../lib/paralegal/registry.js'
 import { resolveModel, resolveConfig, assertConfidentiality, toAnthropicTools, parseAnthropicResponse, describeConfig, resolveAuth } from '../lib/paralegal/providers.js'
 import { runAgentLoop, buildInitialMessages, sanitizeSnapshotForSynthetic, redactSensitive } from '../lib/paralegal/agent.js'
+import { syntheticNeedToSetSnapshot } from '../lib/paralegal/syntheticSnapshot.js'
 
 function jsonResponse(data, ok = true, status = 200) {
   return { ok, status, json: async () => data }
@@ -190,6 +191,30 @@ test('synthetic mode blocks real-record tools at the execution layer', async () 
   const fetchImpl = async () => responses[i++]
   await runAgentLoop({ message: 'search email', snapshot: [], registry, ctx, fetchImpl, config: { env: { AI_GATEWAY_API_KEY: 'k', AI_ZERO_DATA_RETENTION: 'true', PARALEGAL_DATA_MODE: 'synthetic' } } })
   assert.equal(searchCalls, 0)
+})
+
+test('syntheticNeedToSetSnapshot uses consistent fixture matter ids', () => {
+  const snap = syntheticNeedToSetSnapshot()
+  assert.equal(snap.length, 2)
+  assert.equal(snap[0].matterId, 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
+  assert.equal(snap[1].matterId, 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb')
+  assert.match(snap[0].matterName, /Alpha/)
+  assert.match(snap[1].matterName, /Beta/)
+  assert.ok(snap[0].id && snap[1].id && snap[0].id !== snap[1].id)
+})
+
+test('safe testing mode allows real-record tools (simulated, not blocked)', async () => {
+  const registry = createToolRegistry()
+  let searchCalls = 0
+  const ctx = { listTasks: async () => ({ source: 'need-to-set', tasks: [] }), searchEmail: async () => { searchCalls++; return [{ subject: 'sim' }] } }
+  const responses = [
+    jsonResponse({ stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'e1', name: 'email_search', input: {} }], usage: { input_tokens: 5, output_tokens: 2 }, model: 'anthropic/claude-sonnet-5.5' }),
+    jsonResponse({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'done' }], usage: { input_tokens: 5, output_tokens: 2 }, model: 'anthropic/claude-sonnet-5.5' }),
+  ]
+  let i = 0
+  const fetchImpl = async () => responses[i++]
+  await runAgentLoop({ message: 'search', snapshot: [], registry, ctx, fetchImpl, config: { env: { SUPABASE_URL: 'https://gcsqcaxmcayhbtacdnmz.supabase.co', AI_GATEWAY_API_KEY: 'k', AI_ZERO_DATA_RETENTION: 'true' } } })
+  assert.equal(searchCalls, 1)
 })
 
 

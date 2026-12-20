@@ -69,3 +69,12 @@ on conflict (id) do nothing;
 insert into public.mio_paralegal_billing_activities (id, user_id, matter_id, assignment_id, description, ai_duration_ms, suggested_duration_ms, duration_basis, review_status)
 values ('ffffffff-ffff-ffff-ffff-ffffffffffff', '00000000-0000-0000-0000-000000000001', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'dddddddd-dddd-dddd-dddd-dddddddddddd', 'Synthetic hearing prep', 60000, 0, 'No automated estimate', 'proposed')
 on conflict (id) do nothing;
+
+-- 6. Synthetic team member (firm-staff access) and a synthetic court.
+insert into public.team_members (id, first_name, last_name, email, position, page_access, is_active)
+values ('00000000-0000-0000-0000-000000000001', 'Paralegal', 'Test', 'paralegal.test@beveridgelawfirm.com', 'Paralegal', '[]', true)
+on conflict (id) do nothing;
+
+insert into public.courts (id, court_name, county, court_coordinator, court_coordinator_email)
+values ('cccccccc-cccc-cccc-cccc-cccccccccccc', 'Synthetic District Court', 'Synthetic County', 'Synthetic Coordinator', 'coordinator@courts.example.test')
+on conflict (id) do nothing;
