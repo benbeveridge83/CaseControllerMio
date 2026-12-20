@@ -31,7 +31,7 @@ import { sandboxTestRoute } from '../lib/court/sandboxTestRoute.js'
 import { assignmentsRoute, billingRoute, activityRoute, briefingRoute } from '../lib/paralegal/workRoute.js'
 import { createWorkTracker } from '../lib/paralegal/workTracker.js'
 import { isSafeTestingMode } from '../lib/paralegal/safeTestingMode.js'
-import { isProductionPilotEnabled, isConfidentialProviderConfigured } from '../lib/paralegal/pilotGate.js'
+import { isProductionPilotEnabled, isPilotAttorneyAllowlistConfigured, isProductionSupabase, assertGatewayEnforcement, isPilotDisabledByDb } from '../lib/paralegal/pilotGate.js'
 import { syntheticNeedToSetSnapshot } from '../lib/paralegal/syntheticSnapshot.js'
 import { PUBLIC_SUPABASE_URL, PUBLIC_SUPABASE_KEY, isTestingSupabase } from '../src/mioSupabasePublic.js'
 
@@ -45,12 +45,26 @@ export default async function handler(req, res) {
     return res.status(503).json({ ok: false, error: 'The Paralegal is not configured with a Supabase project.' })
   }
   if (!testing) {
+    // Production pilot gate: every condition must hold or the request is refused.
     if (!isProductionPilotEnabled()) {
       return res.status(503).json({ ok: false, error: 'The Paralegal pilot is not enabled for this environment.' })
     }
+    if (!isPilotAttorneyAllowlistConfigured()) {
+      return res.status(503).json({ ok: false, error: 'The Paralegal pilot requires a configured attorney allowlist (PARALEGAL_PILOT_ATTORNEYS).' })
+    }
+    if (!isProductionSupabase(resolvedUrl)) {
+      return res.status(503).json({ ok: false, error: 'The Paralegal is not authorized for this Supabase project.' })
+    }
     const cfg = resolveConfig({ env: process.env })
-    if (!isConfidentialProviderConfigured(process.env, cfg)) {
-      return res.status(503).json({ ok: false, error: 'The Paralegal pilot requires a zero-data-retention provider (set AI_ZERO_DATA_RETENTION=true with an allowlisted vendor).' })
+    const auth = await resolveAuth(cfg)
+    try {
+      assertGatewayEnforcement(cfg, auth)
+    } catch (error) {
+      return res.status(error.statusCode || 503).json({ ok: false, error: error.message })
+    }
+    // DB-backed emergency disable: can be engaged without a redeploy.
+    if (await isPilotDisabledByDb(pilotStateDb())) {
+      return res.status(503).json({ ok: false, error: 'The Paralegal pilot has been administratively disabled.' })
     }
   }
   const action = String(req.query?.action || '')
@@ -74,6 +88,14 @@ export default async function handler(req, res) {
     case 'briefing': return briefingRoute(req, res)
     default: return askParalegal(req, res)
   }
+}
+
+// Service-role client used only to read the DB-backed emergency disable state.
+function pilotStateDb(env = process.env) {
+  const url = env.SUPABASE_URL || env.VITE_SUPABASE_URL || PUBLIC_SUPABASE_URL
+  const key = env.SUPABASE_SERVICE_ROLE_KEY
+  if (!url || !key) return null
+  return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } })
 }
 
 async function formspreeNotification(req,res){
