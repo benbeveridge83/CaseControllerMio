@@ -54,7 +54,7 @@ export default function weeklyBillingReviewMount(){
             // Available trust is intentionally unverified: never submit speculative funds.
             // Trust replenishment invoices must never be mistaken for earned-fee Work OB.
             availableTrust:0,displayTrust:Math.max(0,Number(f.trust)||0),displayResolved:!!f.financialSnapshotResolved,verified:false}
-        }} onClose={()=>weeklyBillingSettingsPopup?window.close():setWeeklyBillingReviewOpen(false)} />}`, 'modal')
+        }} paralegalBillingReviewCount={paralegalBillingReviewCount} onReviewParalegalBilling={()=>{setWeeklyBillingReviewOpen(false);setPage('paralegal')}} onClose={()=>weeklyBillingSettingsPopup?window.close():setWeeklyBillingReviewOpen(false)} />}`, 'modal')
     return {code,map:null}
   }}
 }

@@ -21,7 +21,7 @@ function SettingsFilter({title,choices,selected,onChange}) {
 }
 // Safely stage local preferences until a cloud-backed settings adapter is connected.
 // No invoice creation, trust posting, or withdrawal mutations are exposed by this component.
-export default function MioWeeklyBilling({matters=[],clients=[],filterOptions={},financeFor=()=>null,withdrawalStatusFor=()=>'',supabase=null,userId='',initialStep='wip',onOpenExistingWipReview=null,onPayOwnMatterTrust=null,onMarkWithdrawals=null,onOpenReplenishmentReview=null,onClose=()=>{}}) {
+export default function MioWeeklyBilling({matters=[],clients=[],filterOptions={},financeFor=()=>null,withdrawalStatusFor=()=>'',supabase=null,userId='',initialStep='wip',onOpenExistingWipReview=null,onPayOwnMatterTrust=null,onMarkWithdrawals=null,onOpenReplenishmentReview=null,onClose=()=>{},paralegalBillingReviewCount=0,onReviewParalegalBilling=null}) {
   const [step,setStep]=useState(initialStep)
   const [settingsTab,setSettingsTab]=useState('matters')
   const [primarySearch,setPrimarySearch]=useState('')
@@ -377,6 +377,10 @@ export default function MioWeeklyBilling({matters=[],clients=[],filterOptions={}
         <button style={button} onClick={onClose}>Close ×</button>
       </div>
     </header>
+    {paralegalBillingReviewCount > 0 && <section style={{border:'1px solid #fca5a5',background:'#fef2f2',borderRadius:8,padding:'10px 12px',margin:'0 0 14px',display:'flex',justifyContent:'space-between',alignItems:'center',gap:10,flexWrap:'wrap'}}>
+      <span><strong>{paralegalBillingReviewCount}</strong> paralegal billing activit{paralegalBillingReviewCount === 1 ? 'y is' : 'ies are'} awaiting your approval. Approval is handled in the Paralegal page and posts a single billing entry — never duplicated here.</span>
+      {onReviewParalegalBilling && <button type="button" onClick={onReviewParalegalBilling} style={{...button,background:'#2f6584',color:'#fff',fontWeight:800}}>Review in Paralegal</button>}
+    </section>}
     <nav style={{display:'flex',gap:8,flexWrap:'wrap',margin:'18px 0'}}>
       {['wip','payments','unpaid','settings'].map((s,i)=><button key={s} style={{...button,background:step===s?'#dbeafe':'white',fontWeight:step===s?700:400}} onClick={()=>setStep(s)}>{i+1}. {({wip:'WIP Review',payments:'Payment Preview (after invoices)',unpaid:'Unpaid Balances',settings:'Settings'})[s]}</button>)}
     </nav>
