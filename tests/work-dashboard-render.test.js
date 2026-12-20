@@ -8,6 +8,8 @@ import {createRoot} from 'react-dom/client'
 import {firmDate,billingMarker} from '../src/dashboard/model.js'
 
 test('dashboard opens the exact task, shows client names without fetching mail, and turns only saved time green',async()=>{
+ process.env.SUPABASE_URL='https://test.supabase.co'
+ process.env.SUPABASE_ANON_KEY='test-anon-key'
  const dom=new JSDOM('<div id="root"></div>',{url:'https://mio.test'})
  for(const key of ['window','document','localStorage','Event','DOMParser','HTMLElement'])globalThis[key]=dom.window[key]
  globalThis.IS_REACT_ACT_ENVIRONMENT=true
