@@ -5,41 +5,56 @@ explicitly authorizes it. This document is the controlled-pilot playbook.
 
 ## 1. Current state
 
-- Branch `feature/paralegal-phase2-20261205` (`HEAD 673d243`), fully committed and pushed.
-- Isolated testing verified end-to-end: 244 unit tests, 9/9 live DB/API E2E,
-  11/11 conversational E2E (simulated), 6/6 browser UI E2E, and 8/8 real-Claude
-  acceptance against the deployed Preview via `vercel curl`.
+- Integration branch `feature/paralegal-integration-20261220` (`HEAD 2c158c1`),
+  fully committed and pushed. It contains the complete merge of `origin/main`
+  plus the Phase-2 Paralegal agent and the production pilot hardening below.
+- Reconciliation complete: `origin/main` is fully merged (0 commits behind) and
+  the branch is 58 commits ahead (the Paralegal work + 2 reconciliation commits).
+- Isolated testing verified end-to-end on the integration branch: build passes,
+  154/154 Paralegal+related unit tests (3 skip), 9/9 live DB/API E2E, 11/11
+  conversational E2E, and 8/8 real-Claude acceptance against the deployed
+  Preview via `vercel curl`.
 - The agent **fails closed** to the isolated testing project
-  (`gcsqcaxmcayhbtacdnmz`). A non-testing Supabase URL is rejected unless the
-  pilot is explicitly enabled (below).
+  (`gcsqcaxmcayhbtacdnmz`). A non-testing Supabase URL is rejected unless every
+  production condition below is satisfied.
 
 ## 2. Emergency disable control (kill switch)
 
-The pilot is **disabled by default** and can be stopped instantly by an
-environment change (no database write required):
+The pilot is **disabled by default** and can be stopped instantly without any
+database write, and (new) via a DB-backed flag that needs no redeploy:
 
 - `PARALEGAL_PRODUCTION_ENABLED` — only `"true"` allows a non-testing URL.
   Removing it (or setting `false`) immediately returns `503 The Paralegal pilot
   is not enabled for this environment.` to every paralegal request.
+- **DB-backed disable (no redeploy):** `mio_paralegal_pilot_state.disabled`.
+  Run `update public.mio_paralegal_pilot_state set disabled = true, disabled_at = now() where id = true;`
+  to stop the pilot immediately; the server re-reads this row on every request.
+  Re-enable with `update public.mio_paralegal_pilot_state set disabled = false, disabled_at = null where id = true;`.
+  A read failure fails closed (blocked).
 
-This is the single emergency-disable lever. A Vercel redeploy with the flag
-unset (or removed) kills the pilot within one deploy.
+## 3. Attorney-only pilot (mandatory)
 
-## 3. Attorney-only pilot
+- `requireParalegalUser` restricts access to `@beveridgelawfirm.com`.
+- `PARALEGAL_PILOT_ATTORNEYS` (comma-separated emails) is **mandatory for
+  production**. An empty/unset allowlist fails closed (`503 The Paralegal pilot
+  requires a configured attorney allowlist…`). In the testing branch the
+  allowlist remains optional (firm-staff gate still applies).
 
-- `requireParalegalUser` already restricts access to `@beveridgelawfirm.com`.
-- `PARALEGAL_PILOT_ATTORNEYS` (comma-separated emails) further restricts the
-  pilot to an explicit allowlist. When unset, all firm staff are allowed
-  (backward compatible); when set, only those attorneys are authorized.
+## 4. Confidentiality / zero-data-retention enforcement (verified)
 
-## 4. Confidentiality / zero-data-retention enforcement
-
-- `AI_ZERO_DATA_RETENTION=true` is **required** for any non-testing URL, and the
-  provider must be in `CONFIDENTIAL_PROVIDERS` (currently `anthropic` only).
-- The agent loop refuses a non-confidential provider when zero-retention is
-  required (`PROVIDER_CONFIDENTIALITY_REJECTED`), and never silently falls back.
+- `AI_ZERO_DATA_RETENTION=true` is **required**, the provider must be in
+  `CONFIDENTIAL_PROVIDERS` (currently `anthropic`), **and** the resolved auth must
+  be AI Gateway-only (`gateway_api_key` or `oidc`). Direct-provider fallback is
+  rejected (`GATEWAY_REQUIRED`) and `resolveAuth` refuses the `direct` mode
+  whenever zero-retention is required — the flag and the provider name are not
+  trusted alone.
+- The agent loop refuses a non-confidential provider
+  (`PROVIDER_CONFIDENTIALITY_REJECTED`), and never silently falls back.
 - `PARALEGAL_DATA_MODE` defaults to `synthetic` (snapshot redaction + real-record
   tool blocking). Switch to `live` only after confidentiality is confirmed.
+- **Exact production database restriction:** the resolved Supabase URL must
+  precisely match `PARALEGAL_PRODUCTION_SUPABASE_URL` (empty = no production
+  target authorized, fail closed).
 
 ## 5. Testing-isolation safeguards (verified)
 
@@ -79,17 +94,15 @@ unset (or removed) kills the pilot within one deploy.
    agent itself; it is only read from Mio and sent to the allowlisted provider
    when `PARALEGAL_DATA_MODE=live` is explicitly set.
 
-## 8. Branch reconciliation (pending, requires care)
+## 8. Branch reconciliation (complete)
 
-- Feature branch is **54 commits ahead** of `origin/main`; `origin/main` is
-  **67 commits ahead** (held funds, financial reports, invoice downloads, etc.).
-- Files changed on **both** branches (conflict-prone): `api/paralegal.js`,
-  `api/email/dashboard.js`, `lib/email/graphMail.js`,
-  `lib/paralegal/microsoft/graph.js`, `src/paralegal/ParalegalPanel.jsx`,
-  `vercel.json`. `api/paralegal.js`/`ParalegalPanel.jsx` overlap because a
-  parallel paralegal port exists on `main`.
-- Recommended sequence (do not run blind): commit or stash the unrelated working-
-  tree WIP (email dashboard / discovery relief — preserved in `stash@{0}`), then
-  `git merge origin/main`, resolve conflicts file-by-file (preserve the Phase-2
-  agent implementation in `api/paralegal.js` and `ParalegalPanel.jsx`), and run
-  the full suite + `npm run build` before committing.
+- Reconciliation completed on `feature/paralegal-integration-20261220`
+  (`b51dfe0` merge + `2c158c1` hardening). `origin/main` is fully merged with the
+  Phase-2 Paralegal agent preserved.
+- Conflicts resolved: `api/paralegal.js` (Phase-2 dispatch + `texas_research`),
+  `api/email/dashboard.js` and `lib/email/graphMail.js` (took main's superset),
+  `lib/paralegal/microsoft/graph.js` (main's send-mail signature + Phase-2
+  OneDrive helpers), `src/paralegal/ParalegalPanel.jsx` (Phase-2 panel + Texas
+  Research mode), `vercel.json` (auto-merged).
+- Unrelated email-dashboard / discovery-relief WIP remains preserved in
+  `stash@{0}` and is not part of this branch.
