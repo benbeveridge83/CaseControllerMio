@@ -102,6 +102,22 @@ test('memory work tracker: billing suggestion is editable and not derived from A
   assert.notEqual(b.suggestedDurationMs, b.aiDurationMs)
 })
 
+test('work tracker stores multiple matter-specific follow-ups', async () => {
+  const t = createMemoryWorkTracker()
+  const a = await t.createAssignment({ userId: 'u-followups', instruction: 'Confirm hearings', matterIds: ['m1', 'm2'] })
+  const followUps = [
+    { matterId: 'm1', awaiting: 'court response', nextAction: 'confirm hearing date', followUpDate: '2026-04-01' },
+    { matterId: 'm2', awaiting: 'client documents', nextAction: 'follow up for documents', followUpDate: '2026-04-02' },
+  ]
+  await t.updateAssignment('u-followups', a.id, { status: 'awaiting', followUps })
+  const again = await t.getAssignment('u-followups', a.id)
+  assert.equal(again.followUps.length, 2)
+  assert.equal(again.followUps[0].matterId, 'm1')
+  assert.equal(again.followUps[1].matterId, 'm2')
+  assert.notEqual(again.followUps[0].awaiting, again.followUps[1].awaiting)
+  assert.notEqual(again.followUps[0].nextAction, again.followUps[1].nextAction)
+})
+
 test('memory work tracker: data persists across tracker instances (session boundary)', async () => {
   // createMemoryWorkTracker shares a module-level store, so a fresh tracker
   // instance models re-opening the app in a new session and re-reading the same

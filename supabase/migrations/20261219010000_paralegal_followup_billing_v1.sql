@@ -6,7 +6,8 @@
 alter table public.mio_paralegal_assignments
   add column if not exists awaiting text,
   add column if not exists follow_up_date timestamptz,
-  add column if not exists next_action text;
+  add column if not exists next_action text,
+  add column if not exists follow_ups jsonb not null default '[]';
 
 alter table public.mio_paralegal_billing_activities
   add column if not exists suggestion_basis text;

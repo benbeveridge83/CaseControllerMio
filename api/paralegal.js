@@ -339,26 +339,34 @@ async function agentRoute(req, res) {
       // other outstanding actions; a completed AI request does not complete it.
       const followUps = Array.isArray(ctx.followUps) ? ctx.followUps : []
       if (followUps.length) {
-        const f = followUps[0]
-        await tracker.updateAssignment(user.id, assignment.id, { status: 'awaiting', awaiting: f.awaiting || '', followUpDate: f.followUpDate || null, nextAction: f.nextAction || '', completionSummary: result.text })
+        // Store every follow-up (each carries its own matter id) rather than only
+        // the first; the single awaiting/next_action columns summarize them.
+        const earliest = followUps.reduce((min, f) => (!min || (f.followUpDate && (!min.followUpDate || f.followUpDate < min.followUpDate)) ? f : min), null)
+        const awaiting = followUps.map((f) => (f.matterId ? `${f.matterId}: ` : '') + (f.awaiting || '')).join('; ')
+        const nextAction = [...new Set(followUps.map((f) => f.nextAction || '').filter(Boolean))].join('; ')
+        await tracker.updateAssignment(user.id, assignment.id, { status: 'awaiting', awaiting, followUpDate: earliest?.followUpDate || null, nextAction, followUps, completionSummary: result.text })
       } else if (matterIds.length) {
         // Stay open (awaiting confirmation) until the attorney confirms the work
         // is done; a single conversational turn is not proof of completion.
-        await tracker.updateAssignment(user.id, assignment.id, { status: 'awaiting', awaiting: 'user confirmation', nextAction: 'Confirm the substantive work is complete', completionSummary: result.text })
+        await tracker.updateAssignment(user.id, assignment.id, { status: 'awaiting', awaiting: 'user confirmation', nextAction: 'Confirm the substantive work is complete', followUps: [], completionSummary: result.text })
       } else {
         await tracker.updateAssignment(user.id, assignment.id, { status: 'completed', completionSummary: result.text, completedAt: new Date().toISOString() })
       }
       const aiMs = Date.now() - startedAt
       // Persist a separate proposed billing activity per matter (never a single
-      // matter-less proposal). Review/approval remains attorney-gated.
+      // matter-less proposal). Each description is matter-specific, not a repeated
+      // copy of the whole result. Review/approval remains attorney-gated.
       if (matterIds.length) {
         const perMatter = Math.max(1, Math.round(aiMs / matterIds.length))
+        const matterByName = new Map(taskList.map((t) => [t.matterId, t.matterName || t.matterId]))
+        const base = String(result.text || instruction).trim() || 'Paralegal work completed'
         for (const matterId of matterIds) {
+          const matterName = matterByName.get(matterId) || matterId
           await tracker.createBillingActivity({
             userId: user.id,
             assignmentId: assignment.id,
             matterId,
-            description: result.text,
+            description: `${matterName} — ${base}`.slice(0, 500),
             aiDurationMs: perMatter,
             suggestedDurationMs: suggestedBillableDuration(),
             durationBasis: 'No automated estimate — review the substantive work and set the appropriate billable duration.',
