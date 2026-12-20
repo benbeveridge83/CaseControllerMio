@@ -61,6 +61,7 @@ export default async function handler(req, res) {
 async function formspreeNotification(req,res){
   res.setHeader('Cache-Control','no-store')
   if(req.method!=='POST')return res.status(405).json({ok:false,error:'Method not allowed.'})
+  if(isSafeTestingMode())return res.status(200).json({ok:true,status:'simulated',note:'Safe testing mode: no notification email was sent.'})
   try{
     const token=String(req.headers?.['x-mio-formspree-token']||'')
     if(!token)return res.status(401).json({ok:false,error:'Unauthorized'})
