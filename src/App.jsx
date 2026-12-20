@@ -5,6 +5,7 @@ import React, { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import ParalegalPanel from './paralegal/ParalegalPanel.jsx'
 import ParalegalDashboard from './paralegal/ParalegalDashboard.jsx'
 import MatterParalegalActivity from './paralegal/MatterParalegalActivity.jsx'
+import { paralegalWork } from './paralegal/paralegal-work-client.js'
 import { createPortal } from 'react-dom'
 import { supabase } from './supabaseClient'
 import * as XLSX from 'xlsx'
@@ -5252,6 +5253,25 @@ function App() {
   const serviceInboxAutoScanRef = useRef(false)
 
   const [billingTab, setBillingTab] = useState('firm_billing')
+  const [paralegalBillingReviewCount, setParalegalBillingReviewCount] = useState(0)
+
+  useEffect(() => {
+    let cancelled = false
+    async function refreshParalegalBillingReview() {
+      if (!session?.user?.id || !userAccessChecked || !canOpenPage('paralegal')) {
+        if (!cancelled) setParalegalBillingReviewCount(0)
+        return
+      }
+      try {
+        const briefing = await paralegalWork.briefing()
+        if (!cancelled) setParalegalBillingReviewCount(Number(briefing.billingReviewCount) || 0)
+      } catch {
+        if (!cancelled) setParalegalBillingReviewCount(0)
+      }
+    }
+    refreshParalegalBillingReview()
+    return () => { cancelled = true }
+  }, [session?.user?.id, userAccessChecked, page])
   const [marketingPlatform, setMarketingPlatform] = useState('overview')
   const [marketingAiAudit, setMarketingAiAudit] = useState('')
   const [marketingAiLoading, setMarketingAiLoading] = useState(false)
@@ -59848,6 +59868,13 @@ create index if not exists clio_financial_snapshots_clio_matter_idx
         <h1>Billing</h1>
         <p style={{ color: '#566', marginTop: -6 }}>Firmwide timekeeping, filters, billing reports, and Clio billing integration.</p>
 
+        {paralegalBillingReviewCount > 0 && (
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', margin: '0 0 12px', padding: '10px 12px', border: '1px solid #fca5a5', background: '#fef2f2', borderRadius: 8 }}>
+            <span><strong>{paralegalBillingReviewCount}</strong> paralegal billing activit{paralegalBillingReviewCount === 1 ? 'y is' : 'ies are'} awaiting your review.</span>
+            <button type="button" onClick={() => setPage('paralegal')} style={{ background: '#2f6584', color: '#fff', fontWeight: 800, border: 'none', borderRadius: 6, padding: '6px 12px', cursor: 'pointer' }}>Review in Paralegal</button>
+          </div>
+        )}
+
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', margin: '12px 0 16px' }}>
           <button type="button" style={tabButtonStyle('firm_billing')} onClick={() => setBillingTab('firm_billing')}>
             Firm Billing
@@ -60214,7 +60241,7 @@ create index if not exists clio_financial_snapshots_clio_matter_idx
 
         {canOpenPage('paralegal') && (
           <a href="#paralegal" onClick={(e) => { if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0) return; e.preventDefault(); setPage('paralegal') }} style={{ display: 'block', marginBottom: 10, fontWeight: page === 'paralegal' ? 900 : undefined, color: page === 'paralegal' ? '#1d4ed8' : undefined }}>
-            Paralegal
+            Paralegal{paralegalBillingReviewCount > 0 && <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minWidth: 18, height: 18, marginLeft: 6, padding: '0 5px', borderRadius: 999, background: '#dc2626', color: '#fff', fontSize: 11, fontWeight: 800 }}>{paralegalBillingReviewCount}</span>}
           </a>
         )}
 
