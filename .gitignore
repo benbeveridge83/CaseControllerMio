@@ -38,3 +38,7 @@ native-filter-test-results
 # Local paralegal testing-branch install (synthetic staff password + rotation migration — never committed)
 paralegal-testing-install/
 paralegal-testing-install-generator.mjs
+
+# Local Supabase testing credentials (obtained via authenticated CLI; never committed)
+.env.testing
+.supabase-access-token
