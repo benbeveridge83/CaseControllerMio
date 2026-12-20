@@ -102,6 +102,26 @@ test('memory work tracker: billing suggestion is editable and not derived from A
   assert.notEqual(b.suggestedDurationMs, b.aiDurationMs)
 })
 
+test('memory work tracker: data persists across tracker instances (session boundary)', async () => {
+  // createMemoryWorkTracker shares a module-level store, so a fresh tracker
+  // instance models re-opening the app in a new session and re-reading the same
+  // rows. Exercises the assignment/reminder/follow-up persistence path.
+  const t1 = createMemoryWorkTracker()
+  const a = await t1.createAssignment({ userId: 'u-persist', instruction: 'Confirm hearing', matterIds: ['m1'] })
+  await t1.createItem({ userId: 'u-persist', assignmentId: a.id, matterId: 'm1', description: 'Confirm hearing — m1' })
+  const b = await t1.createBillingActivity({ userId: 'u-persist', assignmentId: a.id, matterId: 'm1', description: 'Prep', aiDurationMs: 1000 })
+  await t1.updateAssignment('u-persist', a.id, { status: 'awaiting', awaiting: 'court response', nextAction: 'confirm hearing date', followUpDate: '2026-02-01' })
+
+  const t2 = createMemoryWorkTracker()
+  const again = await t2.getAssignment('u-persist', a.id)
+  assert.equal(again.status, 'awaiting')
+  assert.equal(again.awaiting, 'court response')
+  assert.equal(again.nextAction, 'confirm hearing date')
+  assert.equal(again.followUpDate, '2026-02-01')
+  assert.equal((await t2.listItems('u-persist', a.id)).length, 1)
+  assert.equal((await t2.listBillingActivities('u-persist', { status: 'proposed' })).some((x) => x.id === b.id), true)
+})
+
 test('supabase work tracker: requires a service role', () => {
   assert.throws(() => createSupabaseWorkTracker({ url: '', serviceKey: '' }), /not configured/)
 })

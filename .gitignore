@@ -33,3 +33,8 @@ finance-test-results
 native-filter-test-results
 
 .vercel
+.env*
+
+# Local paralegal testing-branch install (synthetic staff password + rotation migration — never committed)
+paralegal-testing-install/
+paralegal-testing-install-generator.mjs
