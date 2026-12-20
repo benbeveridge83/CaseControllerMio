@@ -44,7 +44,12 @@ export default async function handler(req, res) {
   if (!resolvedUrl) {
     return res.status(503).json({ ok: false, error: 'The Paralegal is not configured with a Supabase project.' })
   }
-  if (!testing) {
+  const action = String(req.query?.action || '')
+  // Independent Mio features dispatched through this consolidated endpoint keep
+  // working even when the Paralegal pilot is disabled. Only the Paralegal agent
+  // (and its tools) is gated by the production kill switch.
+  const independentAction = action === 'formspree_notification' || action === 'texas_research'
+  if (!testing && !independentAction) {
     // Production pilot gate: every condition must hold or the request is refused.
     if (!isProductionPilotEnabled()) {
       return res.status(503).json({ ok: false, error: 'The Paralegal pilot is not enabled for this environment.' })
@@ -67,7 +72,6 @@ export default async function handler(req, res) {
       return res.status(503).json({ ok: false, error: 'The Paralegal pilot has been administratively disabled.' })
     }
   }
-  const action = String(req.query?.action || '')
   switch (action) {
     case 'formspree_notification': return formspreeNotification(req, res)
     case 'calendar_actions': return calendarActions(req, res)

@@ -63,5 +63,8 @@ test('DB-backed emergency disable fails closed', async () => {
   assert.equal(await isPilotDisabledByDb(dbEnabled), false)
   const dbError = { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: { message: 'read failed' } }) }) }) }) }
   assert.equal(await isPilotDisabledByDb(dbError), true)
+  // A missing pilot-state record (migration not applied) must fail closed.
+  const dbMissing = { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }) }) }
+  assert.equal(await isPilotDisabledByDb(dbMissing), true)
 })
 
