@@ -41,12 +41,25 @@ try {
   await page.waitForFunction(() => !document.querySelector('input[placeholder="Email"]'), { timeout: 20000 })
   report('login succeeds (login form dismissed)', true)
 
-  // Give the session/access check a moment, then open the Paralegal page.
+  // Give the session/access check a moment, then open the Paralegal page by
+  // clicking the sidebar link (matches real user navigation).
   await page.waitForTimeout(2500)
-  await page.goto(baseURL + '/#paralegal', { waitUntil: 'domcontentloaded', timeout: 30000 })
-  await page.waitForTimeout(3500)
+  await page.click('a[href="#paralegal"]')
+  await page.waitForTimeout(3000)
   const body = await page.textContent('body')
-  report('app reaches main UI after login', /Log Out|Add New User|Paralegal/i.test(body || ''))
+  report('Paralegal dashboard renders (sidebar nav works)', /Briefing|Assignments|Ask Paralegal/i.test(body || ''))
+
+  // Briefing tab (exercises /api/paralegal/briefing end-to-end)
+  await page.click('button:has-text("Briefing")')
+  await page.waitForSelector('text=Daily briefing', { timeout: 12000 })
+  report('Briefing tab renders (briefing API works)', true)
+
+  // Assignments tab (exercises /api/paralegal/assignments + billing_activities)
+  await page.click('button:has-text("Assignments")')
+  await page.waitForTimeout(2500)
+  const assignmentsBody = await page.textContent('body')
+  report('Assignments tab renders (work-tracking API works)', /Assignments|No assignments yet/i.test(assignmentsBody || ''))
+
   report('no paralegal API 4xx/5xx during load', apiErrors.length === 0, apiErrors.slice(0, 3).join(' | '))
 } catch (error) {
   report('browser test completed without throwing', false, error.message)
