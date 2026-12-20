@@ -19,14 +19,24 @@ test('authz migration staff-gates reads and makes monitoring service-role only',
   assert.match(authz, /grant all on public\.mio_court_monitoring to service_role;/)
 })
 
-test('assertMatterAccess accepts empty and valid existing matter ids', async () => {
-  assert.equal(await assertMatterAccess({}, ''), true)
+test('assertMatterAccess authorizes firm staff for an existing matter', async () => {
+  const firm = { email: 'ben@beveridgelawfirm.com' }
+  assert.equal(await assertMatterAccess({}, '', firm), true)
   const db = { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { id: 'x' }, error: null }) }) }) }) }
-  assert.equal(await assertMatterAccess(db, '11111111-2222-4333-8444-555555555555'), true)
+  assert.equal(await assertMatterAccess(db, '11111111-2222-4333-8444-555555555555', firm), true)
 })
 
-test('assertMatterAccess rejects invalid and missing matter ids', async () => {
-  await assert.rejects(assertMatterAccess({}, 'not-a-uuid'), /not valid/)
+test('assertMatterAccess denies non-firm-staff regardless of matter existence', async () => {
+  const outsider = { email: 'client@example.com' }
+  const db = { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { id: 'x' }, error: null }) }) }) }) }
+  await assert.rejects(assertMatterAccess(db, '11111111-2222-4333-8444-555555555555', outsider), { code: 'MATTER_ACCESS_DENIED' })
+  await assert.rejects(assertMatterAccess({}, '', outsider), { code: 'MATTER_ACCESS_DENIED' })
+  await assert.rejects(assertMatterAccess(db, '11111111-2222-4333-8444-555555555555', undefined), { code: 'MATTER_ACCESS_DENIED' })
+})
+
+test('assertMatterAccess rejects invalid and missing matter ids for firm staff', async () => {
+  const firm = { email: 'ben@beveridgelawfirm.com' }
+  await assert.rejects(assertMatterAccess({}, 'not-a-uuid', firm), /not valid/)
   const db = { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }) }) }
-  await assert.rejects(assertMatterAccess(db, '11111111-2222-4333-8444-555555555555'), /does not exist/)
+  await assert.rejects(assertMatterAccess(db, '11111111-2222-4333-8444-555555555555', firm), /does not exist/)
 })

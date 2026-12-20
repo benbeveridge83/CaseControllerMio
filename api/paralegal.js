@@ -27,6 +27,7 @@ import { gatewayHealthRoute } from '../lib/paralegal/gatewayHealthRoute.js'
 import { sandboxTestRoute } from '../lib/court/sandboxTestRoute.js'
 import { assignmentsRoute, billingRoute, activityRoute, briefingRoute } from '../lib/paralegal/workRoute.js'
 import { createWorkTracker } from '../lib/paralegal/workTracker.js'
+import { isSafeTestingMode } from '../lib/paralegal/safeTestingMode.js'
 import { PUBLIC_SUPABASE_URL, PUBLIC_SUPABASE_KEY, isTestingSupabase } from '../src/mioSupabasePublic.js'
 
 export default async function handler(req, res) {
@@ -238,6 +239,9 @@ async function prepareEmail(req, res, user, body) {
 async function sendEmail(req, res, user, body) {
   const reviewId = String(body.reviewId || '')
   if (!reviewId) return res.status(400).json({ ok: false, error: 'A reviewId is required to send.' })
+  if (isSafeTestingMode()) {
+    return res.status(200).json({ ok: true, simulated: true, status: 'simulated', note: 'Safe testing mode: no email was sent.' })
+  }
   const reviews = reviewsStore()
   const review = await reviews.load(user.id, reviewId)
   if (!review) return res.status(404).json({ ok: false, error: 'Review not found.' })
