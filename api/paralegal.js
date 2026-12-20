@@ -28,14 +28,27 @@ import { sandboxTestRoute } from '../lib/court/sandboxTestRoute.js'
 import { assignmentsRoute, billingRoute, activityRoute, briefingRoute } from '../lib/paralegal/workRoute.js'
 import { createWorkTracker } from '../lib/paralegal/workTracker.js'
 import { isSafeTestingMode } from '../lib/paralegal/safeTestingMode.js'
+import { isProductionPilotEnabled, isConfidentialProviderConfigured } from '../lib/paralegal/pilotGate.js'
 import { syntheticNeedToSetSnapshot } from '../lib/paralegal/syntheticSnapshot.js'
 import { PUBLIC_SUPABASE_URL, PUBLIC_SUPABASE_KEY, isTestingSupabase } from '../src/mioSupabasePublic.js'
 
 export default async function handler(req, res) {
-  // Fail closed: the Paralegal Preview must target the isolated testing database.
+  // Fail closed: the Paralegal Preview targets the isolated testing database.
+  // A non-testing (production) Supabase URL is only allowed when the pilot is
+  // explicitly enabled AND zero-data-retention confidentiality is enforced.
   const resolvedUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || PUBLIC_SUPABASE_URL || ''
-  if (!resolvedUrl || !isTestingSupabase(resolvedUrl)) {
-    return res.status(503).json({ ok: false, error: 'The Paralegal Preview is not configured for the isolated testing database.' })
+  const testing = resolvedUrl && isTestingSupabase(resolvedUrl)
+  if (!resolvedUrl) {
+    return res.status(503).json({ ok: false, error: 'The Paralegal is not configured with a Supabase project.' })
+  }
+  if (!testing) {
+    if (!isProductionPilotEnabled()) {
+      return res.status(503).json({ ok: false, error: 'The Paralegal pilot is not enabled for this environment.' })
+    }
+    const cfg = resolveConfig({ env: process.env })
+    if (!isConfidentialProviderConfigured(process.env, cfg)) {
+      return res.status(503).json({ ok: false, error: 'The Paralegal pilot requires a zero-data-retention provider (set AI_ZERO_DATA_RETENTION=true with an allowlisted vendor).' })
+    }
   }
   const action = String(req.query?.action || '')
   switch (action) {
