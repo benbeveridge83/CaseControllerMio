@@ -28,6 +28,7 @@ import { sandboxTestRoute } from '../lib/court/sandboxTestRoute.js'
 import { assignmentsRoute, billingRoute, activityRoute, briefingRoute } from '../lib/paralegal/workRoute.js'
 import { createWorkTracker } from '../lib/paralegal/workTracker.js'
 import { isSafeTestingMode } from '../lib/paralegal/safeTestingMode.js'
+import { syntheticNeedToSetSnapshot } from '../lib/paralegal/syntheticSnapshot.js'
 import { PUBLIC_SUPABASE_URL, PUBLIC_SUPABASE_KEY, isTestingSupabase } from '../src/mioSupabasePublic.js'
 
 export default async function handler(req, res) {
@@ -218,6 +219,7 @@ async function emailActions(req, res) {
     const user = await requireParalegalUser(req)
     const body = req.body || {}
     if (body.action === 'send_email') return sendEmail(req, res, user, body)
+    if (body.action === 'approve_email') return approveEmail(req, res, user, body)
     return prepareEmail(req, res, user, body)
   } catch (error) {
     return res.status(error.statusCode || 500).json({ ok: false, error: error.message || 'Email action failed.' })
@@ -240,13 +242,14 @@ async function prepareEmail(req, res, user, body) {
 async function sendEmail(req, res, user, body) {
   const reviewId = String(body.reviewId || '')
   if (!reviewId) return res.status(400).json({ ok: false, error: 'A reviewId is required to send.' })
-  if (isSafeTestingMode()) {
-    return res.status(200).json({ ok: true, simulated: true, status: 'simulated', note: 'Safe testing mode: no email was sent.' })
-  }
   const reviews = reviewsStore()
   const review = await reviews.load(user.id, reviewId)
   if (!review) return res.status(404).json({ ok: false, error: 'Review not found.' })
   if (Date.parse(review.expiresAt) <= Date.now()) return res.status(409).json({ ok: false, error: 'Review expired; prepare a fresh draft.' })
+  if (review.approved !== true) return res.status(409).json({ ok: false, error: 'This draft has not been approved. Approve the review card before sending.' })
+  if (isSafeTestingMode()) {
+    return res.status(200).json({ ok: true, simulated: true, status: 'simulated', note: 'Safe testing mode: no email was sent.' })
+  }
   const token = await createMicrosoftTokenStore().load(user.id)
   if (!token) return res.status(409).json({ ok: false, error: 'Connect Outlook before sending.' })
   const { status } = await sendMail({
@@ -258,6 +261,17 @@ async function sendEmail(req, res, user, body) {
     },
   })
   return res.status(200).json({ ok: true, status, note: 'Accepted for sending; delivery is confirmed by the provider separately.' })
+}
+
+async function approveEmail(req, res, user, body) {
+  const reviewId = String(body.reviewId || '')
+  if (!reviewId) return res.status(400).json({ ok: false, error: 'A reviewId is required to approve.' })
+  const reviews = reviewsStore()
+  const review = await reviews.load(user.id, reviewId)
+  if (!review) return res.status(404).json({ ok: false, error: 'Review not found.' })
+  if (Date.parse(review.expiresAt) <= Date.now()) return res.status(409).json({ ok: false, error: 'Review expired; prepare a fresh draft.' })
+  const approved = await reviews.approve(user.id, reviewId)
+  return res.status(200).json({ ok: true, approved, reviewId })
 }
 
 async function statusRoute(req, res) {
@@ -299,10 +313,14 @@ async function agentRoute(req, res) {
     const body = req.body || {}
     const tracker = createWorkTracker()
     const instruction = String(body.message || '').trim()
-    // Persistent assignment: every actionable instruction is tracked, and divided
-    // into matter-specific subtasks. Completion and a proposed billing activity are
-    // recorded when the loop finishes (or errors).
-    const matterIds = [...new Set(mapSnapshotToTasks(body.snapshot || []).map((t) => t.matterId).filter(Boolean))]
+    // Persistent assignment: every actionable instruction is tracked and divided
+    // into one matter-specific subtask per matter (falling back to the synthetic
+    // fixtures in safe testing mode so the assignment is never matter-less).
+    const snapshotRows = Array.isArray(body.snapshot) && body.snapshot.length
+      ? body.snapshot
+      : (isSafeTestingMode() ? syntheticNeedToSetSnapshot() : [])
+    const taskList = mapSnapshotToTasks(snapshotRows)
+    const matterIds = [...new Set(taskList.map((t) => t.matterId).filter(Boolean))]
     assignment = await tracker.createAssignment({ userId: user.id, instruction, matterIds })
     for (const matterId of matterIds) await tracker.createItem({ userId: user.id, assignmentId: assignment.id, matterId, description: `${instruction} — matter ${matterId}` })
 
@@ -312,7 +330,7 @@ async function agentRoute(req, res) {
       const result = await runAgentLoop({
         message: body.message,
         history: body.history,
-        snapshot: body.snapshot,
+        snapshot: snapshotRows,
         registry: defaultToolRegistry,
         ctx,
         config: { env: process.env, model: body.model || '' },
@@ -323,20 +341,32 @@ async function agentRoute(req, res) {
       if (followUps.length) {
         const f = followUps[0]
         await tracker.updateAssignment(user.id, assignment.id, { status: 'awaiting', awaiting: f.awaiting || '', followUpDate: f.followUpDate || null, nextAction: f.nextAction || '', completionSummary: result.text })
+      } else if (matterIds.length) {
+        // Stay open (awaiting confirmation) until the attorney confirms the work
+        // is done; a single conversational turn is not proof of completion.
+        await tracker.updateAssignment(user.id, assignment.id, { status: 'awaiting', awaiting: 'user confirmation', nextAction: 'Confirm the substantive work is complete', completionSummary: result.text })
       } else {
         await tracker.updateAssignment(user.id, assignment.id, { status: 'completed', completionSummary: result.text, completedAt: new Date().toISOString() })
       }
       const aiMs = Date.now() - startedAt
-      await tracker.createBillingActivity({
-        userId: user.id,
-        assignmentId: assignment.id,
-        description: result.text,
-        aiDurationMs: aiMs,
-        suggestedDurationMs: suggestedBillableDuration(),
-        durationBasis: 'No automated estimate — review the substantive work and set the appropriate billable duration.',
-        suggestionBasis: result.text,
-        classification: 'paralegal_agent',
-      })
+      // Persist a separate proposed billing activity per matter (never a single
+      // matter-less proposal). Review/approval remains attorney-gated.
+      if (matterIds.length) {
+        const perMatter = Math.max(1, Math.round(aiMs / matterIds.length))
+        for (const matterId of matterIds) {
+          await tracker.createBillingActivity({
+            userId: user.id,
+            assignmentId: assignment.id,
+            matterId,
+            description: result.text,
+            aiDurationMs: perMatter,
+            suggestedDurationMs: suggestedBillableDuration(),
+            durationBasis: 'No automated estimate — review the substantive work and set the appropriate billable duration.',
+            suggestionBasis: result.text,
+            classification: 'paralegal_agent',
+          })
+        }
+      }
       return res.status(200).json({ ok: true, mode: 'agent', ...result, assignment })
     } catch (innerError) {
       await tracker.updateAssignment(user.id, assignment.id, { status: 'error', error: innerError.message || 'Unknown error', completedAt: new Date().toISOString() })

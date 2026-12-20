@@ -28,6 +28,11 @@ create table if not exists public.mio_paralegal_reviews (
   expires_at timestamptz not null
 );
 
+-- Explicit attorney approval gate: a draft may only be sent after the user
+-- approves the review card. The agent can prepare but never approve.
+alter table public.mio_paralegal_reviews add column if not exists approved boolean not null default false;
+alter table public.mio_paralegal_reviews add column if not exists approved_at timestamptz;
+
 alter table public.mio_paralegal_reviews enable row level security;
 
 create index if not exists mio_paralegal_reviews_owner_idx on public.mio_paralegal_reviews (owner_id);

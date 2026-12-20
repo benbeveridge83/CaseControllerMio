@@ -84,7 +84,7 @@ test('email prepare uses the controller to produce a review card', async () => {
 })
 
 test('email send sends the stored review and records history', async () => {
-  const reviews = { load: async () => ({ id: 'r1', ownerId: 'u1', taskId: 't1', action: 'draft_follow_up', email: { to: ['court@x.com'], subject: 's', body: 'b' }, task: {}, expiresAt: new Date(Date.now() + 60000).toISOString() }) }
+  const reviews = { load: async () => ({ id: 'r1', ownerId: 'u1', taskId: 't1', action: 'draft_follow_up', email: { to: ['court@x.com'], subject: 's', body: 'b' }, task: {}, expiresAt: new Date(Date.now() + 60000).toISOString(), approved: true }) }
   let completed = null
   const history = { record: async () => 'a1', complete: async (id, patch) => { completed = patch } }
   const graphMail = { sendMail: async (args) => { assert.equal(args.message.subject, 's'); return { status: 202 } } }
@@ -92,6 +92,14 @@ test('email send sends the stored review and records history', async () => {
   const result = await email.sendEmail({ userId: 'u1', reviewId: 'r1' })
   assert.equal(result.status, 202)
   assert.equal(completed.status, 'completed')
+})
+
+test('email send refuses an unapproved draft', async () => {
+  const reviews = { load: async () => ({ id: 'r1', ownerId: 'u1', taskId: 't1', action: 'draft_follow_up', email: { to: ['court@x.com'], subject: 's', body: 'b' }, task: {}, expiresAt: new Date(Date.now() + 60000).toISOString(), approved: false }) }
+  const history = { record: async () => 'a1', complete: async () => true }
+  const graphMail = { sendMail: async () => ({ status: 202 }) }
+  const email = createEmailActions({ reviews, history, tokenStore: {}, connection: async () => ({ accessToken: 't' }), graphMail })
+  await assert.rejects(email.sendEmail({ userId: 'u1', reviewId: 'r1' }), /not been approved/)
 })
 
 test('action history requires service role configuration', () => {

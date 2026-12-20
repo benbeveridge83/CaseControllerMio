@@ -311,3 +311,115 @@ grant execute on function public.mio_cloud_state_read_startup_chunks_v1(uuid, te
 revoke all on function public.mio_cloud_state_read_chunks_v297(uuid, text[], integer, integer) from public, anon;
 grant execute on function public.mio_cloud_state_read_chunks_v297(uuid, text[], integer, integer) to authenticated, service_role;
 
+
+-- Startup compatibility tables (empty; present so the SPA's startup reads do not 404).
+
+create table if not exists public.setting_options (
+  id uuid primary key default gen_random_uuid(),
+  category text,
+  name text,
+  label text,
+  value jsonb,
+  sort_order integer not null default 0,
+  is_active boolean not null default true,
+  default_pages jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.document_ai_tag_rules (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid,
+  tag_id text not null,
+  rule_text text not null,
+  applies_parent_tags boolean default true,
+  confidence_threshold numeric default 0.75,
+  is_active boolean default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.document_field_definitions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid,
+  label text not null,
+  field_key text not null,
+  field_type text not null,
+  allow_multiple boolean default false,
+  is_searchable boolean default true,
+  creates_timeline_event boolean default false,
+  creates_calendar_event boolean default false,
+  is_active boolean default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.document_field_tag_rules (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid,
+  field_key text not null,
+  tag_id text not null,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.tasks (
+  id uuid primary key default gen_random_uuid(),
+  matter_id uuid,
+  title text not null,
+  description text,
+  assign_date date not null default current_date,
+  task_category text,
+  task_subcategory text,
+  status text not null default 'open',
+  status_changed_at timestamptz default now(),
+  is_active boolean not null default true,
+  created_at timestamptz not null default now(),
+  due_date date,
+  priority text not null default 'Normal'
+);
+
+create table if not exists public.task_assignments (
+  id uuid primary key default gen_random_uuid(),
+  task_id uuid not null,
+  team_member_id uuid,
+  assigned_to_email text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.task_comments (
+  id uuid primary key default gen_random_uuid(),
+  task_id uuid not null,
+  user_id uuid,
+  comment text not null,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.task_files (
+  id uuid primary key default gen_random_uuid(),
+  task_id uuid not null,
+  file_name text not null,
+  file_type text,
+  file_size integer,
+  file_data text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.task_views (
+  task_id uuid not null,
+  team_member_id uuid not null,
+  last_opened_at timestamptz default now(),
+  primary key (task_id, team_member_id)
+);
+
+do $$
+declare t text;
+begin
+  foreach t in array array['setting_options','document_ai_tag_rules','document_field_definitions','document_field_tag_rules','tasks','task_assignments','task_comments','task_files','task_views']
+  loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('revoke all on public.%I from public, anon', t);
+    execute format('grant select, insert, update, delete on public.%I to authenticated', t);
+    execute format('grant all on public.%I to service_role', t);
+  end loop;
+end $$;
+

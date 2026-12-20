@@ -48,6 +48,15 @@ report('simulated email search returns a message', Array.isArray(emails) && emai
 const inbox = await ctx.incomingRead({ top: 10 })
 report('simulated inbox read returns a reply', inbox && (inbox.byNames?.length >= 1 || inbox.resumed?.length >= 1))
 
+// 2b. Email prepare produces a persisted review card with resolved recipients.
+const review = await ctx.prepareEmail({ taskId: 'task-alpha-hearing', action: 'draft_date_request', instruction: 'Request hearing dates' })
+report('email prepare produces a review card with a resolved recipient', Boolean(review && review.email && Array.isArray(review.email.to) && review.email.to.length > 0), review?.email?.to?.[0])
+
+// 2c. Email send refuses an unapproved draft (the agent cannot self-approve).
+let refused = false
+try { await ctx.sendEmail(review.id) } catch (e) { refused = e.code === 'REVIEW_NOT_APPROVED' }
+report('email send refuses an unapproved draft (approval gate)', refused)
+
 // 3. OneDrive + court are simulated (no real account).
 const drive = await ctx.findMatterFolder({ matterName: 'Synthetic Alpha Matter' })
 report('simulated OneDrive access', drive && drive.simulated === true)
