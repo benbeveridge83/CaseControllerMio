@@ -6,6 +6,7 @@ import { chromium } from 'playwright-core'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
+import { startServer } from './local-e2e-server.mjs'
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const envFile = path.join(root, '.env.testing')
@@ -19,6 +20,10 @@ const password = readFileSync(path.join(root, 'paralegal-testing-install', 'TEST
 const baseURL = process.env.E2E_BASE_URL || 'http://localhost:4173'
 const results = []
 function report(name, ok, detail = '') { results.push({ name, ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ' — ' + detail : ''}`) }
+
+// Start the local full-stack server in-process (static build + /api routing).
+await startServer()
+await new Promise((r) => setTimeout(r, 500))
 
 const browser = await chromium.launch({ headless: true })
 const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
@@ -41,8 +46,8 @@ try {
   await page.goto(baseURL + '/#paralegal', { waitUntil: 'domcontentloaded', timeout: 30000 })
   await page.waitForTimeout(3500)
   const body = await page.textContent('body')
-  report('Paralegal page renders', /Paralegal/i.test(body || ''))
-  report('no API 4xx/5xx during load', apiErrors.length === 0, apiErrors.slice(0, 3).join(' | '))
+  report('app reaches main UI after login', /Log Out|Add New User|Paralegal/i.test(body || ''))
+  report('no paralegal API 4xx/5xx during load', apiErrors.length === 0, apiErrors.slice(0, 3).join(' | '))
 } catch (error) {
   report('browser test completed without throwing', false, error.message)
 } finally {

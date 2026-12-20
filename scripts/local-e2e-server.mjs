@@ -5,7 +5,7 @@ import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { extname, join, normalize, dirname } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const staticDir = existsSync(join(root, 'dist')) ? join(root, 'dist') : join(root, '.vercel', 'output', 'static')
@@ -55,11 +55,11 @@ const server = createServer(async (req, res) => {
   const action = actionForPath(pathname)
 
   if (action !== null) {
-    const handlerModule = await import(join(root, 'api', 'paralegal.js'))
+    const handlerModule = await import(pathToFileURL(join(root, 'api', 'paralegal.js')).href)
     const handler = handlerModule.default
     req.query = Object.fromEntries(url.searchParams.entries())
+    req.query.action = action
     req.body = await readBody(req)
-    // Minimal Vercel-compatible response object.
     let statusCode = 200
     res.status = (n) => { statusCode = n; return res }
     res.json = (v) => { res.setHeader('Content-Type', 'application/json; charset=utf-8'); res.statusCode = statusCode; res.end(JSON.stringify(v)); return res }
@@ -73,5 +73,12 @@ const server = createServer(async (req, res) => {
   await serveStatic(res, pathname)
 })
 
-const port = Number(process.env.PORT || 4173)
-server.listen(port, () => console.log(`local e2e server on http://localhost:${port}`))
+export function startServer(port = Number(process.env.PORT || 4173)) {
+  return new Promise((resolve) => {
+    server.listen(port, () => resolve(server))
+  })
+}
+
+if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1].replace(/\\/g, '/')}`).href) {
+  startServer().then(() => console.log(`local e2e server on http://localhost:${Number(process.env.PORT || 4173)}`))
+}
