@@ -113,3 +113,27 @@ grant all on public.clients, public.matters, public.calendar_events, public.mio_
 create index if not exists matters_client_idx on public.matters (client_id);
 create index if not exists calendar_events_matter_idx on public.calendar_events (matter_id);
 create index if not exists mio_billing_entries_matter_idx on public.mio_billing_entries (matter_id, entry_date desc);
+
+-- ----------------------------------------------------------------------------
+-- Cloud user state (case_mio_user_state) — the app reads this on startup to
+-- restore cloud settings; without it the SPA blocks on "Cloud data could not be
+-- loaded". Minimal owner-scoped RLS for the synthetic testing account.
+-- ----------------------------------------------------------------------------
+create table if not exists public.case_mio_user_state (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  key text not null,
+  raw_value text,
+  json_value jsonb,
+  origin text,
+  updated_at timestamptz not null default now(),
+  primary key (user_id, key)
+);
+alter table public.case_mio_user_state enable row level security;
+drop policy if exists "case_mio_user_state owner select" on public.case_mio_user_state;
+create policy "case_mio_user_state owner select" on public.case_mio_user_state for select to authenticated using (auth.uid() = user_id);
+drop policy if exists "case_mio_user_state owner insert" on public.case_mio_user_state;
+create policy "case_mio_user_state owner insert" on public.case_mio_user_state for insert to authenticated with check (auth.uid() = user_id);
+drop policy if exists "case_mio_user_state owner update" on public.case_mio_user_state;
+create policy "case_mio_user_state owner update" on public.case_mio_user_state for update to authenticated using (auth.uid() = user_id);
+revoke all on public.case_mio_user_state from public, anon;
+grant all on public.case_mio_user_state to authenticated, service_role;

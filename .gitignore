@@ -42,3 +42,12 @@ paralegal-testing-install-generator.mjs
 # Local Supabase testing credentials (obtained via authenticated CLI; never committed)
 .env.testing
 .supabase-access-token
+
+# Local E2E temp logs
+server-out.log
+server-err.log
+accept-out.log
+accept-err.log
+debug-out.log
+debug-err.log
+build-log.txt
