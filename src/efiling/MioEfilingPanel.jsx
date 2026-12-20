@@ -5,6 +5,7 @@ import { assessSubmitReadiness, assertEfilingSubmissionAllowed } from './mioEfil
 import { EFILING_MODES, filingModeLabel, isServiceMode } from './mioEfilingModel.js'
 import { mergeEfilingProfile, profileToDraftOverrides, draftToMatterProfilePatch, draftToFirmDefaultsPatch, efilingProfileExceptions, matterParties, isPlaceholderTylerIdentifier, EFILING_DOCUMENT_CLASSIFICATIONS } from './mioEfilingProfile.js'
 import MioEfilingStatusHistory from './MioEfilingStatusHistory.jsx'
+import MioEfilingHistoryDashboard from './MioEfilingHistoryDashboard.jsx'
 import './mioEfiling.css'
 
 function findDocument(documents, documentId) {
@@ -611,6 +612,8 @@ export default function MioEfilingPanel({
           </div>
         </div>
       )}
+
+      <MioEfilingHistoryDashboard provider={provider} matter={matter} matters={[matter]} ownerId={ownerId} />
 
       <MioEfilingStatusHistory repository={historyRepository} ownerId={ownerId} matterId={matter.id} />
 

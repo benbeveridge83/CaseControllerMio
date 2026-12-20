@@ -56,3 +56,20 @@ test('mount transform injects the panel and the mock runtime into App.jsx', () =
   // Idempotency: a second pass must refuse to double-mount.
   assert.throws(() => applyEfilingMount(transformed), /ran twice/)
 })
+
+test('mount transform registers the firm-wide E-Filing History page, sidebar link, and route', () => {
+  const source = readFileSync(fileURLToPath(new URL('../src/App.jsx', import.meta.url)), 'utf8')
+  const transformed = applyEfilingMount(source)
+  assert.ok(transformed.includes("import MioEfilingHistoryDashboard from './efiling/MioEfilingHistoryDashboard.jsx'"))
+  // Page registration under the existing eFile section.
+  assert.ok(transformed.includes("{ value: 'efiling_history', label: 'E-Filing History' }"))
+  // Sidebar link gated to firm staff.
+  assert.ok(transformed.includes("canOpenPage('efiling_history') && isFirmStaffMember()"))
+  // Route render passes the runtime provider and the matter list.
+  assert.ok(transformed.includes('<MioEfilingHistoryDashboard provider={mioEfilingRuntime.provider} matters={matters}'))
+  // The administrator Stage-connection form is mounted alongside the dashboard.
+  assert.ok(transformed.includes("import MioEfilingStageConnect from './efiling/MioEfilingStageConnect.jsx'"))
+  assert.ok(transformed.includes('<MioEfilingStageConnect accessToken={session?.access_token || \'\'} firmStaff={isFirmStaffMember()} />'))
+  // Production/stage submission is still not enabled by the mount.
+  assert.ok(transformed.includes('renderMioEfileAgentPage()'))
+})

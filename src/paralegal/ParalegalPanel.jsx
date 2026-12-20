@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { supabase } from '../supabaseClient'
 import { askParalegal } from './paralegal-client.js'
+import TexasResearchPanel from './TexasResearchPanel.jsx'
 import OutlookConnect from './OutlookConnect.jsx'
 import ParalegalStatus from './ParalegalStatus.jsx'
 import ActionHistory from './ActionHistory.jsx'
@@ -21,7 +22,8 @@ const TOOL_BUTTONS = [
   { label: 'New event', tool: 'calendar_create', args: { title: 'Tentative hold', start_date: new Date().toISOString().slice(0, 10), end_date: new Date().toISOString().slice(0, 10) } }
 ]
 
-export default function ParalegalPanel({getSnapshot}) {
+export default function ParalegalPanel({getSnapshot, matters}) {
+  const [mode,setMode]=useState('workflow')
   const [open,setOpen]=useState(true)
   const [message,setMessage]=useState('')
   const [messages,setMessages]=useState([])
@@ -105,6 +107,12 @@ export default function ParalegalPanel({getSnapshot}) {
       <span>{open?'▾':'▸'}</span>
     </button>
     {open&&<div style={{padding:14}}>
+      <div role="group" aria-label="Paralegal mode" style={{display:'flex',gap:8,marginBottom:12}}>
+        <button type="button" aria-pressed={mode==='workflow'} onClick={()=>setMode('workflow')}>Need to Set</button>
+        <button type="button" aria-pressed={mode==='research'} onClick={()=>setMode('research')}>Texas Case Research</button>
+      </div>
+      <div hidden={mode!=='research'}><TexasResearchPanel matters={matters} /></div>
+      <div hidden={mode!=='workflow'}>
       <ParalegalStatus />
       <OutlookConnect />
       <CourtPortals />
@@ -117,6 +125,7 @@ export default function ParalegalPanel({getSnapshot}) {
       {error&&<p role="alert" style={{color:'#b91c1c',margin:'6px 0'}}>{error}</p>}
       <div style={{display:'flex',gap:8}}><input value={message} onChange={(event)=>setMessage(event.target.value)} onKeyDown={(event)=>{if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();void submit()}}} placeholder="Ask about Need to Set..." disabled={busy} style={{flex:1}}/><button type="button" onClick={()=>void submit()} disabled={busy||!message.trim()} style={{background:'#2563eb',color:'#fff',fontWeight:800}}>{busy?'Working...':'Ask'}</button></div>
       <ActionHistory refreshKey={refreshKey} />
+      </div>
     </div>}
   </section>
 }

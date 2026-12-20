@@ -27,6 +27,18 @@ test('mock submit never performs a live filing', async () => {
   assert.equal(result.tylerStatus, 'submitted')
 })
 
+test('mock provider returns read-only filing history and service contacts', async () => {
+  const provider = createMockEfilingProvider()
+  const history = await provider.getFirmFilingHistory()
+  assert.equal(history.source, 'mock')
+  assert.ok(history.filings.length >= 3)
+  assert.ok(history.filings.every((f) => f.filingId && f.status && typeof f.assessedCents === 'number'))
+  const contacts = await provider.getFirmServiceContacts()
+  assert.equal(contacts.source, 'mock')
+  assert.ok(contacts.contacts.length >= 2)
+  assert.ok(contacts.contacts.every((c) => c.name))
+})
+
 test('Tyler stub refuses every provider method until configured', async () => {
   const provider = createTylerEfilingProvider()
   const expected = TYLER_EFM_NOT_CONFIGURED_MESSAGE.split('.')[0]

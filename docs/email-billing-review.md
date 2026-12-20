@@ -1,0 +1,11 @@
+# Email activity billing review — December 9, 2026
+
+After a successful Move to Read batch, the dashboard opens a billing review with one proposal for each moved source email that matches an open matter. Failed moves and unmatched firm/personal mail do not produce proposals. A reply produces its proposal only after explicit Send is accepted by Outlook; opening a reply, saving a draft, and uncertain/rejected submission do not produce one. Reply draft IDs identify accepted reply events for deduplication.
+
+Proposals start at six minutes (0.1 hours), with the firm's Central billing date and the current professional/matter billing rate. Move descriptions are `Received/read/dispose of matter email`; reply descriptions are `Received/read/reply to matter email`. The table includes email subject/account, client/matter, date, editable minutes and rate, calculated hours/amount, and editable description. Unique matches start checked. Ambiguous matches require choosing an open matter. Checked entries can be approved together or each row can be approved independently. Skip removes a proposal; Review later retains pending edits on this browser and account.
+
+Approval writes to the existing `mio_billing_entries` table using the existing app's relational billing mapping, professional ID, matter/client fields and amount calculation. A proposal keeps the same billing UUID for all retries. Conflict-ignore insertion plus an owner-scoped read-back confirms the durable entry before marking the proposal approved. Failed/unconfirmed saves remain pending. Approved entries immediately merge into app billing state and retain email source/action metadata. No automatic invoicing or sending occurs.
+
+Historical check: the prior Email Dashboard move handler did not store action records, and no accepted reply records existed at inspection. We did not infer disposal dates from received dates or bill old Read-folder contents. Existing Service Inbox billing/recovery is separate and unchanged.
+
+Validation: 66 email/Microsoft tests pass, covering success-only proposal creation, accepted-reply trigger, six-minute defaults, Central dates, ambiguous matches, editable checked batches, independent approvals, failed-save retention, closed-matter validation and idempotent retries. Billing writes are mocked in tests; no real billing entries are created for verification.

@@ -1,0 +1,11 @@
+# Email replies and automation views — December 9, 2026
+
+The Email Dashboard now has Reply on every row and Reply / Reply all in the reader. The composer uses the source mailbox's Microsoft Graph createReply or createReplyAll draft so reply-to addresses, recipients and threading come from Outlook. To, Cc, Bcc, subject and formatted body can be edited; attachments can be added and removed. Closing saves to Outlook Drafts. Sending is an explicit separate action.
+
+Attachments under 3 MiB use direct Graph upload; larger files use server-owned Graph upload sessions in 1 MiB chunks. The composer caps total attachments at 25 MiB. Upload URLs and bearer tokens stay on the server. Shared mailbox sending needs Microsoft Mail.Send.Shared consent plus Exchange Send As or Send on behalf rights. Existing mailbox connections may need reconnecting to grant the newly requested send scopes.
+
+A server-only `mio_email_reply_drafts` table scopes draft IDs to the authenticated user, source mailbox and source email. Conditional state updates serialize mutations and sending. An accepted, pending or uncertain send is not automatically retried. HTTP 202 means Outlook accepted submission, not confirmed delivery. Unknown outcomes direct the user to Sent Items. The migration enables RLS and revokes browser-role access.
+
+The E-filing and Research tab has stacked E-file and Research sections with an always-available floating, collapsible contents panel. Filing Submitted / Accepted / Rejected / Returned, Notification of Service, and related automated notices are grouped without AI. Research notices recognize re:SearchTX subjects and known research sender domains. This view respects existing dashboard folder selections and does not enable Service Inbox subfolders automatically. By Matter now uses the same floating contents panel.
+
+Validation: 57 focused email and Microsoft tests passed, including mounted composer recipient editing, attachments, explicit send, source-mailbox ownership, reply-all, send races/uncertainty, chunk ordering, sanitization, E-file/Research navigation and existing email behavior. Production build passed. All send tests use synthetic Graph responses; no real message was sent for testing. A local screenshot check could not run because the installed Chromium wrapper points to a missing executable.

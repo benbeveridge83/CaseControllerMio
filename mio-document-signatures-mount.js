@@ -7,14 +7,20 @@ function insert(source, anchor, addition, before = false) {
 
 export function applyDocumentSignaturesMount(source) {
   let app = insert(source, "import { pdfTextItemsToLines } from './partyScan/pdfText.js'",
-    "const MioSignatureWorkspace = React.lazy(() => import('./signatures/SignatureWorkspace.jsx'))")
+    "import MioSignatureWorkspace from './signatures/SignatureWorkspace.jsx'\n" +
+    "import SignatureWorkspaceBoundary from './signatures/SignatureWorkspaceBoundary.jsx'")
   app = insert(app, "  { value: 'documents', label: 'Documents' },",
     "  { value: 'e_signatures', label: 'E-signatures' },")
   app = insert(app, '  function renderClientDashboardFeeAgreement(matter) {', `
   function renderMioSignatures(matter) {
-    return <React.Suspense fallback={<p role="status">Loading e-signatures…</p>}>
-      <MioSignatureWorkspace key={matter?.id || 'all'} matter={matter} matters={matters} partiesByMatter={litigationPartiesIndex} staffEmail={session?.user?.email} />
-    </React.Suspense>
+    const reload = () => {
+      const hash = matter ? matterDashboardUrl(matter) + '?tab=e_signatures' : '#e_signatures'
+      window.history.replaceState(null, '', hash)
+      window.location.reload()
+    }
+    return <SignatureWorkspaceBoundary key={matter?.id || 'all'} onReload={reload}>
+      <MioSignatureWorkspace matter={matter} matters={matters} partiesByMatter={litigationPartiesIndex} staffEmail={session?.user?.email} />
+    </SignatureWorkspaceBoundary>
   }
 `, true)
   app = insert(app, "        {canOpenPage('onedrive_files') && (", `        {isFirmStaffMember() && canOpenPage('e_signatures') && (

@@ -313,5 +313,26 @@ export default function financeReview(){return {name:'mio-v314-finance-review',e
  })
  code=editFunction(code,'refreshLawPayFinancialData',()=>fs.readFileSync(new URL('./src/mioFinanceRefresh.inc',import.meta.url),'utf8').trimEnd()+'\n')
  code=once(code,"const MIO_APP_VERSION = 'Mio V313 (daily trust + PNC workflow)'","const MIO_APP_VERSION = 'Mio V314 (finance review + payment audit)'",'release version')
+ code="import InvoiceDownloads from './InvoiceDownloads.jsx'\n"+code
+ code=editFunction(code,'renderClientFinanceInvoices',part=>{
+   part=once(part,'const renderInvoiceTable = (invoices, emptyText)', 'const renderInvoiceTable = (invoices, emptyText, checkbox, selectLabel)', 'invoice selection arguments')
+   part=once(part,"<thead><tr>{['Invoice'", `<thead><tr><th style={{padding:9,background:'#f8fafc'}}>{checkbox(invoices, selectLabel)}</th>{['Invoice'`, 'invoice group selection')
+   part=once(part,'<td style={{ padding: 9, borderBottom: \'1px solid #eef2f7\', fontWeight: 800 }}><button', `<td style={{padding:9,borderBottom:'1px solid #eef2f7'}}>{checkbox([invoice], 'Select invoice ' + (invoice.invoice_number || invoice.id))}</td>
+        <td style={{ padding: 9, borderBottom: '1px solid #eef2f7', fontWeight: 800 }}><button`, 'invoice row selection')
+   part=once(part,'colSpan="10"', 'colSpan="11"', 'invoice empty row')
+   const start='      <section style={{ marginTop: 16, border: \'2px solid #2563eb\''
+   part=once(part,start,`      <InvoiceDownloads key={matter.id} matterId={matter.id} matterNumber={billingMatterNumber(matter)}
+        invoices={[...draftInvoices, ...otherInvoices]} invoiceName={billingDocumentFileName} recordEvent={recordInvoiceEvent}
+        renderPdf={async invoice => {
+          if (!window.PDFLib) window.PDFLib = await import('pdf-lib')
+          return buildInvoicePdfBytes(invoice, matter)
+        }}>
+       {checkbox => <>
+`+start,'invoice batch actions')
+   part=once(part,"'No saved draft invoices exist for this matter.')","'No saved draft invoices exist for this matter.', checkbox, 'Select all draft invoices')",'draft invoice selection')
+   return once(part,"'No approved or paid invoices exist for this matter.')}</section>",`'No approved or paid invoices exist for this matter.', checkbox, 'Select all non-draft invoices')}</section>
+       </>}
+      </InvoiceDownloads>`,'issued invoice selection')
+ })
  return {code,map:null}
 }}}

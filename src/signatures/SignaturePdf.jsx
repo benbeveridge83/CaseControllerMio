@@ -1,3 +1,4 @@
+import { DrawnSignaturePreview } from './SignaturePad.jsx'
 import { useEffect, useRef, useState } from 'react'
 import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist'
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
@@ -168,7 +169,8 @@ export default function SignaturePdf({ source, fields, values, signers = [], onF
         const label = FIELD_TYPES[field.type].label
         const style = { left: percent(field.x), top: percent(field.y), width: percent(field.width), height: percent(field.height) }
         if (!editing) return <div className="mio-sign-overlay" data-field={field.type} style={style} key={index}
-          title={label}>{values[field.type] || label}</div>
+          title={label}>{field.type === 'signature' && values.drawing
+            ? <DrawnSignaturePreview strokes={values.drawing} /> : values[field.type] || label}</div>
         const assigned = signers.findIndex(signer => signer.id === field.signer_id)
         const fieldLabel = signers.length > 1 ? label + ' · ' + (signers[assigned]?.label || 'Unassigned') : label
         const pointerProps = { onPointerMove: moveDrag, onLostPointerCapture: () => { drag.current = null } }

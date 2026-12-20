@@ -34,6 +34,16 @@ export default function nativeMatters() { return {
       code=code.slice(0,pos)+replacement+code.slice(stop);pos+=replacement.length;count++
     }
     if(count!==2) throw new Error('V312 expected both matter editors')
+    code = once(code,
+      `<button type="button" onClick={() => openMatterTaskTemplates(matter)} title="Open dashboard" style={{ padding:'2px 5px', fontSize:10 }}>Dashboard</button>`,
+      `<a href={matterDashboardUrl(matter)} title="Open dashboard"
+              onClick={(event) => {
+                if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+                event.preventDefault()
+                openMatterTaskTemplates(matter)
+              }}
+              style={{ padding: '2px 5px', fontSize: 10, border: '1px solid #94a3b8', borderRadius: 3, background: '#f8fafc', color: 'inherit', textDecoration: 'none' }}
+            >Dashboard</a>`, 'matter dashboard link')
     code = once(code, 'Mio V311 (withdrawal rows + matter status)', 'Mio V312 (native matters + saved filters)', 'release label')
     return {code,map:null}
   }

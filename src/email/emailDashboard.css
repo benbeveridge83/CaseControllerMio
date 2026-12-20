@@ -73,7 +73,7 @@
 .mio-email-matter-name { display:flex; flex-direction:column; gap:4px; margin:0 0 16px; padding:12px 0; text-align:left; }
 .mio-email-matter-name span { font-size:14px; font-weight:500; }
 .mio-email-detail { z-index:1100; padding:24px; }
-.mio-email-detail > .mio-email-reader { max-width:1120px; width:100%; height:min(900px,92vh); border-radius:12px; background:#fff; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 18px 70px #12283c55; text-align:left; }
+.mio-email-detail > .mio-email-reader { max-width:1120px; width:100%; height:min(900px,92vh); border-radius:12px; background:#fff; display:flex; flex-direction:column; overflow-y:auto; box-shadow:0 18px 70px #12283c55; text-align:left; }
 .mio-email-reader-header { display:flex; justify-content:space-between; align-items:flex-start; gap:20px; padding:20px 24px; border-bottom:1px solid #dde6eb; }
 .mio-email-reader-header h2 { font-size:22px; line-height:1.3; margin:8px 0 0; }
 .mio-email-reader-meta { padding:12px 24px; background:#f7f9fb; }
@@ -82,11 +82,110 @@
 .mio-email-reader-meta dd { margin:0; overflow-wrap:anywhere; }
 .mio-email-reader-tools { display:flex; gap:8px; padding:12px 24px; border-bottom:1px solid #e1e8ed; flex-wrap:wrap; }
 .mio-email-reader-categories { padding:8px 24px; }
-.mio-email-reader-content { flex:1; min-height:100px; overflow:auto; padding:8px 24px 24px; }
-.mio-email-reader-content iframe { display:block; width:100%; height:100%; min-height:350px; border:1px solid #e6ebee; border-radius:5px; background:white; }
+.mio-email-reader-content { flex:none; min-height:260px; padding:8px 24px 24px; }
+.mio-email-reader-content iframe { display:block; width:100%; height:420px; min-height:350px; border:1px solid #e6ebee; border-radius:5px; background:white; }
+.mio-email-reader-attachments { padding:12px 24px; border-bottom:1px solid #e1e8ed; display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
+.mio-email-reader-attachments ul { width:100%; margin:0; padding:0; list-style:none; }
+.mio-email-reader-attachments li { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:7px 0; overflow-wrap:anywhere; }
+.mio-email-reader-attachments p { width:100%; color:#9a2020; }
 .mio-email-plain,.mio-email-reply pre { white-space:pre-wrap; overflow-wrap:anywhere; font:15px/1.65 system-ui,sans-serif; color:#223442; }
 .mio-email-time-picker { position:fixed; inset:0; z-index:1200; background:#142c4866; display:grid; place-items:center; padding:20px; }
 .mio-email-time-picker section { width:min(540px,100%); padding:24px; border-radius:12px; background:#fff; text-align:left; }
 .mio-email-time-picker select { display:block; width:100%; margin:8px 0 18px; padding:9px; }
 @media(max-width:1000px){.mio-email-matter-layout{grid-template-columns:190px minmax(0,1fr)}.mio-email-row{flex-wrap:wrap}.mio-email-row-main{flex-basis:75%}.mio-email-row-actions{width:100%;align-items:flex-start}.mio-email-action-buttons{justify-content:flex-start}}
 @media(max-width:700px){.mio-email-matter-layout{grid-template-columns:1fr}.mio-email-matter-index{position:static;max-height:230px}.mio-email-detail{padding:8px}.mio-email-reader-header,.mio-email-reader-meta,.mio-email-reader-tools{padding:12px}.mio-email-reader-content{padding:8px}.mio-email-reader-header h2{font-size:18px}}
+
+.mio-email-folder-browser{display:grid;grid-template-columns:260px minmax(0,1fr);gap:20px;align-items:start;margin-top:16px}
+.mio-email-folder-sidebar{position:sticky;top:80px;padding:14px;border:1px solid #d2dfdc;border-radius:9px;background:#f7faf9;max-height:78vh;overflow:auto}
+.mio-email-folder-sidebar select{width:100%;padding:9px;margin:8px 0 16px;font:inherit}
+.mio-email-folder-nav-row{display:flex;gap:4px;align-items:center;margin:3px 0}
+.mio-email-folder-nav-row>button:last-child{flex:1;display:flex;justify-content:space-between;gap:8px;text-align:left;min-width:0;overflow-wrap:anywhere}
+.mio-email-folder-nav-row button[aria-current=page]{background:#17675e;color:white;border-color:#17675e}
+.mio-email-folder-spacer{width:25px;flex-shrink:0}
+.mio-email-folder-content{min-width:0}.mio-email-folder-content>header{display:flex;justify-content:space-between;gap:12px;align-items:center}.mio-email-folder-content h3{margin:0}.mio-email-folder-content header p{font-size:12px;color:#62737c}
+.mio-email-read-review{padding:12px;background:#f1f7fb;border:1px solid #d3e2eb;border-radius:8px;margin:8px 0 16px}.mio-email-read-review p{margin:8px 0 0}
+@media(max-width:800px){.mio-email-folder-browser{grid-template-columns:1fr}.mio-email-folder-sidebar{position:static;max-height:280px}}
+
+/* Aligned source columns across every email list. */
+.mio-email-row{display:grid;grid-template-columns:20px minmax(220px,1fr) 180px 140px;grid-template-areas:"select main account folder" ". actions actions actions";gap:12px}
+.mio-email-row-select{grid-area:select}.mio-email-row-main{grid-area:main}.mio-email-row-actions{grid-area:actions;flex-direction:row;align-items:center;justify-content:flex-end;flex-wrap:wrap}
+.mio-email-account-column{grid-area:account}.mio-email-folder-column{grid-area:folder}.mio-email-account-column,.mio-email-folder-column{display:flex;flex-direction:column;gap:4px;text-align:left;font-size:12px;overflow-wrap:anywhere;align-self:start}
+.mio-email-account-column small,.mio-email-folder-column small{text-transform:uppercase;letter-spacing:.04em;color:#637780;font-size:10px;font-weight:700}
+.mio-email-account-column strong{color:#17675e}.mio-email-match{color:#41667e}.mio-email-read-destination{padding:16px;background:#fff7df;border:1px solid #dbc377;border-radius:8px;margin:12px 0}.mio-email-read-destination h3{margin:0 0 8px}.mio-email-read-destination select{max-width:100%;min-width:240px;padding:8px;margin-right:10px}
+.mio-email-reply textarea{width:100%;box-sizing:border-box;min-height:180px;padding:14px;border:1px solid #b9cbd6;border-radius:6px;font:15px/1.6 system-ui;resize:vertical}
+@media(min-width:1450px){.mio-email-row{grid-template-columns:20px minmax(260px,1fr) 190px 140px 280px;grid-template-areas:"select main account folder actions"}.mio-email-row-actions{flex-direction:column;align-items:flex-end}}
+@media(max-width:850px){.mio-email-row{grid-template-columns:20px minmax(0,1fr) minmax(0,1fr);grid-template-areas:"select main main" ". account folder" ". actions actions"}.mio-email-row-main{min-width:0}.mio-email-row-actions{width:auto;align-items:flex-start;justify-content:flex-start}}
+
+/* Floating indexes stay accessible as the main page scrolls. */
+.mio-email-matter-layout,.mio-email-system-layout { display:block; padding-bottom:120px; }
+.mio-email-floating-contents { position:fixed; z-index:900; bottom:72px; right:28px; width:245px; max-width:calc(100vw - 24px); filter:drop-shadow(0 5px 16px #1233); }
+.mio-email-floating-contents .mio-email-matter-index { position:static; max-height:55vh; background:#fff; padding:10px; overflow:auto; border:1px solid #98b9b2; }
+.mio-email-matter-index header { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+.mio-email-matter-index header h3 { font-size:14px; margin:0; }
+.mio-email-matter-index header button { padding:2px 9px; }
+.mio-email-floating-contents.collapsed { width:auto; min-width:140px; }
+.mio-email-system-section { scroll-margin-top:80px; margin:18px 0 40px; }
+.mio-email-system-section>h3 { text-align:left; border-bottom:2px solid #17675e; padding:12px 0; }
+.mio-compose-backdrop { position:fixed; inset:0; z-index:10020; background:#10212b88; display:flex; align-items:center; justify-content:center; padding:20px; }
+.mio-compose { width:min(1120px,100%); height:calc(100dvh - 40px); max-height:900px; min-height:0; display:flex; flex-direction:column; background:white; border-radius:10px; overflow:hidden; text-align:left; color:#20323d; box-shadow:0 12px 50px #0004; font-size:14px; }
+.mio-compose button { cursor:pointer; border:1px solid #b7c4cd; border-radius:5px; background:white; color:#20323d; padding:8px 12px; }
+.mio-compose button:disabled { cursor:default; opacity:.5; }
+.mio-compose-header { padding:16px 20px; display:flex; align-items:center; justify-content:space-between; background:#f2f6fa; border-bottom:1px solid #dae1e7; flex-shrink:0; }
+.mio-compose-header h2 { margin:0 0 6px; font-size:20px; }
+.mio-compose-scroll { padding:16px 22px; overflow:auto; flex:1; min-height:0; overscroll-behavior:contain; }
+.mio-compose-field { display:flex; align-items:center; gap:12px; border-bottom:1px solid #dce2e7; padding:5px 0; }
+.mio-compose-field>span { width:58px; flex-shrink:0; color:#4e6577; }
+.mio-compose-field input { border:0; min-width:0; flex:1; padding:10px 6px; font:inherit; color:inherit; background:transparent; }
+.mio-compose-format { display:flex; flex-wrap:wrap; gap:5px; margin:12px 0; background:#f4f6f8; padding:8px; border-radius:6px; }
+.mio-compose-format button { padding:5px 9px; font-size:12px; }
+.mio-compose-editor { min-height:235px; padding:16px; border:1px solid #bdcbd7; border-radius:5px; line-height:1.55; overflow-wrap:anywhere; outline-color:#17675e; }
+.mio-compose-editor:empty:before { content:'Write your reply…'; color:#76828e; }
+.mio-compose-file { padding:8px; margin:5px 0; background:#f3f7fa; border:1px solid #d9e2e8; border-radius:5px; }
+.mio-compose-file button { margin-left:12px; padding:4px 8px; }
+.mio-compose-quote { margin:20px 0; }
+.mio-compose-quote iframe { width:100%; min-height:250px; border:1px solid #dce2e7; }
+.mio-compose-footer { display:flex; align-items:center; flex-wrap:wrap; gap:9px; padding:14px 20px; border-top:1px solid #dce2e7; background:#f5f8fb; flex-shrink:0; }
+.mio-compose-footer .mio-compose-send { background:#17675e; color:white; border-color:#17675e; padding-left:26px; padding-right:26px; }
+.mio-compose-footer>span { font-size:12px; margin-left:auto; }
+@media(max-width:700px) { .mio-compose-backdrop{padding:4px}.mio-compose{height:calc(100dvh - 8px);border-radius:5px}.mio-compose-header,.mio-compose-scroll,.mio-compose-footer{padding:10px}.mio-compose-footer>span{width:100%;margin:0;overflow-wrap:anywhere}.mio-email-floating-contents{right:12px;bottom:70px;width:210px}.mio-email-floating-contents .mio-email-matter-index{max-height:38vh} }
+
+.mio-email-billing-backdrop { position:fixed; inset:0; z-index:10030; background:#10212b88; display:flex; align-items:center; justify-content:center; padding:18px; }
+.mio-email-billing-review { width:min(1550px,100%); max-height:calc(100dvh - 36px); display:flex; flex-direction:column; min-height:0; background:#fff; border-radius:10px; color:#20323d; box-shadow:0 12px 50px #0004; text-align:left; }
+.mio-email-billing-review>header,.mio-email-billing-review>footer { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:16px; background:#f3f7fa; flex-shrink:0; flex-wrap:wrap; }
+.mio-email-billing-review h2 { margin:0; font-size:21px; }.mio-email-billing-review header p { margin:5px 0 0; font-size:13px; }
+.mio-email-billing-scroll { overflow:auto; padding:12px; min-height:0; }.mio-email-billing-review table { width:100%; min-width:1350px; border-collapse:collapse; font-size:13px; }
+.mio-email-billing-review th,.mio-email-billing-review td { padding:9px; border-bottom:1px solid #dae4e9; vertical-align:top; text-align:left; }.mio-email-billing-review th { background:#edf4f5; }
+.mio-email-billing-review td small { display:block; max-width:210px; overflow-wrap:anywhere; color:#536978; margin-top:5px; }.mio-email-billing-review td strong { display:block; max-width:210px; }
+.mio-email-billing-review select { width:230px; }.mio-email-billing-review input[type=number] { width:75px; }.mio-email-billing-review textarea { width:230px; min-height:75px; }.mio-email-billing-review input,.mio-email-billing-review select,.mio-email-billing-review textarea { padding:6px; border:1px solid #bdcbd7; border-radius:4px; font:inherit; }
+.mio-email-billing-review button { padding:7px 11px; border:1px solid #9ab5b1; border-radius:5px; background:#fff; color:#17675e; cursor:pointer; }.mio-email-billing-review td button { display:block; margin-bottom:7px; white-space:nowrap; }.mio-email-billing-review footer button:first-of-type { background:#17675e; color:#fff; }.mio-email-billing-review button:disabled { opacity:.5; cursor:default; }.mio-email-billing-review [role=alert] { color:#a32d33; max-width:190px; }
+@media(max-width:700px) { .mio-email-billing-backdrop{padding:4px}.mio-email-billing-review{max-height:calc(100dvh - 8px)}.mio-email-billing-review>header,.mio-email-billing-review>footer{padding:10px} }
+
+.mio-email-response-stamp { display:inline-block; align-self:flex-start; background:#d4f5dc; color:#145d2c; border:2px solid #25974d; border-radius:5px; padding:6px 10px; margin:6px 0; font-weight:800; font-size:13px; box-shadow:0 1px 2px #174e2420; }
+.mio-email-new-from { font-size:12px; display:flex; flex-direction:column; gap:3px; }.mio-email-new-from select{max-width:270px;padding:6px;border:1px solid #b9c8d0;border-radius:5px}
+.mio-compose-instructions { background:#eef6fb;border:1px solid #c6dce9;border-radius:7px;padding:12px;margin-bottom:14px; }.mio-compose-instructions summary{font-weight:700;cursor:pointer}.mio-compose-instructions p{font-size:13px}.mio-compose-instructions textarea{width:100%;box-sizing:border-box;min-height:95px;font:inherit;padding:10px;border:1px solid #b9cbd7;border-radius:5px}.mio-compose-instructions button{margin:8px 7px 0 0}
+
+.mio-email-post-reply { position:fixed; inset:0; z-index:10040; display:flex; align-items:center; justify-content:center; padding:16px; background:#10212b88; }
+.mio-email-post-reply>section { background:#fff; color:#20323d; padding:24px; border-radius:10px; width:min(620px,100%); max-height:calc(100dvh - 32px); overflow:auto; text-align:left; box-shadow:0 12px 50px #0004; }
+.mio-email-post-reply h2 { font-size:21px; margin:0 0 14px; }.mio-email-post-reply p { overflow-wrap:anywhere; }.mio-email-post-reply button { margin:6px 9px 0 0; padding:9px 13px; border:1px solid #9cb9b2; border-radius:5px; background:#fff; color:#17675e; cursor:pointer; }.mio-email-post-reply button:disabled { opacity:.5; cursor:default; }
+
+.mio-email-settings-banner { margin:12px 0; padding:14px 16px; border:3px solid #a22d2d; border-radius:8px; background:#fff0ee; color:#861c1c; display:flex; gap:12px; flex-wrap:wrap; align-items:center; }.mio-email-settings-banner small { flex-basis:100%; }.mio-email-settings-banner button { padding:8px 12px; border:1px solid #a22d2d; background:#fff; color:#861c1c; border-radius:5px; font-weight:700; cursor:pointer; }
+.mio-email-row.mio-email-setting-flagged { border-left:6px solid #b9292f; background:#fff9f2; }.mio-email-setting-stamp { display:flex; flex-direction:column; gap:5px; align-self:stretch; margin:6px 0; border:2px solid #a4252b; border-radius:6px; padding:8px 10px; background:#b9292f; color:#fff; white-space:normal; }.mio-email-setting-stamp.possible { border-color:#ab6900; background:#fff0bd; color:#693f00; }.mio-email-setting-stamp.reviewed { background:#edf3f5; border-color:#8fa5b2; color:#425966; }.mio-email-setting-stamp strong{font-size:14px}.mio-email-setting-stamp span{font-size:13px}
+.mio-email-setting-review-button { padding:7px 10px; border:1px solid #a22d2d; border-radius:5px; background:#fff; color:#8b2529; cursor:pointer; }.mio-email-setting-detail { margin:12px 20px; border:3px solid #ad292f; border-radius:7px; background:#fff0ee; color:#861c1c; padding:14px; }.mio-email-setting-detail.possible{background:#fff5d5;border-color:#ae710a;color:#694000}.mio-email-setting-detail.reviewed{background:#edf3f5;color:#425966;border-color:#8fa5b2}.mio-email-setting-detail strong{font-size:17px}.mio-email-setting-detail small{display:block}.mio-email-setting-detail button{margin-top:10px;padding:7px 12px;cursor:pointer}.mio-email-setting-help { background:#fff8e9; border:1px solid #dfc48e; padding:10px 14px; margin:10px 0; border-radius:6px; }.mio-email-setting-help p{margin:0 0 8px}
+
+.mio-email-archive-overlay {position:fixed;inset:0;background:#0008;z-index:1400;display:grid;place-items:center;padding:20px}
+.mio-email-archive-overlay>section {background:white;color:#23343c;border-radius:12px;padding:22px;width:min(1250px,96vw);max-height:92vh;overflow:auto;box-shadow:0 10px 50px #0005}
+.mio-email-archive-overlay header {display:flex;justify-content:space-between;align-items:center;gap:20px}
+.mio-email-archive-scroll {overflow:auto;max-height:58vh}
+.mio-email-archive-scroll table {width:100%;border-collapse:collapse;text-align:left}
+.mio-email-archive-scroll td,.mio-email-archive-scroll th {padding:10px;border-bottom:1px solid #ccd8d6;vertical-align:top;min-width:90px}
+.mio-email-archive-scroll input:not([type=checkbox]),.mio-email-archive-scroll select {width:100%;min-width:200px;box-sizing:border-box}
+.mio-email-archive-scroll small {display:block;margin-top:5px}
+.mio-email-archive-scroll [role=alert] {color:#a32424;max-width:300px}
+.mio-email-archive-overlay footer {margin-top:15px}
+
+.mio-email-message-cell{grid-area:main;min-width:0}.mio-email-message-cell>.mio-email-row-main{width:100%}
+.mio-email-assignments{margin-top:10px;font-size:12px}.mio-email-assignment-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.mio-email-choice{position:relative;min-width:0}.mio-email-choice>label{display:block;font-weight:700;margin-bottom:4px}.mio-email-choice-input{display:flex;border:1px solid #aabdb7;border-radius:5px;background:white}.mio-email-choice-input input{width:100%;min-width:0;border:0!important;padding:8px!important;background:transparent}.mio-email-choice-input button{border:0!important;border-left:1px solid #aabdb7!important;border-radius:0!important;padding:4px 9px!important}.mio-email-choice ul{position:absolute;top:100%;left:0;width:max(100%,320px);max-width:min(650px,80vw);max-height:280px;overflow:auto;padding:3px;list-style:none;background:white;border:1px solid #8aaba1;border-radius:5px;box-shadow:0 7px 18px #0003;z-index:30;margin:4px 0}.mio-email-choice li button{display:block;text-align:left;width:100%;border:0!important;border-radius:3px!important;background:white;white-space:normal;padding:8px!important}.mio-email-choice li[data-active=true] button,.mio-email-choice li[aria-selected=true] button{background:#dcefe9}
+.mio-email-assignment-notes{display:flex;gap:7px;flex-wrap:wrap;align-items:center;margin-top:5px}.mio-email-assignment-notes button{font-size:11px!important;padding:3px 6px!important}.mio-email-add-person{border:1px solid #bcd1c9;background:#f1f8f5;border-radius:6px;padding:10px;display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.mio-email-add-person label{display:flex;flex-direction:column;gap:3px}.mio-email-add-person input{max-width:220px}
+.mio-email-signature-overlay{position:fixed;inset:0;background:#0008;z-index:1500;display:grid;place-items:center;padding:20px}.mio-mail-signature-settings{padding:20px;background:white;border:1px solid #b4c7c1;border-radius:10px;color:#203a32;max-width:1100px}.mio-email-signature-overlay>.mio-mail-signature-settings{width:min(1100px,95vw);max-height:91vh;overflow:auto;box-sizing:border-box}.mio-mail-signature-settings header{display:flex;align-items:center;justify-content:space-between}.mio-mail-signature-settings>label{display:flex;gap:7px;align-items:center;margin:9px 0}.mio-signature-toolbar{display:flex;gap:7px;flex-wrap:wrap;align-items:center;margin:12px 0}.mio-signature-toolbar label{display:flex;gap:4px;align-items:center}.mio-signature-toolbar input[type=number]{width:65px}.mio-signature-toolbar input[type=color]{width:35px}.mio-signature-editor{min-height:230px;border:1px solid #91aba1;padding:15px;background:white;overflow:auto;max-height:440px}.mio-signature-editor img{max-width:100%;cursor:pointer}.mio-signature-link,.mio-signature-actions{display:flex;gap:8px;margin:10px 0;flex-wrap:wrap}.mio-mail-signature-settings iframe,.mio-shared-signature-preview iframe{width:100%;height:460px;border:1px solid #bdcfc8;background:white}.mio-email-reader>.mio-email-assignments{padding:12px 18px}
+@media(max-width:950px){.mio-email-assignment-fields{grid-template-columns:1fr}.mio-email-choice ul{max-width:85vw}.mio-email-signature-overlay{padding:5px}}

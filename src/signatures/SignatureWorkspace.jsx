@@ -1,3 +1,5 @@
+import SharedSignaturePreview from '../email/SharedSignaturePreview.jsx'
+import { plainReplyHtml } from '../../lib/email/replyModel.js'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { supabase } from '../supabaseClient.js'
 import { signatureRequest } from './api.js'
@@ -127,7 +129,10 @@ export default function SignatureWorkspace({ matter, matters = [], partiesByMatt
             {item.signed_at && <small>Signed {dateLabel(item.signed_at)} · Notification {statusLabels[item.notification_state]}</small>}
           </div>
           <div className="mio-sign-actions">
-            {['signed', 'preparing_pdf'].includes(item.status) && <button type="button" disabled={working} onClick={() => work('download', item)}>Download signed PDF</button>}
+            {['signed', 'preparing_pdf'].includes(item.status)
+              ? <button type="button" disabled={working} onClick={() => work('download', item)}>Download signed PDF</button>
+              : item.status !== 'voided' && item.signers?.some(signer => signer.signed_at) &&
+                <button type="button" disabled={working} onClick={() => work('download', item)}>Download partially signed PDF</button>}
             {item.status === 'signed' && ['pending', 'failed', 'unconfirmed'].includes(item.notification_state) &&
               <button type="button" disabled={working} onClick={() => work('retry_notification', item)}>Retry notification</button>}
             {!item.signers && item.status === 'unsent' && canRetry(item) &&
@@ -154,6 +159,7 @@ function SignatureComposer({ kind, matter, matters, partiesByMatter, staffEmail,
   const [pdfReady, setPdfReady] = useState(false)
   const [subject, setSubject] = useState(DEFAULT_SIGNATURE_SUBJECT)
   const [editedMessage, setEditedMessage] = useState(null)
+  const [signatureReady,setSignatureReady] = useState(false)
   const [busy, setBusy] = useState(false)
   const [submitted, setSubmitted] = useState(false)
   const [error, setError] = useState('')
@@ -222,7 +228,7 @@ function SignatureComposer({ kind, matter, matters, partiesByMatter, staffEmail,
 
   async function send(event) {
     event.preventDefault()
-    if (busy || !subject.trim() || !message.trim()) return
+    if (busy || !signatureReady || !subject.trim() || !message.trim()) return
     setBusy(true)
     setError('')
     try {
@@ -340,13 +346,13 @@ function SignatureComposer({ kind, matter, matters, partiesByMatter, staffEmail,
             <textarea required readOnly={submitted} maxLength={6000} rows={7} value={message} onChange={event => setEditedMessage(event.target.value)} />
           </label>
           {recipients.length > 1 && <p>Each signer receives a separate email and can sign as soon as it arrives.</p>}
-          <div className="mio-sign-link-preview">{INVITATION_PROMPT}<br /><strong>Private Mio signing link for each signer</strong></div>
+          <SharedSignaturePreview accountEmail={staffEmail} bodyHtml={plainReplyHtml(message + '\n\n' + INVITATION_PROMPT + '\nPrivate Mio signing link for each signer')} onReady={setSignatureReady} />
         </>}
         <div className="mio-sign-actions mio-sign-footer">
           {step !== 'document' && <button type="button" disabled={submitted} onClick={back}>Back</button>}
           {step === 'document' && <button className="mio-sign-primary" disabled={!validRecipients || !file || !documentName.trim()}>Continue</button>}
           {step === 'fields' && <button className="mio-sign-primary" disabled={!pdfReady || !validAssignedFields(fields, recipients)}>Continue to email</button>}
-          {step === 'email' && <button className="mio-sign-primary">{busy ? 'Sending…' : 'Send'}</button>}
+          {step === 'email' && <button disabled={!signatureReady} className="mio-sign-primary">{busy ? 'Sending…' : 'Send'}</button>}
         </div>
       </fieldset>
     </form>

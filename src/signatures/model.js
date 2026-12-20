@@ -9,7 +9,7 @@ export const FIELD_TYPES = {
   name: { label: 'Full name', width: 150, height: 20 },
   email: { label: 'Email', width: 210, height: 20 },
 }
-export const DOCUMENT_CONSENT = 'I agree to use electronic records and signatures. I have reviewed this document and intend my typed name to be my signature.'
+export const DOCUMENT_CONSENT = 'I agree to use electronic records and signatures. I have reviewed this document and intend the signature I draw to be my signature.'
 export const INVITATION_PROMPT = 'Review and sign your document:'
 export const signingDate = (date = new Date()) => new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/Chicago', month: '2-digit', day: '2-digit', year: 'numeric',

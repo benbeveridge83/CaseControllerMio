@@ -4,10 +4,13 @@
 //   /api/paralegal                     -> Ask Paralegal (read-only)
 //   ?action=formspree_notification / calendar_actions / email_actions
 //   ?action=actions / status / agent / provider_status / connection_test / court
+//   ?action=texas_research / computer_use / gateway_health / sandbox_test
+//   ?action=assignments / billing_activities / activity_history / briefing
+import { answerTexasResearch } from '../lib/paralegal/texasOpinions.js'
 import { createHash } from 'node:crypto'
 import { createClient } from '@supabase/supabase-js'
 import { requireParalegalUser } from '../lib/paralegal/auth.js'
-import { askClaudeParalegal } from '../lib/paralegal/claude.js'
+import { askClaudeParalegal, requestParalegalModel } from '../lib/paralegal/claude.js'
 import { createNeedToSetController } from '../src/paralegal/need-to-set-controller.mjs'
 import { createSupabaseReviews, createMemoryReviews } from '../lib/paralegal/reviews.js'
 import { composeScheduleEmail } from '../lib/paralegal/emailCompose.js'
@@ -54,6 +57,7 @@ export default async function handler(req, res) {
   switch (action) {
     case 'formspree_notification': return formspreeNotification(req, res)
     case 'calendar_actions': return calendarActions(req, res)
+    case 'texas_research': return texasResearch(req, res)
     case 'email_actions': return emailActions(req, res)
     case 'actions': return actionsRoute(req, res)
     case 'status': return statusRoute(req, res)
@@ -116,8 +120,9 @@ async function askParalegal(req, res) {
     await requireParalegalUser(req)
     const body = req.body && typeof req.body === 'object' ? req.body : {}
     const result = await askClaudeParalegal({
-      gatewayKey: process.env.AI_GATEWAY_API_KEY || process.env.VERCEL_OIDC_TOKEN,
+      gatewayKey: process.env.AI_GATEWAY_API_KEY || (!process.env.OPENAI_API_KEY ? process.env.VERCEL_OIDC_TOKEN : undefined),
       apiKey: process.env.ANTHROPIC_API_KEY,
+      openaiKey: process.env.OPENAI_API_KEY, openaiModel: process.env.OPENAI_PARALEGAL_MODEL,
       model: process.env.ANTHROPIC_MODEL || 'claude-sonnet-5',
       message: body.message,
       history: body.history,
@@ -127,6 +132,44 @@ async function askParalegal(req, res) {
   } catch (error) {
     const status = error.statusCode || (error.code === 'INVALID_MESSAGE' || error.code === 'INVALID_SNAPSHOT' ? 400 : error.code === 'CLAUDE_NOT_CONFIGURED' ? 503 : 500)
     return res.status(status).json({ ok: false, error: error.message || 'Paralegal request failed.' })
+  }
+}
+
+async function texasResearch(req, res) {
+  res.setHeader('Cache-Control', 'no-store')
+  if (req.method !== 'POST') return res.status(405).json({ok:false,error:'Method not allowed.'})
+  try {
+    await requireParalegalUser(req)
+    const question = typeof req.body?.message === 'string' ? req.body.message.trim() : ''
+    const keywords = typeof req.body?.keywords === 'string' ? req.body.keywords.trim() : ''
+    if (!question || question.length > 5000 || keywords.length > 320) {
+      return res.status(400).json({ok:false,error:'Enter a question of up to 5,000 characters and up to 320 characters of optional search terms.'})
+    }
+    const matterId = req.body?.matterId || null
+    if (matterId !== null && (typeof matterId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(matterId))) {
+      return res.status(400).json({ok:false,error:'Select a valid matter.'})
+    }
+    const userDb = calendarUserDb(req)
+    if (matterId) {
+      const { data, error } = await userDb.from('matters').select('id').eq('id', matterId).maybeSingle()
+      if (error || !data) return res.status(400).json({ok:false,error:'The selected matter is unavailable.'})
+    }
+    const draft = req.body?.draft === true
+    const db = { rpc:(_name, args) => userDb.rpc('mio_search_firm_texas_opinions', args) }
+    const result = await answerTexasResearch({
+      question, keywords, db, draft,
+      modelRequest:options => requestParalegalModel({
+        ...options, gatewayKey:process.env.AI_GATEWAY_API_KEY || (!process.env.OPENAI_API_KEY ? process.env.VERCEL_OIDC_TOKEN : undefined),
+        apiKey:process.env.ANTHROPIC_API_KEY, openaiKey:process.env.OPENAI_API_KEY,
+        openaiModel:process.env.OPENAI_PARALEGAL_MODEL, model:process.env.ANTHROPIC_MODEL || undefined
+      })
+    })
+    const { data: saved, error: saveError } = await userDb.from('mio_research_history')
+      .insert({matter_id:matterId, question, keywords, draft, result}).select('id, matter_id').single()
+    if (saveError) console.warn('Could not save research history', {code:saveError.code})
+    return res.status(200).json({ok:true,...result,historyId:saved?.id || null,matterId:saved?.matter_id || null})
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({ok:false,error:error.statusCode ? error.message : 'Texas opinion research could not complete the request.'})
   }
 }
 

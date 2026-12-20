@@ -1,7 +1,18 @@
+import {priorFiles,priorText} from './priorProduction.js'
 import {collectAnnotations} from '../discovery/drafts.js'
 export const analysisType=type=>({production:'rfp',interrogatories:'roggs',disclosures:'rfd',admissions:'rfa'}[type])
 export const responseTitle=type=>({production:'Responses to Requests for Production',interrogatories:'Answers to Interrogatories',disclosures:'Responses to Requests for Disclosure',admissions:'Responses to Requests for Admission'}[type]||'Discovery responses')
-export const clientResponseText=answer=>[answer?.rfp_status,answer?.client_answer].filter(value=>value?.trim()).join('\n\n')
+export function clientResponseText(answer,set){
+ let status=answer?.rfp_status
+ if(answer?.prior_file_ids?.length&&set?.files){
+  try{
+   const files=priorFiles(set,answer)
+   const direct=set.files.some(f=>f.request_id===answer.request_id&&f.status==='ready')
+   status=[direct?'Responsive documents are provided with this response.':'',priorText(files)].filter(Boolean).join('\n')
+  }catch{status='[Referenced upload unavailable — review prior documents]'}
+ }
+ return [status,answer?.client_answer].filter(value=>value?.trim()).join('\n\n')
+}
 export const readyFileIds=(set,id)=>set.files.filter(f=>f.request_id===id&&f.status==='ready').map(f=>f.id).sort()
 const text=(value,max=50000)=>{if(typeof value!=='string'||value.length>max)throw new Error('Response or objection text is missing or too long.');return value}
 export function normalizeResponseReview(value={}){
@@ -21,20 +32,30 @@ export function reviewProblems(set,request,entry){
  if(v&&JSON.stringify([...(v.file_ids||[])].sort())!==JSON.stringify(readyFileIds(set,request.id)))problems.push('client uploads changed')
  if(v){
   if(v.response_mode==='pending')problems.push('response source not chosen')
-  const response=v.response_mode==='client'?clientResponseText(answer):v.attorney_response||''
+  const response=v.response_mode==='client'?clientResponseText(answer,set):v.attorney_response||''
   if(!response.trim()&&!['objection','privilege'].some(kind=>v.drafts?.[kind]?.selected&&v.drafts[kind].text?.trim()))problems.push('no response or selected objection')
   if(/\[[^\]]+\]/.test(response))problems.push('response has unfinished placeholders')
   try{collectAnnotations([{id:request.id}],{[request.id]:v.drafts})}catch(e){problems.push(e.message)}
  }
  return problems
 }
-export function responseAssembly(set,{working=false}={}){
+export function responseSourceIsCurrent(set, request, entry){
+ const answer=set.answers.find(a=>a.request_id===request.id)
+ return entry.review.request_text===request.request_text
+  && entry.client_version===(answer?.version||0)
+  && JSON.stringify(entry.review.file_ids||[])===JSON.stringify(readyFileIds(set,request.id))
+}
+
+export function responseAssembly(set,{working=false,includeDraftResponses=false}={}){
  const pending=[],drafts={}
  const requests=set.requests.map(request=>{
   const entry=(set.reviews||[]).find(v=>v.request_id===request.id),problems=reviewProblems(set,request,entry),answer=set.answers.find(a=>a.request_id===request.id)
   if(problems.length)pending.push({number:request.request_number,problems})
   else drafts[request.id]=entry.review.drafts||{}
-  return {id:request.id,type:analysisType(set.discovery_type),number:request.request_number,request:request.request_text,response:problems.length?'[ATTORNEY REVIEW NEEDED — '+problems.join('; ')+']':entry.review.response_mode==='client'?clientResponseText(answer):entry.review.attorney_response}
+  const mode=entry?.review.response_mode
+  const chosenResponse=mode==='client'?clientResponseText(answer,set):mode==='attorney'?entry.review.attorney_response:''
+  const includeDraft=working&&includeDraftResponses&&chosenResponse?.trim()&&responseSourceIsCurrent(set,request,entry)
+  return {id:request.id,type:analysisType(set.discovery_type),number:request.request_number,request:request.request_text,response:!problems.length||includeDraft?chosenResponse:'[ATTORNEY REVIEW NEEDED — '+problems.join('; ')+']'}
  })
  if(!requests.length)throw new Error('This set has no requests to assemble.')
  if(!working&&pending.length)throw new Error('Review and save approval for request(s) '+pending.map(r=>r.number).join(', ')+'. A working draft is available with clearly marked placeholders.')

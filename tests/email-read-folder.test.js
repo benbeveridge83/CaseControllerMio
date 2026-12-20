@@ -48,3 +48,19 @@ test('time defaults never guess between multiple matters; suggested moves avoid 
   assert.equal(readSuggestion({ subject: 'Newsletter: payment failed, action required' }), '')
   assert.ok(readSuggestion({ id: 'm', categories: ['orders'] }, { 'm::orders': { resolved: true } }))
 })
+
+
+test('ambiguous Read folders return full paths and a deliberate source-mailbox choice resolves the move', async () => {
+  const accountEmail = 'service@beveridgelawfirm.com'
+  const fetchImpl = async (url, options) => {
+    const path = decodeURIComponent(new URL(url).pathname)
+    if (options.method === 'POST') { assert.equal(JSON.parse(options.body).destinationId, 'inbox-read'); assert.ok(path.includes('/users/service@beveridgelawfirm.com/messages/')); return response({ id: 'moved' }) }
+    if (path.endsWith('/mailFolders/inbox-read')) return response({ id:'inbox-read',displayName:'Read' })
+    if (path.includes('/inbox/childFolders')) return response({ value:[{id:'inbox-read',displayName:'Read'}] })
+    if (path.includes('/archive/childFolders')) return response({ value:[{id:'archive-read',displayName:'Read'}] })
+    return response({ value:[{id:'inbox',displayName:'Inbox',childFolderCount:1},{id:'archive',displayName:'Archive',childFolderCount:1}] })
+  }
+  await assert.rejects(() => findReadFolder({ accountEmail, accessToken:'t',fetchImpl }), err => err.code === 'READ_FOLDER_AMBIGUOUS' && err.folders.some(f => f.path === 'Inbox / Read') && err.folders.some(f => f.path === 'Archive / Read'))
+  const result = await moveMessageToRead({ accountEmail,accessToken:'t',messageId:'m',preferredFolderId:'inbox-read',fetchImpl })
+  assert.equal(result.destination.id,'inbox-read')
+})

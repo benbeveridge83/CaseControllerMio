@@ -18,6 +18,10 @@
       "destination": "/api/auth/callback?integration=tyler_efm_submit"
     },
     {
+      "source": "/api/tyler-stage-auth",
+      "destination": "/api/auth/callback?integration=tyler_stage_auth"
+    },
+    {
       "source": "/api/discovery-objections",
       "destination": "/api/auth/callback?integration=discovery_objections"
     },
