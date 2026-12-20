@@ -4,6 +4,7 @@ import { ReliefApplicabilityFields, ReliefFilterGroupSettings, ReliefInlineRowEd
 import React, { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import ParalegalPanel from './paralegal/ParalegalPanel.jsx'
 import ParalegalDashboard from './paralegal/ParalegalDashboard.jsx'
+import MatterParalegalActivity from './paralegal/MatterParalegalActivity.jsx'
 import { createPortal } from 'react-dom'
 import { supabase } from './supabaseClient'
 import * as XLSX from 'xlsx'
@@ -61246,6 +61247,13 @@ create index if not exists clio_financial_snapshots_clio_matter_idx
                   </button>
                   <button
                     type="button"
+                    onClick={() => setClientDashboardTab('paralegal_activity')}
+                    style={{ padding: '8px 14px', border: '1px solid #c8d0d8', borderLeft: 0, background: clientDashboardTab === 'paralegal_activity' ? '#2f6584' : 'white', color: clientDashboardTab === 'paralegal_activity' ? 'white' : '#1f2d3d', fontWeight: clientDashboardTab === 'paralegal_activity' ? 'bold' : 'normal' }}
+                  >
+                    Paralegal Activity
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setClientDashboardTab('documents')}
                     style={{ padding: '8px 14px', border: '1px solid #c8d0d8', borderLeft: 0, background: clientDashboardTab === 'documents' ? '#2f6584' : 'white', color: clientDashboardTab === 'documents' ? 'white' : '#1f2d3d', fontWeight: clientDashboardTab === 'documents' ? 'bold' : 'normal' }}
                   >
@@ -61350,6 +61358,8 @@ create index if not exists clio_financial_snapshots_clio_matter_idx
                 ))}
 
                 {clientDashboardTab === 'timeline' && renderClientTimeline(selectedTemplateMatter())}
+
+                {clientDashboardTab === 'paralegal_activity' && <MatterParalegalActivity matterId={selectedTemplateMatter().id} />}
 
                 {clientDashboardTab === 'documents' && renderDocumentRepository({ matterId: selectedTemplateMatter().id, showBulkReview: true })}
 
