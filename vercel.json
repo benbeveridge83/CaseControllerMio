@@ -82,6 +82,22 @@
       "destination": "/api/paralegal.js?action=actions"
     },
     {
+      "source": "/api/paralegal/assignments",
+      "destination": "/api/paralegal.js?action=assignments"
+    },
+    {
+      "source": "/api/paralegal/billing_activities",
+      "destination": "/api/paralegal.js?action=billing_activities"
+    },
+    {
+      "source": "/api/paralegal/activity_history",
+      "destination": "/api/paralegal.js?action=activity_history"
+    },
+    {
+      "source": "/api/paralegal/briefing",
+      "destination": "/api/paralegal.js?action=briefing"
+    },
+    {
       "source": "/api/paralegal/status",
       "destination": "/api/paralegal.js?action=status"
     },
