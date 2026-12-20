@@ -8,6 +8,10 @@ Integration branch: `feature/paralegal-integration-20261220` (pushed). Productio
 is **not** deployed, **no** confidential client data has been transmitted, and the
 production database has **not** been changed.
 
+> Preview verification note: the integration branch is deployed against the
+> isolated testing database (`gcsqcaxmcayhbtacdnmz`), with the production pilot
+> restricted to `ben@beveridgelawfirm.com` when activated.
+
 ---
 
 ## Part A — Pre-activation verification (all complete)
