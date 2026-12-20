@@ -8,29 +8,51 @@ stood up deterministically.
 
 | # | Migration | Creates / Changes | Depends on |
 |---|-----------|-------------------|------------|
-| 1 | `20261205100000_paralegal_actions_v1.sql` | `mio_paralegal_actions` (action history) + RLS | — |
-| 2 | `20261205110000_court_records_v1.sql` | court portal registry / retrievals / parties | — |
-| 3 | `20261205120000_court_monitoring_v1.sql` | `mio_court_monitoring` | — |
-| 4 | `20261205130000_paralegal_authz_v1.sql` | `is_firm_staff()` + staff RLS hardening | 1, 2, 3 |
-| 5 | `20261205140000_court_documents_v1.sql` | `mio_court_documents` | — |
-| 6 | `20261219000000_paralegal_assignments_billing_v1.sql` | `mio_paralegal_assignments`, `mio_paralegal_assignment_items`, `mio_paralegal_billing_activities` + RLS | 4 (`is_firm_staff()`) |
-| 7 | `20261219010000_paralegal_followup_billing_v1.sql` | `awaiting`, `follow_up_date`, `next_action` on assignments; `suggestion_basis` on billing | 6 |
-| — | `consolidated_paralegal_court.sql` / `verify_paralegal_court_rls.sql` | consolidated reference + RLS verification | 1–5 |
+| 1 | `20261101100000_microsoft_graph_foundation_v1.sql` | `mio_microsoft_tokens`, `mio_paralegal_reviews`, `mio_microsoft_sync_state` | — |
+| 2 | `20261115000000_email_dashboard_v1.sql` | `mio_email_tokens`, `mio_email_folder_settings`, `mio_email_resolutions`, `mio_email_categorizations` | — |
+| 3 | `20261205100000_paralegal_actions_v1.sql` | `mio_paralegal_actions` (action history) + RLS | — |
+| 4 | `20261205110000_court_records_v1.sql` | court portal registry / retrievals / parties | — |
+| 5 | `20261205120000_court_monitoring_v1.sql` | `mio_court_monitoring` | — |
+| 6 | `20261205130000_paralegal_authz_v1.sql` | `is_firm_staff()` + staff RLS hardening | 3, 4, 5 |
+| 7 | `20261205140000_court_documents_v1.sql` | `mio_court_documents` | — |
+| 8 | `20261214163550_mio_texas_opinions.sql` | `mio_texas_opinions` + `mio_search_texas_opinions()` | — |
+| 9 | `20261214182138_mio_firm_opinion_search.sql` | `mio_search_firm_texas_opinions()` (firm-gated) | 8 |
+| 10 | `20261214194027_mio_research_history.sql` | `mio_research_history` + RLS | — |
+| 11 | `20261219000000_paralegal_assignments_billing_v1.sql` | `mio_paralegal_assignments`, `mio_paralegal_assignment_items`, `mio_paralegal_billing_activities` + RLS | 6 (`is_firm_staff()`) |
+| 12 | `20261219010000_paralegal_followup_billing_v1.sql` | `awaiting`, `follow_up_date`, `next_action` on assignments; `suggestion_basis` on billing | 11 |
+| 13 | `20261220000000_paralegal_pilot_state_v1.sql` | `mio_paralegal_pilot_state` (DB-backed kill switch) | — |
 
-**Key dependency:** migrations 6 and 7 reference `public.is_firm_staff()`, which is
-created in migration 4 (`20261205130000_paralegal_authz_v1.sql`). Applying 6/7 before
-4 fails with `function public.is_firm_staff() does not exist`.
+**Key dependency:** migrations 11 and 12 reference `public.is_firm_staff()`, which is
+created in migration 6 (`20261205130000_paralegal_authz_v1.sql`). Applying 11/12 before
+6 fails with `function public.is_firm_staff() does not exist`.
+
+**Idempotency note:** migrations 8, 9, and 10 (Texas Research) use bare
+`create table` / `create function` / `create index` / `create policy` (no
+`if not exists` / `or replace`). They apply cleanly through the Supabase
+migration runner (each runs exactly once), but will **fail on manual re-apply**
+if the objects already exist. All other Paralegal migrations are idempotent.
+
+**External dependency (not a versioned migration):** billing posting writes to the
+existing Mio table `mio_billing_entries`. That table is created outside the
+`supabase/migrations/` set — either it already exists in production (weekly billing /
+appointed billing) or it is created by the "Case Controller Mio relational tables
+phase 2" SQL from the Mio settings downloader (`src/App.jsx` →
+`downloadMioRelationalPhase2Sql`). Verify `public.mio_billing_entries` exists in
+production before enabling posting, or approved billing entries will fail to post.
 
 ## Environment variables
 
 | Variable | Required | Notes |
 |----------|----------|-------|
 | `SUPABASE_URL` / `VITE_SUPABASE_URL` | Production | Auth + billing + work tracking |
-| `SUPABASE_SERVICE_ROLE_KEY` | Production | Server-side writes (assignments, billing, reviews, court records). **Not set in Preview** — preview falls back to in-memory synthetic stores |
+| `SUPABASE_SERVICE_ROLE_KEY` | Production | Server-side writes (assignments, billing, reviews, court records, kill-switch read). **Not set in Preview** — preview falls back to in-memory synthetic stores |
 | `SUPABASE_ANON_KEY` / `VITE_SUPABASE_ANON_KEY` | All | User-auth RLS reads |
-| `AI_GATEWAY_API_KEY` | Preview | AI Gateway auth (falls back to `VERCEL_OIDC_TOKEN`) |
-| `AI_ZERO_DATA_RETENTION` | Preview | Enforces zero-retention provider allowlist (`anthropic`) |
+| `AI_GATEWAY_API_KEY` | Production | AI Gateway auth (gateway-only ZDR; no direct-provider fallback) |
+| `AI_ZERO_DATA_RETENTION` | Production | Enforces zero-retention provider allowlist (`anthropic`) + gateway-only routing |
 | `PARALEGAL_DATA_MODE` | Preview | `synthetic` (default) or `live` |
+| `PARALEGAL_PRODUCTION_ENABLED` | Production | `"true"` enables the production pilot (kill switch) |
+| `PARALEGAL_PILOT_ATTORNEYS` | Production | **Mandatory** comma-separated attorney allowlist (fails closed when empty) |
+| `PARALEGAL_PRODUCTION_SUPABASE_URL` | Production | Exact production Supabase URL the pilot may run against (fails closed when empty) |
 | `SANDBOX_ENABLED` / `SANDBOX_BUDGET_MS` / `SANDBOX_SNAPSHOT_ID` | Preview | Computer Use sandbox |
 | `PARALEGAL_MODEL` | Optional | Overrides `anthropic/claude-sonnet-5.5` |
 
