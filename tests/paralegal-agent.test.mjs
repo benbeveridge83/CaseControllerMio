@@ -161,22 +161,38 @@ test('describeConfig returns a secret-free summary', () => {
   assert.ok(!JSON.stringify(desc).includes('SECRET'))
 })
 
-test('resolveAuth resolves OIDC at runtime and distinguishes failure modes', async () => {
-  const cfg = { gatewayApiKey: '', directKey: '', oidcEnabled: true }
-  const ok = await resolveAuth(cfg, { env: { OIDC_TOKEN_URL: 'https://oidc.local' }, fetchImpl: async () => ({ ok: true, text: async () => 'jwt-token' }) })
-  assert.equal(ok.mode, 'oidc')
-  assert.equal(ok.token, 'jwt-token')
-
-  const failed = await resolveAuth(cfg, { env: { OIDC_TOKEN_URL: 'https://oidc.local' }, fetchImpl: async () => ({ ok: false, status: 500 }) })
-  assert.equal(failed.mode, 'oidc')
-  assert.match(failed.error, /500/)
-
-  const key = await resolveAuth({ gatewayApiKey: 'k', oidcEnabled: true, directKey: '' })
+test('resolveAuth resolves gateway, OIDC, direct, and none modes', async () => {
+  const key = await resolveAuth({ gatewayApiKey: 'k', directKey: '' })
   assert.equal(key.mode, 'gateway_api_key')
+  assert.equal(key.token, 'k')
 
-  const none = await resolveAuth({ gatewayApiKey: '', oidcEnabled: false, directKey: '' })
+  // Direct fallback is allowed only without zero-data-retention.
+  const direct = await resolveAuth({ gatewayApiKey: '', directKey: 'dk', zeroRetention: false })
+  assert.equal(direct.mode, 'direct')
+  assert.equal(direct.token, 'dk')
+
+  // Direct fallback is blocked when zero-data-retention is required.
+  const blocked = await resolveAuth({ gatewayApiKey: '', directKey: 'dk', zeroRetention: true })
+  assert.equal(blocked.mode, 'none')
+  assert.match(blocked.error, /forbidden/)
+
+  const none = await resolveAuth({ gatewayApiKey: '', directKey: '' })
   assert.equal(none.mode, 'none')
   assert.match(none.error, /not configured/)
+
+  // OIDC: the token is delivered in the x-vercel-oidc-token request header with a
+  // VERCEL_OIDC_TOKEN env fallback (via @vercel/oidc), not OIDC_TOKEN_URL. A valid
+  // env token resolves to oidc mode.
+  const prev = process.env.VERCEL_OIDC_TOKEN
+  process.env.VERCEL_OIDC_TOKEN = 'eyJhbGciOiJub25lIn0.eyJleHAiOjk5OTk5OTk5OTl9.c2ln'
+  try {
+    const oidc = await resolveAuth({ gatewayApiKey: '', directKey: '' })
+    assert.equal(oidc.mode, 'oidc')
+    assert.equal(oidc.token, process.env.VERCEL_OIDC_TOKEN)
+  } finally {
+    if (prev === undefined) delete process.env.VERCEL_OIDC_TOKEN
+    else process.env.VERCEL_OIDC_TOKEN = prev
+  }
 })
 
 test('synthetic mode blocks real-record tools at the execution layer', async () => {
