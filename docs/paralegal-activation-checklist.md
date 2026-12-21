@@ -33,17 +33,25 @@ production database has **not** been changed.
 
 ## Part B — Activate (in order, after authorization)
 
-1. **Apply migrations** (in dependency order — see `docs/paralegal-migrations-checklist.md`):
-   the 13 paralegal migrations plus verify `public.mio_billing_entries` already exists.
-   Migrations 8/9/10 (Texas Research) are not idempotent; apply once through the
-   Supabase migration runner.
+1. **Apply the 8 remaining migrations** (in this dependency order). These are the
+   only Paralegal migrations **not** already in production — the MS Graph foundation,
+   email dashboard, and Texas Research tables already exist in production via the
+   `main` migrations, and `mio_billing_entries` already exists (weekly billing):
+   1. `20261205100000_paralegal_actions_v1` (→ `mio_paralegal_actions`)
+   2. `20261205110000_court_records_v1` (→ court registry/retrievals/parties)
+   3. `20261205120000_court_monitoring_v1` (→ `mio_court_monitoring`)
+   4. `20261205130000_paralegal_authz_v1` (→ `is_firm_staff()`, depends on 1–3)
+   5. `20261205140000_court_documents_v1` (→ `mio_court_documents`)
+   6. `20261219000000_paralegal_assignments_billing_v1` (→ assignments + billing, depends on 4)
+   7. `20261219010000_paralegal_followup_billing_v1` (→ follow-up columns, depends on 6)
+   8. `20261220000000_paralegal_pilot_state_v1` (→ `mio_paralegal_pilot_state` kill switch)
 
 2. **Set production environment variables** (Vercel → Project Settings → Environment Variables → **Production**):
    - `PARALEGAL_PRODUCTION_ENABLED=true` (kill switch — the master on/off)
-   - `PARALEGAL_PILOT_ATTORNEYS=<comma-separated attorney emails>` (mandatory, non-empty)
-   - `PARALEGAL_PRODUCTION_SUPABASE_URL=https://<production-project-ref>.supabase.co` (exact)
+   - `PARALEGAL_PILOT_ATTORNEYS=ben@beveridgelawfirm.com` (mandatory, restricted to the single pilot attorney)
+   - `PARALEGAL_PRODUCTION_SUPABASE_URL=https://vnnkxqpyndidnjbrbywz.supabase.co` (exact)
    - `AI_ZERO_DATA_RETENTION=true`
-   - `AI_GATEWAY_API_KEY=<gateway key>` (or rely on Vercel OIDC — do **not** set a direct `ANTHROPIC_API_KEY` fallback)
+   - `AI_GATEWAY_API_KEY=<gateway key>` (or enable Vercel OIDC — do **not** set a direct `ANTHROPIC_API_KEY` fallback)
    - `PARALEGAL_DATA_MODE=live` (only after confidentiality is confirmed)
    - `SUPABASE_SERVICE_ROLE_KEY=<production service role>` (for the kill-switch read + server writes)
 
