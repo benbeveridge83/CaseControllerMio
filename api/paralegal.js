@@ -403,8 +403,17 @@ async function agentRoute(req, res) {
       : (isSafeTestingMode() ? syntheticNeedToSetSnapshot() : [])
     const taskList = mapSnapshotToTasks(snapshotRows)
     const matterIds = [...new Set(taskList.map((t) => t.matterId).filter(Boolean))]
-    assignment = await tracker.createAssignment({ userId: user.id, instruction, matterIds })
-    for (const matterId of matterIds) await tracker.createItem({ userId: user.id, assignmentId: assignment.id, matterId, description: `${instruction} — matter ${matterId}` })
+    const matterByName = new Map(taskList.map((t) => [t.matterId, t.matterName || t.matterId]))
+
+    // A paused run resumes here: the browser already executed the client-side
+    // navigation tools and is reporting back. Reuse the original assignment.
+    const resume = body.resume && typeof body.resume === 'object' ? body.resume : null
+    let assignmentId = resume?.assignmentId || null
+    if (!resume) {
+      assignment = await tracker.createAssignment({ userId: user.id, instruction, matterIds })
+      assignmentId = assignment.id
+      for (const matterId of matterIds) await tracker.createItem({ userId: user.id, assignmentId, matterId, description: `${instruction} — matter ${matterId}` })
+    }
 
     const startedAt = Date.now()
     const ctx = buildAgentContext({ user, req, body })
@@ -416,7 +425,14 @@ async function agentRoute(req, res) {
         registry: defaultToolRegistry,
         ctx,
         config: { env: process.env, model: body.model || '' },
+        resume,
+        clientToolResults: Array.isArray(body.clientToolResults) ? body.clientToolResults : [],
       })
+      if (result.paused) {
+        // Hand the pending navigation actions to the browser and pause. The client
+        // will re-POST with `resume` + `clientToolResults` to continue the run.
+        return res.status(200).json({ ok: true, mode: 'agent', ...result, assignment: assignment || { id: assignmentId }, continuation: { ...result.continuation, assignmentId } })
+      }
       // An assignment remains open while awaiting court responses, approvals, or
       // other outstanding actions; a completed AI request does not complete it.
       const followUps = Array.isArray(ctx.followUps) ? ctx.followUps : []
@@ -426,13 +442,13 @@ async function agentRoute(req, res) {
         const earliest = followUps.reduce((min, f) => (!min || (f.followUpDate && (!min.followUpDate || f.followUpDate < min.followUpDate)) ? f : min), null)
         const awaiting = followUps.map((f) => (f.matterId ? `${f.matterId}: ` : '') + (f.awaiting || '')).join('; ')
         const nextAction = [...new Set(followUps.map((f) => f.nextAction || '').filter(Boolean))].join('; ')
-        await tracker.updateAssignment(user.id, assignment.id, { status: 'awaiting', awaiting, followUpDate: earliest?.followUpDate || null, nextAction, followUps, completionSummary: result.text })
+        await tracker.updateAssignment(user.id, assignmentId, { status: 'awaiting', awaiting, followUpDate: earliest?.followUpDate || null, nextAction, followUps, completionSummary: result.text })
       } else if (matterIds.length) {
         // Stay open (awaiting confirmation) until the attorney confirms the work
         // is done; a single conversational turn is not proof of completion.
-        await tracker.updateAssignment(user.id, assignment.id, { status: 'awaiting', awaiting: 'user confirmation', nextAction: 'Confirm the substantive work is complete', followUps: [], completionSummary: result.text })
+        await tracker.updateAssignment(user.id, assignmentId, { status: 'awaiting', awaiting: 'user confirmation', nextAction: 'Confirm the substantive work is complete', followUps: [], completionSummary: result.text })
       } else {
-        await tracker.updateAssignment(user.id, assignment.id, { status: 'completed', completionSummary: result.text, completedAt: new Date().toISOString() })
+        await tracker.updateAssignment(user.id, assignmentId, { status: 'completed', completionSummary: result.text, completedAt: new Date().toISOString() })
       }
       const aiMs = Date.now() - startedAt
       // Persist a separate proposed billing activity per matter (never a single
@@ -440,13 +456,12 @@ async function agentRoute(req, res) {
       // copy of the whole result. Review/approval remains attorney-gated.
       if (matterIds.length) {
         const perMatter = Math.max(1, Math.round(aiMs / matterIds.length))
-        const matterByName = new Map(taskList.map((t) => [t.matterId, t.matterName || t.matterId]))
         const base = String(result.text || instruction).trim() || 'Paralegal work completed'
         for (const matterId of matterIds) {
           const matterName = matterByName.get(matterId) || matterId
           await tracker.createBillingActivity({
             userId: user.id,
-            assignmentId: assignment.id,
+            assignmentId,
             matterId,
             description: `${matterName} — ${base}`.slice(0, 500),
             aiDurationMs: perMatter,
@@ -457,9 +472,9 @@ async function agentRoute(req, res) {
           })
         }
       }
-      return res.status(200).json({ ok: true, mode: 'agent', ...result, assignment })
+      return res.status(200).json({ ok: true, mode: 'agent', ...result, assignment: assignment || { id: assignmentId } })
     } catch (innerError) {
-      await tracker.updateAssignment(user.id, assignment.id, { status: 'error', error: innerError.message || 'Unknown error', completedAt: new Date().toISOString() })
+      await tracker.updateAssignment(user.id, assignmentId, { status: 'error', error: innerError.message || 'Unknown error', completedAt: new Date().toISOString() })
       throw innerError
     }
   } catch (error) {

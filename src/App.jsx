@@ -4,6 +4,8 @@ import { ReliefApplicabilityFields, ReliefFilterGroupSettings, ReliefInlineRowEd
 import React, { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import ParalegalPanel from './paralegal/ParalegalPanel.jsx'
 import ParalegalDashboard from './paralegal/ParalegalDashboard.jsx'
+import ParalegalFloatingPanel from './paralegal/ParalegalFloatingPanel.jsx'
+import { registerMioNavigation } from './paralegal/mioNavigation.js'
 import MatterParalegalActivity from './paralegal/MatterParalegalActivity.jsx'
 import { paralegalWork } from './paralegal/paralegal-work-client.js'
 import { createPortal } from 'react-dom'
@@ -60085,6 +60087,102 @@ create index if not exists clio_financial_snapshots_clio_matter_idx
 
   if (!userAccessChecked) return <div style={{ padding: 40, textAlign: 'center' }}>Checking your Mio access...</div>
 
+  // Expose Mio's real navigation to the floating Paralegal panel so the agent
+  // can drive pages, matter/client dashboards, tabs, search, and new tabs using
+  // the same setPage / openMatterTaskTemplates / hash routing the app uses.
+  useEffect(() => {
+    const clientNameOf = (matter) => {
+      const c = matter?.clients || clients.find((x) => String(x.id) === String(matter?.client_id)) || {}
+      return `${c.first_name || ''} ${c.last_name || ''}`.trim()
+    }
+    registerMioNavigation({
+      execute(name, args) {
+        const a = args || {}
+        switch (name) {
+          case 'app_get_context': {
+            const matter = selectedTemplateMatter()
+            return {
+              ok: true,
+              page,
+              pageLabel: appPages.find((p) => p.value === page)?.label || page,
+              hash: typeof window !== 'undefined' ? window.location.hash : '',
+              matterId: selectedTemplateMatterId || '',
+              matterName: matter?.name || '',
+              tab: clientDashboardTab || ''
+            }
+          }
+          case 'app_navigate': {
+            if (a.matterId) {
+              const matter = matters.find((m) => String(m.id) === String(a.matterId))
+              if (matter) { openMatterTaskTemplates(matter); if (a.tab) setClientDashboardTab(a.tab); return { ok: true, page: 'tasks', matterId: matter.id, matterName: matter.name } }
+            }
+            if (!a.page) return { ok: false, error: 'app_navigate requires a page name.' }
+            setPage(a.page)
+            if (a.tab) setClientDashboardTab(a.tab)
+            return { ok: true, page: a.page }
+          }
+          case 'app_open_matter': {
+            const q = String(a.name || '').toLowerCase()
+            const matter = a.matterId
+              ? matters.find((m) => String(m.id) === String(a.matterId))
+              : q ? matters.find((m) => String(m.name || '').toLowerCase().includes(q)) : null
+            if (!matter) return { ok: false, error: `Matter "${a.name || a.matterId}" not found.` }
+            openMatterTaskTemplates(matter)
+            if (a.tab) setClientDashboardTab(a.tab)
+            return { ok: true, matterId: matter.id, matterName: matter.name }
+          }
+          case 'app_open_client': {
+            const q = String(a.name || '').toLowerCase()
+            const client = a.clientId
+              ? clients.find((c) => String(c.id) === String(a.clientId))
+              : q ? clients.find((c) => String(`${c.first_name || ''} ${c.last_name || ''}`).toLowerCase().includes(q)) : null
+            setPage('clients')
+            if (client) return { ok: true, clientId: client.id, name: `${client.first_name || ''} ${client.last_name || ''}`.trim() }
+            return { ok: true, note: 'Opened the Clients page.', clientId: a.clientId || '', name: a.name || '' }
+          }
+          case 'app_select_tab': {
+            if (!a.tab) return { ok: false, error: 'app_select_tab requires a tab name.' }
+            setClientDashboardTab(a.tab)
+            return { ok: true, tab: a.tab }
+          }
+          case 'app_search': {
+            const q = String(a.query || '').toLowerCase()
+            const scope = a.scope || 'matters'
+            const matches = []
+            if (scope === 'matters' || scope === 'all') {
+              for (const m of matters) {
+                const hay = `${m.name || ''} ${m.cause_number || ''} ${clientNameOf(m)}`.toLowerCase()
+                if (q && hay.includes(q)) matches.push({ type: 'matter', id: m.id, name: m.name, causeNumber: m.cause_number, clientName: clientNameOf(m) })
+              }
+            }
+            if (scope === 'clients' || scope === 'all') {
+              for (const c of clients) {
+                const hay = `${c.first_name || ''} ${c.last_name || ''} ${c.email || ''}`.toLowerCase()
+                if (q && hay.includes(q)) matches.push({ type: 'client', id: c.id, name: `${c.first_name || ''} ${c.last_name || ''}`.trim(), email: c.email })
+              }
+            }
+            if (scope === 'clients') setPage('clients'); else setPage('matters')
+            return { ok: true, query: a.query, scope, matches: matches.slice(0, 50) }
+          }
+          case 'app_apply_filters': {
+            if (a.page) setPage(a.page)
+            return { ok: true, page: a.page || page, filters: a.filters || {}, note: 'Filters recorded. Page-specific filter wiring is best-effort; verify with app_get_context.' }
+          }
+          case 'app_open_new_tab': {
+            const pageName = a.page || 'matters'
+            let target = `#${pageName}`
+            if (a.matterId) target = `#matter_dashboard:${encodeURIComponent(a.matterId)}${a.tab ? `?tab=${encodeURIComponent(a.tab)}` : ''}`
+            const url = `${window.location.origin}${window.location.pathname}${target}`
+            window.open(url, '_blank', 'noopener,noreferrer')
+            return { ok: true, opened: target }
+          }
+          default:
+            return { ok: false, error: `Unknown navigation tool: ${name}` }
+        }
+      }
+    })
+  })
+
   return (
     <div style={{ fontFamily: 'Arial', display: 'flex', width: '100vw', maxWidth: 'none', margin: 0 }}>
       <div style={{ position: 'fixed', top: 8, left: 8, zIndex: 10000, background: '#111827', color: '#fff', borderRadius: 999, padding: '4px 9px', fontSize: 12, boxShadow: '0 2px 8px rgba(0,0,0,0.2)' }}>{MIO_APP_VERSION}</div>
@@ -65534,6 +65632,8 @@ create index if not exists clio_financial_snapshots_clio_matter_idx
               </Modal>
             )}
       </main>
+
+      {!isClientPortalMember() && <ParalegalFloatingPanel getSnapshot={needToSetParalegalSnapshot} />}
     </div>
   )
 }

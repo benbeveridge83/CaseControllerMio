@@ -1,6 +1,7 @@
 // Frontend client for the unified Paralegal agent + provider status endpoints.
 import { supabase } from '../supabaseClient.js'
 import { normalizeNeedToSetSnapshot } from './need-to-set-snapshot.js'
+import { executeNavigationTool } from './mioNavigation.js'
 
 async function token() {
   const { data } = await supabase.auth.getSession()
@@ -8,17 +9,34 @@ async function token() {
 }
 
 export const paralegalAgent = {
-  async ask({ message, history = [], snapshot = [], model = '', signal }) {
+  async ask({ message, history = [], snapshot = [], model = '', signal, onNavigate }) {
     const accessToken = await token()
-    const res = await fetch('/api/paralegal/agent', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message, history, snapshot: normalizeNeedToSetSnapshot(snapshot), model }),
-      signal,
-    })
-    const data = await res.json().catch(() => ({}))
-    if (!res.ok || !data.ok) throw Object.assign(new Error(data.error || 'Paralegal agent failed.'), { statusCode: res.status })
-    return data
+    const normalized = normalizeNeedToSetSnapshot(snapshot)
+    let payload = { message, history, snapshot: normalized, model }
+    let result = null
+    // Round-trip loop: the server may pause to let the browser execute
+    // navigation tools (app_navigate, app_open_matter, ...). We execute them
+    // here and resume the run until it produces a final answer.
+    for (let hop = 0; hop < 40; hop++) {
+      const res = await fetch('/api/paralegal/agent', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal,
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || !data.ok) throw Object.assign(new Error(data.error || 'Paralegal agent failed.'), { statusCode: res.status })
+      result = data
+      if (!Array.isArray(data.pendingClientActions) || !data.pendingClientActions.length) return data
+      const clientToolResults = []
+      for (const action of data.pendingClientActions) {
+        const navResult = await executeNavigationTool(action.name, action.input)
+        if (typeof onNavigate === 'function') onNavigate(action, navResult)
+        clientToolResults.push({ id: action.id, name: action.name, result: navResult })
+      }
+      payload = { resume: data.continuation, clientToolResults, snapshot: normalized, model }
+    }
+    throw Object.assign(new Error('Paralegal navigation took too many steps.'), { statusCode: 429 })
   },
   async providerStatus() {
     const accessToken = await token()
@@ -61,3 +79,4 @@ export const paralegalAgent = {
     return data
   },
 }
+

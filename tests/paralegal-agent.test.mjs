@@ -9,14 +9,17 @@ function jsonResponse(data, ok = true, status = 200) {
   return { ok, status, json: async () => data }
 }
 
-test('registry merges paralegal, court, and onedrive tools without duplicates', () => {
+test('registry merges paralegal, court, onedrive, and navigation tools without duplicates', () => {
   const registry = createToolRegistry()
   const names = registry.names()
-  assert.equal(names.length, 24)
+  assert.equal(names.length, 32)
   assert.ok(registry.has('need_to_set_list'))
   assert.ok(registry.has('court_docket_retrieve'))
   assert.ok(registry.has('court_parties_apply'))
   assert.ok(registry.has('onedrive_find_matter_folder'))
+  assert.ok(registry.has('app_navigate'))
+  assert.ok(registry.has('app_open_matter'))
+  assert.ok(registry.clientToolNames().has('app_navigate'))
   assert.equal(new Set(names).size, names.length)
 })
 
@@ -193,6 +196,38 @@ test('resolveAuth resolves gateway, OIDC, direct, and none modes', async () => {
     if (prev === undefined) delete process.env.VERCEL_OIDC_TOKEN
     else process.env.VERCEL_OIDC_TOKEN = prev
   }
+})
+
+test('navigation tools are client-side and rejected by the server dispatcher', async () => {
+  const { NAVIGATION_TOOL_SCHEMAS, dispatchNavigationTool } = await import('../lib/paralegal/navigationTools.js')
+  const names = NAVIGATION_TOOL_SCHEMAS.map((t) => t.function.name)
+  assert.deepEqual(names, ['app_get_context', 'app_navigate', 'app_open_matter', 'app_open_client', 'app_select_tab', 'app_search', 'app_apply_filters', 'app_open_new_tab'])
+  await assert.rejects(dispatchNavigationTool('app_navigate'), /browser/)
+})
+
+test('agent loop pauses on client-side navigation and resumes with results', async () => {
+  const registry = createToolRegistry()
+  const ctx = { listTasks: async () => ({ tasks: [] }) }
+  let responses = [
+    jsonResponse({ stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'n1', name: 'app_navigate', input: { page: 'matters' } }], usage: { input_tokens: 10, output_tokens: 5 }, model: 'anthropic/claude-sonnet-5.5' }),
+  ]
+  let i = 0
+  const config = { env: { AI_GATEWAY_API_KEY: 'k', AI_ZERO_DATA_RETENTION: 'true' } }
+  const first = await runAgentLoop({ message: 'Open matters', snapshot: [], registry, ctx, fetchImpl: async () => responses[i++], config })
+  assert.equal(first.paused, true)
+  assert.equal(first.pendingClientActions.length, 1)
+  assert.equal(first.pendingClientActions[0].name, 'app_navigate')
+  assert.ok(Array.isArray(first.continuation.messages))
+  assert.ok(Array.isArray(first.continuation.executed))
+
+  responses = [
+    jsonResponse({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'Opened Matters.' }], usage: { input_tokens: 20, output_tokens: 4 }, model: 'anthropic/claude-sonnet-5.5' }),
+  ]
+  i = 0
+  const second = await runAgentLoop({ registry, ctx, resume: first.continuation, clientToolResults: [{ id: 'n1', name: 'app_navigate', result: { ok: true, page: 'matters' } }], fetchImpl: async () => responses[i++], config })
+  assert.equal(second.paused, undefined)
+  assert.match(second.text, /Opened Matters/)
+  assert.equal(second.usage.requests, 2)
 })
 
 test('synthetic mode blocks real-record tools at the execution layer', async () => {
