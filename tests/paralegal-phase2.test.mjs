@@ -25,7 +25,7 @@ function fakeCalendarDb() {
       return {
         insert: (r) => { rows.push(...r); return { select: () => ({ single: async () => ({ data: { id: 'e1' }, error: null }) }) } },
         update: () => ({ eq: () => ({ select: () => ({ maybeSingle: async () => ({ data: { id: 'e1' }, error: null }) }) }) }),
-        select: () => ({ order: () => ({ range: async () => ({ data: rows, error: null }) }) }),
+        select: () => ({ order: () => ({ order: () => ({ range: async () => ({ data: rows, error: null }) }) }) }),
       }
     },
   }

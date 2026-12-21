@@ -24,6 +24,8 @@ import { runAgentLoop } from '../lib/paralegal/agent.js'
 import { buildAgentContext } from '../lib/paralegal/context.js'
 import { resolveConfig, assertConfidentiality, buildAnthropicRequest, describeConfig, resolveAuth } from '../lib/paralegal/providers.js'
 import { actionsRoute } from '../lib/paralegal/actionsRoute.js'
+import { sealContinuation, unsealContinuation } from '../lib/paralegal/continuation.js'
+import { CLIENT_SIDE_TOOL_NAMES } from '../lib/paralegal/navigationTools.js'
 import { courtRoute } from '../lib/court/courtRoute.js'
 import { computerUseRoute } from '../lib/court/computerUseRoute.js'
 import { gatewayHealthRoute } from '../lib/paralegal/gatewayHealthRoute.js'
@@ -262,7 +264,11 @@ async function updateCalendarEvent(req, res) {
 
 async function listCalendarEvents(req, res) {
   const db = calendarUserDb(req)
-  const { data, error } = await db.from('calendar_events').select('id, title, start_date, end_date, start_time, end_time, is_active, matter_id').order('start_date', { ascending: true }).range(0, 4999)
+  const { data, error } = await db
+    .from('calendar_events')
+    .select('*, matters(id, name, cause_number), team_members(first_name, last_name)')
+    .order('start_date', { ascending: true })
+    .range(0, 4999)
   if (error) return res.status(400).json({ ok: false, error: error.message })
   return res.status(200).json({ ok: true, events: data || [] })
 }
@@ -406,9 +412,15 @@ async function agentRoute(req, res) {
     const matterByName = new Map(taskList.map((t) => [t.matterId, t.matterName || t.matterId]))
 
     // A paused run resumes here: the browser already executed the client-side
-    // navigation tools and is reporting back. Reuse the original assignment.
-    const resume = body.resume && typeof body.resume === 'object' ? body.resume : null
-    let assignmentId = resume?.assignmentId || null
+    // navigation tools and is reporting back. The continuation is a sealed,
+    // server-validated token bound to this user (never raw loop state).
+    let resume = null
+    let assignmentId = null
+    if (typeof body.continuationToken === 'string' && body.continuationToken) {
+      const cont = unsealContinuation(body.continuationToken, { userId: user.id })
+      resume = cont.state || {}
+      assignmentId = cont.assignmentId || null
+    }
     if (!resume) {
       assignment = await tracker.createAssignment({ userId: user.id, instruction, matterIds })
       assignmentId = assignment.id
@@ -429,9 +441,10 @@ async function agentRoute(req, res) {
         clientToolResults: Array.isArray(body.clientToolResults) ? body.clientToolResults : [],
       })
       if (result.paused) {
-        // Hand the pending navigation actions to the browser and pause. The client
-        // will re-POST with `resume` + `clientToolResults` to continue the run.
-        return res.status(200).json({ ok: true, mode: 'agent', ...result, assignment: assignment || { id: assignmentId }, continuation: { ...result.continuation, assignmentId } })
+        // Seal the loop state into a server-validated, user-bound token. The
+        // client only sees this opaque token, never the raw conversation state.
+        const continuationToken = sealContinuation({ assignmentId, state: result.continuation }, { userId: user.id })
+        return res.status(200).json({ ok: true, mode: 'agent', ...result, assignment: assignment || { id: assignmentId }, continuationToken })
       }
       // An assignment remains open while awaiting court responses, approvals, or
       // other outstanding actions; a completed AI request does not complete it.
@@ -451,10 +464,13 @@ async function agentRoute(req, res) {
         await tracker.updateAssignment(user.id, assignmentId, { status: 'completed', completionSummary: result.text, completedAt: new Date().toISOString() })
       }
       const aiMs = Date.now() - startedAt
-      // Persist a separate proposed billing activity per matter (never a single
-      // matter-less proposal). Each description is matter-specific, not a repeated
-      // copy of the whole result. Review/approval remains attorney-gated.
-      if (matterIds.length) {
+      // Navigation-only requests (every tool call was a client-side navigation
+      // tool) perform no substantive legal work, so they produce no billing
+      // proposal. Substantive work still yields a per-matter proposal that
+      // remains attorney-gated for review/approval.
+      const toolCalls = Array.isArray(result.steps) ? result.steps.flatMap((s) => s.toolCalls || []) : []
+      const navigationOnly = toolCalls.length > 0 && toolCalls.every((name) => CLIENT_SIDE_TOOL_NAMES.has(name))
+      if (matterIds.length && !navigationOnly) {
         const perMatter = Math.max(1, Math.round(aiMs / matterIds.length))
         const base = String(result.text || instruction).trim() || 'Paralegal work completed'
         for (const matterId of matterIds) {

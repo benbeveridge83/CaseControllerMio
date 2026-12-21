@@ -34,7 +34,7 @@ export const paralegalAgent = {
         if (typeof onNavigate === 'function') onNavigate(action, navResult)
         clientToolResults.push({ id: action.id, name: action.name, result: navResult })
       }
-      payload = { resume: data.continuation, clientToolResults, snapshot: normalized, model }
+      payload = { continuationToken: data.continuationToken, clientToolResults, snapshot: normalized, model }
     }
     throw Object.assign(new Error('Paralegal navigation took too many steps.'), { statusCode: 429 })
   },
