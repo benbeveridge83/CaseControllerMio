@@ -2026,12 +2026,15 @@ const emptyMatterExtraInfo = {
   client_attorney_type: 'Party Attorney',
   mediator_email: '',
   litigation_parties: [],
+  dismissed_litigation_party_ids: [],
   opposing_parties: [{ ...emptyPartyInfo, counsel: { ...emptyCounselInfo } }],
   prior_counsels: [{ ...emptyCounselInfo }],
   co_counsels: [{ ...emptyCounselInfo }],
   court_people: DEFAULT_COURT_PEOPLE.map((person) => ({ ...person })),
   third_parties: [{ ...emptyMatterPersonInfo }]
 }
+
+const LITIGATION_PARTY_ATTORNEY_TYPES = ['Party Attorney', 'Amicus Attorney', 'Attorney ad Litem']
 
 function cloneMatterExtraInfo(info = {}) {
   const cloneCounsel = (item = {}) => ({ ...emptyCounselInfo, ...item })
@@ -18408,7 +18411,11 @@ async function handleDiscoveryNewRequestFiles(fileList) {
     litigationFilingParties(matterId).forEach((party) => {
       if (!alreadyRepresented(party)) rows.push({ ...party, _stored_index: -1, _derived: true })
     })
-    while (rows.length < minimum) rows.push({ ...ensureLitigationPartyShape({ id: `lit-party-${matterId}-${rows.length + 1}` }, matterId, rows.length), _stored_index: -1, _derived: true })
+    // Drop parties dismissed from this matter's grid (persisted dismissal). The underlying
+    // client/party/filing records remain intact; only the grid card is cleared.
+    const dismissedIds = new Set((Array.isArray(matterExtraFor(matterId).dismissed_litigation_party_ids) ? matterExtraFor(matterId).dismissed_litigation_party_ids : []).map(String))
+    const visibleRows = rows.filter((party) => !dismissedIds.has(String(party.id || '')))
+    while (visibleRows.length < minimum) visibleRows.push({ ...ensureLitigationPartyShape({ id: `lit-party-${matterId}-${visibleRows.length + 1}` }, matterId, visibleRows.length), _stored_index: -1, _derived: true })
     // Column ordering: column one is the original Petitioner only — "Petitioner",
     // "Petitioner / Counter-Respondent", and "Petitioner / Cross-Respondent" all LEAD with
     // "petitioner" so they stay here. Respondents (including "Respondent / Counter-Petitioner"
@@ -18427,7 +18434,7 @@ async function handleDiscoveryNewRequestFiles(fileList) {
       if (party.source === 'appointment') return 3
       return 4
     }
-    const ordered = rows.map((row, position) => ({ row, position }))
+    const ordered = visibleRows.map((row, position) => ({ row, position }))
       .sort((a, b) => orderRank(a.row) - orderRank(b.row) || a.position - b.position)
       .map((item) => item.row)
     return includeBlanks ? ordered : ordered.filter((party) => party.name || party.email || party.role || party.attorney_name || party.attorney_email)
@@ -18467,6 +18474,33 @@ async function handleDiscoveryNewRequestFiles(fileList) {
     const parties = litigationStoredParties(matterId).filter((_, partyIndex) => partyIndex !== index)
     const nextExtra = syncOpposingPartiesFromLitigationParties({ ...current, litigation_parties: parties }, matterId)
     setMatterExtraInfoById((all) => ({ ...all, [matterId]: nextExtra }))
+  }
+
+  function dismissLitigationParty(matterId, party) {
+    if (!matterId || !party) return
+    const current = matterExtraFor(matterId)
+    const dismissed = Array.isArray(current.dismissed_litigation_party_ids) ? current.dismissed_litigation_party_ids : []
+    const key = String(party.id || '')
+    const nextDismissed = key && !dismissed.includes(key) ? [...dismissed, key] : dismissed
+    let nextExtra = { ...current, dismissed_litigation_party_ids: nextDismissed }
+    // If it is a saved litigation-party entry, remove it from the matter as well. The client
+    // contact, portal account, matter record, and filings are left intact.
+    if (party._stored_index != null && party._stored_index >= 0) {
+      const parties = litigationStoredParties(matterId).filter((_, idx) => idx !== party._stored_index)
+      nextExtra = syncOpposingPartiesFromLitigationParties({ ...nextExtra, litigation_parties: parties }, matterId)
+    }
+    setMatterExtraInfoById((all) => ({ ...all, [matterId]: nextExtra }))
+  }
+
+  function dismissFiler(matterId, filerId) {
+    if (!matterId || !filerId) return
+    const fid = String(filerId)
+    // Persist the dismissal by the filer's stable source identity so a refresh or rebuild from
+    // the same filing metadata does not recreate the review card.
+    setFilerCorrections((current) => ({
+      ...current,
+      [matterId]: { ...(current?.[matterId] || {}), [fid]: '__dismissed__' }
+    }))
   }
 
   function filingCountForFiler(matterId, filerId) {
@@ -20384,6 +20418,34 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
     return attorneyDirectory.find((item) => String(item.id) === String(id)) || null
   }
 
+  function litigationMatterCounselOptions(matterId) {
+    const extra = matterId ? matterExtraFor(matterId) : {}
+    const result = []
+    const seen = new Set()
+    const add = (id, name, email, firm) => {
+      const clean = String(name || '').trim()
+      if (!clean) return
+      const key = clean.toLowerCase()
+      if (seen.has(key)) return
+      seen.add(key)
+      result.push({ id: id || `counsel-${clean.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, name: clean, email: String(email || '').trim(), firm: String(firm || '').trim() })
+    }
+    // Firm's assigned attorney for this matter (from the team roster).
+    const assigned = team.find((member) => String(member.id) === String(extra.assigned_attorney_id || '')) || null
+    add(assigned?.id, [assigned?.first_name, assigned?.last_name].filter(Boolean).join(' ').trim() || assigned?.name || assigned?.user_email, assigned?.email || assigned?.user_email, assigned?.firm || 'Beveridge Law Firm, PLLC')
+    // Opposing counsel from this matter.
+    ;(extra.opposing_parties || []).forEach((party) => {
+      const counsel = party?.counsel || {}
+      add('', counsel.name, counsel.email, counsel.firm_name)
+    })
+    // Co-counsel and prior counsel from this matter.
+    ;(extra.co_counsels || []).forEach((item) => add('', item?.name, item?.email, item?.firm || item?.firm_name))
+    ;(extra.prior_counsels || []).forEach((item) => add('', item?.name, item?.email, item?.firm || item?.firm_name))
+    // Global directory (manual selection fallback).
+    ;(attorneyDirectory || []).forEach((item) => { if (item?.name) add(item.id, item.name, item.email, item.firm) })
+    return result
+  }
+
   function upsertAttorneyDirectoryRow(draft = {}) {
     const clean = {
       id: draft.id || `attorney-${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -20430,6 +20492,10 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
       { id: 'guardian-ad-litem', name: 'Guardian ad Litem' },
       { id: 'amicus-attorney', name: 'Amicus Attorney' }
     ]
+    const attorneyTypeOptions = options('attorney_type').length
+      ? options('attorney_type').filter((option) => option.name !== 'Guardian ad Litem')
+      : LITIGATION_PARTY_ATTORNEY_TYPES.map((name) => ({ id: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), name }))
+    const counselOptions = litigationMatterCounselOptions(matter.id)
     const edit = (patch) => {
       if (isFilingFiler) {
         updateFilerDraft(patch)
@@ -20461,18 +20527,19 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
       const next = representedIds.includes(id) ? representedIds.filter((value) => value !== id) : [...representedIds, id]
       edit({ represented_ids: next })
     }
-    const assignAttorney = (directoryId) => {
-      const row = directoryId ? attorneyDirectoryById(directoryId) : null
+    const assignAttorney = (optionId) => {
+      const row = optionId ? (counselOptions.find((item) => String(item.id) === String(optionId)) || null) : null
+      const directoryId = row && String(row.id).startsWith('attorney-') ? row.id : ''
       if (isDerivedOpposing) {
         updateMatterOpposingPartyAt(matter.id, party._origin_index ?? 0, { counsel: { name: row?.name || party.attorney_name || '', email: row?.email || party.attorney_email || '', firm_name: row?.firm || party.attorney_firm || '' } })
         return
       }
       if (isDerivedClient) return
       if (isFilingFiler) {
-        updateFilerDraft({ attorney_directory_id: directoryId || '', attorney_name: row?.name || party.attorney_name || '', attorney_email: row?.email || party.attorney_email || '', attorney_firm: row?.firm || party.attorney_firm || '', attorney_phone: row?.phone || party.attorney_phone || '' })
+        updateFilerDraft({ attorney_directory_id: directoryId, attorney_name: row?.name || party.attorney_name || '', attorney_email: row?.email || party.attorney_email || '', attorney_firm: row?.firm || party.attorney_firm || '', attorney_phone: row?.phone || party.attorney_phone || '' })
         return
       }
-      edit({ attorney_directory_id: directoryId || '', attorney_name: row?.name || party.attorney_name || '', attorney_email: row?.email || party.attorney_email || '', attorney_firm: row?.firm || party.attorney_firm || '', attorney_phone: row?.phone || party.attorney_phone || '' })
+      edit({ attorney_directory_id: directoryId, attorney_name: row?.name || party.attorney_name || '', attorney_email: row?.email || party.attorney_email || '', attorney_firm: row?.firm || party.attorney_firm || '', attorney_phone: row?.phone || party.attorney_phone || '' })
     }
     const addAttorneyInline = () => {
       const name = window.prompt('New attorney / counsel name')
@@ -20511,11 +20578,11 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
                   <div style={{ fontSize: 11, fontWeight: 800, color: '#64748b' }}>Party attorney</div>
                   <select aria-label="Attorney" value={draftAttorneyDir || ''} onChange={(event) => assignAttorney(event.target.value)}>
                     <option value="">Choose attorney…</option>
-                    {attorneyDirectory.filter((item) => item.name).map((item) => <option key={item.id} value={item.id}>{item.name}{item.firm ? ` — ${item.firm}` : ''}</option>)}
+                    {counselOptions.map((item) => <option key={item.id} value={item.id}>{item.name}{item.firm ? ` — ${item.firm}` : ''}</option>)}
                   </select>
                   <select aria-label="Attorney type" value={draftAttorneyType || ''} onChange={(event) => updateFilerDraft({ attorney_type: event.target.value })}>
                     <option value="">Attorney type…</option>
-                    <option value="Party Attorney">Party Attorney</option>
+                    {attorneyTypeOptions.map((option) => <option key={option.id} value={option.name}>{option.name}</option>)}
                   </select>
                   <input value={draftAttorneyName || ''} onChange={(event) => updateFilerDraft({ attorney_name: event.target.value })} placeholder="Attorney name" />
                   <input value={draftAttorneyEmail || ''} onChange={(event) => updateFilerDraft({ attorney_email: event.target.value })} placeholder="Attorney email" />
@@ -20525,6 +20592,7 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
             <div style={{ display: 'flex', gap: 6 }}>
               <button type="button" onClick={toggleExpanded}>{isExpanded ? 'Done' : 'Edit'}</button>
               <button type="button" onClick={() => addLitigationPartyFromFiler(matter.id, { ...party, ...filerDraft })}>Save as new party</button>
+              <button type="button" onClick={() => dismissFiler(matter.id, party.filer_original_id)} style={{ color: '#991b1b' }}>Dismiss</button>
             </div>
             <MioFilerCorrectionControl matterId={matter.id} filerId={party.filer_original_id} options={correctableParties} affectedCount={affectedCount} onApply={applyFilerCorrection} />
             <div style={{ fontSize: 11, color: '#64748b' }}>Original filer identity is preserved separately on the filings.</div>
@@ -20540,7 +20608,7 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
             <div style={{ display: 'grid', gap: 3, cursor: 'pointer' }} onClick={toggleExpanded} title="Expand this party">
               <div style={{ fontWeight: 800, fontSize: 13 }}>{party.name || party.role || (isAppointment ? 'Appointment' : 'Party')}</div>
               <div style={{ fontSize: 11, color: '#64748b' }}>{isAppointment ? (attorneyType || 'Appointment') : (party.role || (party.source === 'client' ? 'Client' : party.source === 'opposing' ? 'Opposing' : 'Other'))}</div>
-              {!isClientCell && !isAppointment && (party.attorney_name || party.attorney_email) && <div style={{ fontSize: 11, color: '#64748b' }}>Atty: {party.attorney_name || party.attorney_email}{attorneyType ? ` · ${attorneyType}` : ''}</div>}
+              {!isAppointment && (party.attorney_name || party.attorney_email) && <div style={{ fontSize: 11, color: '#64748b' }}>Atty: {party.attorney_name || party.attorney_email}{attorneyType ? ` · ${attorneyType}` : ''}</div>}
               {Object.entries(party.associated_pleadings || {}).map(([slotKey, filing]) => filing?.webUrl ? <a key={slotKey} href={filing.webUrl} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()} style={{ fontSize: 11 }} title={filing.name}>{({ petition: 'Petition', amended_petition: 'Amended Petition', counterpetition: 'Counterpetition', answer: 'Answer' })[slotKey] || slotKey}</a> : null)}
               <button type="button" onClick={(event) => { event.stopPropagation(); toggleExpanded() }}>Edit</button>
             </div>
@@ -20592,11 +20660,11 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
             <div style={{ fontSize: 11, fontWeight: 800, color: attorneyColor ? litigationTrackAccentColor(attorneyColor) : '#64748b' }}>Party attorney</div>
             <select aria-label="Attorney" value={party.attorney_directory_id || ''} onChange={(event) => assignAttorney(event.target.value)}>
               <option value="">Choose attorney…</option>
-              {attorneyDirectory.filter((item) => item.name).map((item) => <option key={item.id} value={item.id}>{item.name}{item.firm ? ` — ${item.firm}` : ''}</option>)}
+              {counselOptions.map((item) => <option key={item.id} value={item.id}>{item.name}{item.firm ? ` — ${item.firm}` : ''}</option>)}
             </select>
             <select aria-label="Attorney type" value={attorneyType} onChange={(event) => edit({ attorney_type: event.target.value })}>
               <option value="">Attorney type…</option>
-              <option value="Party Attorney">Party Attorney</option>
+              {attorneyTypeOptions.map((option) => <option key={option.id} value={option.name}>{option.name}</option>)}
             </select>
             <input value={party.attorney_name || ''} onChange={(event) => edit({ attorney_name: event.target.value })} placeholder="Attorney name" />
             <input value={party.attorney_email || ''} onChange={(event) => edit({ attorney_email: event.target.value })} placeholder="Attorney email" />
@@ -20605,7 +20673,7 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
               {party.attorney_directory_id && <button type="button" onClick={() => assignAttorney('')}>Unlink</button>}
             </div>
           </div>
-          {!isDerived && <button type="button" onClick={() => removeLitigationMatterParty(matter.id, editIndex)} style={{ color: '#991b1b' }}>Remove party slot</button>}
+          <button type="button" onClick={() => dismissLitigationParty(matter.id, party)} style={{ color: '#991b1b' }}>Delete party</button>
             </>
           )}
               <button type="button" onClick={toggleExpanded}>Done</button>
