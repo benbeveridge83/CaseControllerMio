@@ -12,7 +12,7 @@ function jsonResponse(data, ok = true, status = 200) {
 test('registry merges paralegal, court, and onedrive tools without duplicates', () => {
   const registry = createToolRegistry()
   const names = registry.names()
-  assert.equal(names.length, 23)
+  assert.equal(names.length, 24)
   assert.ok(registry.has('need_to_set_list'))
   assert.ok(registry.has('court_docket_retrieve'))
   assert.ok(registry.has('court_parties_apply'))
