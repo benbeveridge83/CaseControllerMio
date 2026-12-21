@@ -24,6 +24,8 @@ production database has **not** been changed.
 | Live DB/API E2E (isolated testing DB) | ✅ 9/9 |
 | Conversational E2E (isolated testing DB) | ✅ 11/11 |
 | Real-Claude acceptance (deployed Preview) | ✅ 8/8 |
+| Gateway OIDC auth (`x-vercel-oidc-token` header → `authMode=oidc`) | ✅ verified |
+| Gateway connection test (`confidentialityApproved=true`, provider `anthropic`) | ✅ verified |
 | Fail-closed kill switch (env flag + DB-backed, missing record fails closed) | ✅ |
 | Mandatory attorney allowlist (fails closed when empty) | ✅ |
 | Gateway-only zero-data-retention (direct-provider fallback blocked) | ✅ |
@@ -51,13 +53,15 @@ production database has **not** been changed.
    - `PARALEGAL_PILOT_ATTORNEYS=ben@beveridgelawfirm.com` (mandatory, restricted to the single pilot attorney)
    - `PARALEGAL_PRODUCTION_SUPABASE_URL=https://vnnkxqpyndidnjbrbywz.supabase.co` (exact)
    - `AI_ZERO_DATA_RETENTION=true`
-   - `AI_GATEWAY_API_KEY=<gateway key>` (or enable Vercel OIDC — do **not** set a direct `ANTHROPIC_API_KEY` fallback)
+   - Gateway auth: prefer **Vercel OIDC** (already verified — the token arrives in the `x-vercel-oidc-token` header), or set `AI_GATEWAY_API_KEY`. Do **not** set a direct `ANTHROPIC_API_KEY` fallback.
    - `PARALEGAL_DATA_MODE=live` (only after confidentiality is confirmed)
    - `SUPABASE_SERVICE_ROLE_KEY=<production service role>` (for the kill-switch read + server writes)
 
-3. **Deploy** the integration branch (merge to `main` and deploy, or deploy the branch directly).
+3. **Confirm the AI Gateway's Zero Data Retention / no-training is enabled** in the Vercel dashboard (Gateway settings). This is the one privacy guarantee I cannot verify via the CLI/API — the code enforces gateway-only routing + the zero-retention flag + the `anthropic` allowlist, but the gateway-side retention setting must be confirmed by you in the dashboard before any live case data is sent.
 
-4. **Post-deploy verification**:
+4. **Deploy** the integration branch (merge to `main` and deploy, or deploy the branch directly).
+
+5. **Post-deploy verification**:
    - `GET /api/paralegal/status` returns `200` with `{ ai: true, outlook: …, database: true }`.
    - `GET /api/paralegal/connection_test` returns `authMode` = `gateway_api_key`/`oidc` and `confidentialityApproved: true`.
    - `SELECT disabled FROM public.mio_paralegal_pilot_state WHERE id = true;` → `false`.
