@@ -37,4 +37,10 @@ export const recordingsClient = {
   archive: (id) => request('archive', { params: { id } }),
   suggestions: (id) => request('suggestions', { params: { id } }),
   matter: (matterId, limit) => request('matter', { params: { matterId, limit } }),
+  departmentSummary: (department) => request('department_summary', { params: { department } }),
+  departmentList: (department, params) => request('department_list', { params: { department, ...params } }),
+  myScope: () => request('my_scope'),
+  grantMembership: (userId, department) => request('grant_membership', { method: 'POST', body: { userId, department } }),
+  revokeMembership: (userId, department) => request('revoke_membership', { method: 'POST', body: { userId, department } }),
+  listMemberships: () => request('list_memberships'),
 }

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { recordingsClient } from './recordingsClient.js'
+import DepartmentAccess from './DepartmentAccess.jsx'
 import './recordings.css'
 
 export default function RecordingsSettings({ onBack }) {
@@ -70,6 +71,8 @@ export default function RecordingsSettings({ onBack }) {
         </ul>
         <div className="mio-rec-hint" style={{ marginTop: 8 }}>This screen uses mock adapters until live provider credentials are authorized. No real recordings are enabled.</div>
       </div>
+
+      <DepartmentAccess />
     </div>
   )
 }

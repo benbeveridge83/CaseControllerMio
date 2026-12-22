@@ -13,8 +13,9 @@ import { createSyncService } from '../lib/recordings/syncService.js'
 import { createArchiveService } from '../lib/recordings/archive.js'
 import { createMicrosoftTokenStore } from '../lib/paralegal/microsoft/tokenStore.js'
 import * as graph from '../lib/paralegal/microsoft/graph.js'
-import { RECORDING_SOURCES, RECORDING_STATUS } from '../lib/recordings/providers.js'
+import { RECORDING_SOURCES, RECORDING_STATUS, DEPARTMENTS } from '../lib/recordings/providers.js'
 import { SYNTHETIC_DIRECTORY, SYNTHETIC_CONTACTS } from '../lib/recordings/fixtures.js'
+import { assertDepartmentAccess, scopeFromMemberships, canAccessDepartment } from '../lib/recordings/access.js'
 
 function mockAdapters() {
   return [
@@ -33,12 +34,38 @@ function resolveDeps(deps) {
   }
 }
 
+// Throw unless the requesting user may access the given department. Unrestricted
+// users (no membership rows) pass; restricted users must hold that department.
+async function requireDepartment(deps, department) {
+  const scope = await deps.userScope()
+  if (!canAccessDepartment(scope, department)) {
+    throw Object.assign(new Error('You do not have access to this department.'), { code: 'DEPARTMENT_ACCESS_DENIED', statusCode: 403 })
+  }
+  return scope
+}
+
+// Throws unless the requesting user is unrestricted (can grant/revoke memberships).
+async function requireUnrestricted(deps) {
+  const scope = await deps.userScope()
+  if (scope !== null) {
+    throw Object.assign(new Error('Only an unrestricted firm administrator can manage department access.'), { code: 'DEPARTMENT_ADMIN_REQUIRED', statusCode: 403 })
+  }
+  return scope
+}
+
+function filterByScope(scope, rows) {
+  if (scope === null) return rows
+  return (rows || []).filter((r) => scope.includes(r.department))
+}
+
 export default async function handler(req, res) {
   const action = String(req.query?.action || '')
   if (req.method === 'OPTIONS') return res.status(204).end()
   try {
     const user = await requireParalegalUser(req)
     const deps = { ...resolveDeps(), user }
+    deps.loadMemberships = (id) => deps.store.listMembershipsFor(id)
+    deps.userScope = async () => scopeFromMemberships(await deps.loadMemberships(user.id))
     switch (action) {
       case 'status': return status(req, res, deps)
       case 'sync': return sync(req, res, deps)
@@ -52,6 +79,12 @@ export default async function handler(req, res) {
       case 'suggestions': return suggestions(req, res, deps)
       case 'capture': return capture(req, res, deps)
       case 'matter': return matter(req, res, deps)
+      case 'department_summary': return departmentSummary(req, res, deps)
+      case 'department_list': return departmentList(req, res, deps)
+      case 'my_scope': return myScope(req, res, deps)
+      case 'grant_membership': return grantMembership(req, res, deps)
+      case 'revoke_membership': return revokeMembership(req, res, deps)
+      case 'list_memberships': return listMemberships(req, res, deps)
       default: return res.status(404).json({ ok: false, error: 'Unknown Recordings action.' })
     }
   } catch (error) {
@@ -83,46 +116,61 @@ async function list(req, res, deps) {
   const statusFilter = req.query?.status || RECORDING_STATUS.PENDING
   const source = req.query?.source || null
   const rows = await deps.store.listInbox({ status: statusFilter, source, limit: Number(req.query?.limit) || 100 })
-  return res.status(200).json({ ok: true, recordings: rows })
+  const scope = await deps.userScope()
+  return res.status(200).json({ ok: true, recordings: filterByScope(scope, rows) })
 }
 
 async function get(req, res, deps) {
   const recording = await deps.store.get(req.query?.id)
   if (!recording) return res.status(404).json({ ok: false, error: 'Recording not found.' })
+  await requireDepartment(deps, recording.department)
   return res.status(200).json({ ok: true, recording })
 }
 
 async function predict(req, res, deps) {
   const recording = await deps.store.get(req.query?.id)
   if (!recording) return res.status(404).json({ ok: false, error: 'Recording not found.' })
+  await requireDepartment(deps, recording.department)
   const result = await predictMatterSemantic({ recording, directory: deps.directory, contacts: deps.contacts, complete: deps.complete })
   return res.status(200).json({ ok: true, prediction: result })
 }
 
 async function assign(req, res, deps) {
   const body = req.body || {}
+  const recording = await deps.store.get(body.id)
+  if (!recording) return res.status(404).json({ ok: false, error: 'Recording not found.' })
+  await requireDepartment(deps, recording.department)
   const result = await deps.store.assign({ id: body.id, matterId: body.matterId, participants: body.participants || [], actorUserId: deps.user?.id || null })
   return res.status(200).json({ ok: true, ...result })
 }
 
 async function dismiss(req, res, deps) {
   const body = req.body || {}
+  const recording = await deps.store.get(body.id)
+  if (!recording) return res.status(404).json({ ok: false, error: 'Recording not found.' })
+  await requireDepartment(deps, recording.department)
   const result = await deps.store.dismiss({ id: body.id, reason: body.reason || '', actorUserId: deps.user?.id || null })
   return res.status(200).json({ ok: true, ...result })
 }
 
 async function defer(req, res, deps) {
   const body = req.body || {}
+  const recording = await deps.store.get(body.id)
+  if (!recording) return res.status(404).json({ ok: false, error: 'Recording not found.' })
+  await requireDepartment(deps, recording.department)
   const result = await deps.store.defer({ id: body.id, actorUserId: deps.user?.id || null })
   return res.status(200).json({ ok: true, ...result })
 }
 
 async function matter(req, res, deps) {
   const rows = await deps.store.listByMatter(req.query?.matterId, { limit: Number(req.query?.limit) || 200 })
-  return res.status(200).json({ ok: true, recordings: rows })
+  const scope = await deps.userScope()
+  return res.status(200).json({ ok: true, recordings: filterByScope(scope, rows) })
 }
 
 async function suggestions(req, res, deps) {
+  const recording = await deps.store.get(req.query?.id)
+  if (recording) await requireDepartment(deps, recording.department)
   const rows = await deps.store.listSuggestions(req.query?.id)
   return res.status(200).json({ ok: true, suggestions: rows })
 }
@@ -142,6 +190,7 @@ async function capture(req, res, deps) {
 async function archive(req, res, deps) {
   const recording = await deps.store.get(req.query?.id)
   if (!recording) return res.status(404).json({ ok: false, error: 'Recording not found.' })
+  await requireDepartment(deps, recording.department)
   if (!recording.matterId) return res.status(409).json({ ok: false, error: 'Confirm a matter before archiving.' })
   const adapter = deps.adapters.find((a) => a.provider === recording.provider)?.adapter
   if (!adapter) return res.status(501).json({ ok: false, error: 'No adapter for this recording source.' })
@@ -168,4 +217,48 @@ async function archive(req, res, deps) {
     await deps.store.applyStatus(recording.id, 'fail', { actorUserId: deps.user?.id || null, extra: {} }).catch(() => {})
     return res.status(502).json({ ok: false, error: error.message || 'Archive failed.' })
   }
+}
+
+async function departmentSummary(req, res, deps) {
+  const department = String(req.query?.department || DEPARTMENTS.PERSONAL_INJURY)
+  await requireDepartment(deps, department)
+  const summary = await deps.store.departmentSummary(department)
+  return res.status(200).json({ ok: true, department, summary })
+}
+
+async function departmentList(req, res, deps) {
+  const department = String(req.query?.department || DEPARTMENTS.PERSONAL_INJURY)
+  await requireDepartment(deps, department)
+  const rows = await deps.store.listByDepartment(department, {
+    channel: req.query?.channel || null,
+    missed: req.query?.missed === 'true' ? true : (req.query?.missed === 'false' ? false : null),
+    status: req.query?.status || null,
+    limit: Number(req.query?.limit) || 200,
+  })
+  return res.status(200).json({ ok: true, department, recordings: rows })
+}
+
+async function myScope(req, res, deps) {
+  const scope = await deps.userScope()
+  return res.status(200).json({ ok: true, scope, unrestricted: scope === null })
+}
+
+async function grantMembership(req, res, deps) {
+  await requireUnrestricted(deps)
+  const body = req.body || {}
+  const result = await deps.store.grantMembership(body.userId, body.department, deps.user?.id || null)
+  return res.status(200).json({ ok: true, ...result })
+}
+
+async function revokeMembership(req, res, deps) {
+  await requireUnrestricted(deps)
+  const body = req.body || {}
+  const result = await deps.store.revokeMembership(body.userId, body.department)
+  return res.status(200).json({ ok: true, ...result })
+}
+
+async function listMemberships(req, res, deps) {
+  await requireUnrestricted(deps)
+  const memberships = await deps.store.listMemberships()
+  return res.status(200).json({ ok: true, memberships })
 }

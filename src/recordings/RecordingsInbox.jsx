@@ -3,6 +3,7 @@ import { supabase } from '../supabaseClient.js'
 import { recordingsClient } from './recordingsClient.js'
 import RecordingsSettings from './RecordingsSettings.jsx'
 import RecordButton from './RecordButton.jsx'
+import DepartmentDashboard from './DepartmentDashboard.jsx'
 import './recordings.css'
 
 function fmtSec(sec) {
@@ -77,6 +78,16 @@ export default function RecordingsInbox({ userId }) {
   if (view === 'settings') {
     return <RecordingsSettings onBack={() => setView('inbox')} />
   }
+  if (view === 'pi') {
+    return (
+      <div>
+        <div className="mio-rec-header" style={{ maxWidth: 1180, margin: '0 auto', padding: '12px 16px 0' }}>
+          <button className="mio-rec-btn" onClick={() => setView('inbox')}>← Back to inbox</button>
+        </div>
+        <DepartmentDashboard department="personal_injury" userId={userId} />
+      </div>
+    )
+  }
 
   return (
     <div className="mio-rec-shell">
@@ -84,6 +95,7 @@ export default function RecordingsInbox({ userId }) {
         <h2>Recordings Inbox</h2>
         <div className="mio-rec-actions">
           <button className="mio-rec-btn" onClick={sync} disabled={busy}>Sync now</button>
+          <button className="mio-rec-btn" onClick={() => setView('pi')}>Personal Injury</button>
           <button className="mio-rec-btn" onClick={() => setView('settings')}>Connections</button>
           <RecordButton userId={userId} onSaved={loadInbox} />
         </div>

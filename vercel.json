@@ -182,6 +182,30 @@
       "destination": "/api/recordings.js?action=capture"
     },
     {
+      "source": "/api/recordings/department-summary",
+      "destination": "/api/recordings.js?action=department_summary"
+    },
+    {
+      "source": "/api/recordings/department-list",
+      "destination": "/api/recordings.js?action=department_list"
+    },
+    {
+      "source": "/api/recordings/my-scope",
+      "destination": "/api/recordings.js?action=my_scope"
+    },
+    {
+      "source": "/api/recordings/grant-membership",
+      "destination": "/api/recordings.js?action=grant_membership"
+    },
+    {
+      "source": "/api/recordings/revoke-membership",
+      "destination": "/api/recordings.js?action=revoke_membership"
+    },
+    {
+      "source": "/api/recordings/list-memberships",
+      "destination": "/api/recordings.js?action=list_memberships"
+    },
+    {
       "source": "/api/recordings/matter",
       "destination": "/api/recordings.js?action=matter"
     }
