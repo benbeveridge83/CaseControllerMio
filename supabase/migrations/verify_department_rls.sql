@@ -33,6 +33,19 @@ begin
   if not exists (select 1 from pg_proc where proname='can_access_department') then
     raise exception 'can_access_department() function is missing';
   end if;
+  if not exists (select 1 from pg_proc where proname='matter_department') then
+    raise exception 'matter_department() function is missing';
+  end if;
+  if not exists (select 1 from pg_proc where proname='is_department_restricted') then
+    raise exception 'is_department_restricted() function is missing';
+  end if;
+
+  if not exists (
+    select 1 from information_schema.columns
+    where table_schema='public' and table_name='matters' and column_name='department'
+  ) then
+    raise exception 'matters.department column is missing';
+  end if;
 
   if exists (
     select 1 from information_schema.table_privileges

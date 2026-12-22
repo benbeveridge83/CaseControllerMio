@@ -23,7 +23,8 @@ export default function DepartmentDashboard({ department = 'personal_injury', us
   const sections = useMemo(() => {
     if (!summary) return []
     return [
-      { key: 'calls', label: 'Calls', rows: summary.calls },
+      { key: 'incomingCalls', label: 'Incoming calls', rows: summary.incomingCalls },
+      { key: 'outgoingCalls', label: 'Outgoing calls', rows: summary.outgoingCalls },
       { key: 'missedCalls', label: 'Missed calls', rows: summary.missedCalls },
       { key: 'voicemails', label: 'Voicemails', rows: summary.voicemails },
       { key: 'recordings', label: 'Call recordings', rows: summary.recordings },

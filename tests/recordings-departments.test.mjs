@@ -4,7 +4,7 @@ import { normalizeRecording, DEPARTMENTS, CHANNELS } from '../lib/recordings/pro
 import { createSangomaAdapter } from '../lib/recordings/sangomaAdapter.js'
 import { SANGOMA_ROUTING } from '../lib/recordings/fixtures.js'
 import { summarizeDepartment } from '../lib/recordings/store.js'
-import { scopeFromMemberships, canAccessDepartment, assertDepartmentAccess } from '../lib/recordings/access.js'
+import { scopeFromMemberships, canAccessDepartment, assertDepartmentAccess, departmentForMatterType } from '../lib/recordings/access.js'
 
 test('normalizeRecording derives department, channel, and missed', () => {
   const rec = normalizeRecording({ id: 'x', department: 'personal_injury', channel: 'voicemail', disposition: 'NO ANSWER' }, { source: 'sangoma', accountKey: 'a' })
@@ -65,4 +65,21 @@ test('assertDepartmentAccess throws 403 for a restricted user outside their depa
   const load = async () => [{ department: 'personal_injury' }]
   await assert.doesNotReject(() => assertDepartmentAccess({ user: { id: 'u1' }, department: 'personal_injury', loadMemberships: load }))
   await assert.rejects(() => assertDepartmentAccess({ user: { id: 'u1' }, department: 'family_law', loadMemberships: load }), /do not have access/)
+})
+
+test('departmentForMatterType maps matter types to departments', () => {
+  assert.equal(departmentForMatterType('Personal Injury'), 'personal_injury')
+  assert.equal(departmentForMatterType('Family Law'), 'family_law')
+  assert.equal(departmentForMatterType('Probate'), null)
+  assert.equal(departmentForMatterType(''), null)
+})
+
+test('summarizeDepartment splits incoming and outgoing calls', () => {
+  const summary = summarizeDepartment([
+    { channel: 'call', missed: false, direction: 'inbound' },
+    { channel: 'call', missed: false, direction: 'outbound' },
+    { channel: 'call', missed: false, direction: 'outbound' },
+  ])
+  assert.equal(summary.counts.incomingCalls, 1)
+  assert.equal(summary.counts.outgoingCalls, 2)
 })

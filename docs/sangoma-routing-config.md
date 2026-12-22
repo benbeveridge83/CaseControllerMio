@@ -44,6 +44,9 @@ existing Family Law line maps to `family_law`. Keep these DIDs stable.
 - `mio_department_memberships` grants a colleague access to a single department.
 - A user with no membership rows is unrestricted (firm-wide); any rows make them restricted.
 - Enforced at database (RLS), API, storage (authorized streaming URLs), and AI search levels.
+- Restricted users can only see their department's **matters** (`matters.department` /
+  `matter_department(matter_type)`) and **recordings**; firm-wide **accounting** tables
+  (`mio_billing_entries`, `mio_billing_rates`) are denied to them entirely.
 
 ## Do not
 
