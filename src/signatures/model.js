@@ -2,7 +2,7 @@ export const SIGNATURE_BUCKET = 'mio-document-signatures'
 export const MAX_PDF_BYTES = 20 * 1024 * 1024
 export const MAX_FIELDS = 100
 export const MAX_SIGNERS = 20
-export const DEFAULT_SIGNATURE_SUBJECT = 'Please sign'
+export const DEFAULT_SIGNATURE_SUBJECT = 'Please e-sign'
 export const FIELD_TYPES = {
   signature: { label: 'Signature', width: 150, height: 24 },
   date: { label: 'Date signed', width: 88, height: 20 },
