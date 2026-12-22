@@ -1,0 +1,75 @@
+import React, { useEffect, useState } from 'react'
+import { recordingsClient } from './recordingsClient.js'
+import './recordings.css'
+
+export default function RecordingsSettings({ onBack }) {
+  const [status, setStatus] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [syncResult, setSyncResult] = useState(null)
+
+  const load = async () => {
+    setBusy(true); setError('')
+    try { setStatus(await recordingsClient.status()) }
+    catch (e) { setError(e.message) } finally { setBusy(false) }
+  }
+  useEffect(() => { load() }, [])
+
+  const test = async () => {
+    setBusy(true); setError('')
+    try { setStatus(await recordingsClient.status()); setSyncResult(null) }
+    catch (e) { setError(e.message) } finally { setBusy(false) }
+  }
+  const sync = async () => {
+    setBusy(true); setError('')
+    try { const r = await recordingsClient.sync(); setSyncResult(r.summary) }
+    catch (e) { setError(e.message) } finally { setBusy(false) }
+  }
+
+  return (
+    <div className="mio-rec-shell">
+      <div className="mio-rec-header">
+        <h2>Connections — Recordings</h2>
+        <button className="mio-rec-btn" onClick={onBack}>← Back to inbox</button>
+      </div>
+      {error && <div className="mio-rec-conflict">{error}</div>}
+
+      <div className="mio-rec-meta">
+        <button className="mio-rec-btn primary" onClick={sync} disabled={busy}>Sync now</button>
+        <button className="mio-rec-btn" onClick={test} disabled={busy}>Test connection</button>
+      </div>
+
+      {syncResult && (
+        <div className="mio-rec-unknown" style={{ marginTop: 0 }}>
+          Sync: {syncResult.map((s) => `${s.provider} ${s.created} new / ${s.deduped} duplicate`).join(' · ')}
+        </div>
+      )}
+
+      <div className="mio-rec-list">
+        {(status?.providers || []).map((p) => (
+          <div key={p.provider} className="mio-rec-card">
+            <div className="mio-rec-title">{p.provider} <span className={`mio-rec-badge ${p.provider}`}>{p.provider}</span></div>
+            <div className="mio-rec-meta" style={{ marginTop: 4 }}>
+              <span>{p.connected ? 'Connected' : 'Not connected'}</span>
+              {p.account && <span>{p.account}</span>}
+              {p.error && <span style={{ color: '#b91c1c' }}>{p.error}</span>}
+            </div>
+            {p.supports && <div className="mio-rec-hint" style={{ marginTop: 4 }}>Capabilities: {Object.entries(p.supports).filter(([, v]) => v).map(([k]) => k).join(', ')}</div>}
+          </div>
+        ))}
+        {(!status || (status.providers || []).length === 0) && <div className="mio-rec-empty">Loading provider status…</div>}
+      </div>
+
+      <div className="mio-rec-card" style={{ background: '#f8fafc' }}>
+        <div className="mio-rec-title">Owner checklist (before live enablement)</div>
+        <ul className="mio-rec-hint" style={{ margin: '8px 0 0 16px', lineHeight: 1.6 }}>
+          <li>PLAUD: confirm Personal vs Team workspace; provide one non-confidential test recording; complete the supported MCP/CLI sign-in.</li>
+          <li>Sangoma PBXact: confirm edition/plan + API/CDR/Call-Recording modules; provide restricted read-only OAuth/GraphQL scopes and an authenticated audio export method.</li>
+          <li>OneDrive: verify the existing Microsoft connection is writable for a test matter folder.</li>
+          <li>AI: select the approved transcription/AI provider and confirm data-retention terms before live transcript analysis.</li>
+        </ul>
+        <div className="mio-rec-hint" style={{ marginTop: 8 }}>This screen uses mock adapters until live provider credentials are authorized. No real recordings are enabled.</div>
+      </div>
+    </div>
+  )
+}

@@ -1,0 +1,56 @@
+/* Recordings Inbox + Settings + Matter tab styles. */
+
+.mio-rec-shell { display: grid; gap: 16px; padding: 16px; max-width: 1180px; margin: 0 auto; color: #1f2d3d; }
+.mio-rec-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.mio-rec-header h2 { margin: 0; }
+.mio-rec-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.mio-rec-toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+.mio-rec-list { display: grid; gap: 12px; }
+.mio-rec-card { border: 1px solid #dbe2ea; border-radius: 10px; background: #fff; padding: 14px; }
+.mio-rec-card.is-selected { border-color: #17675e; box-shadow: 0 0 0 2px rgba(23, 103, 94, 0.12); }
+
+.mio-rec-card-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.mio-rec-title { font-weight: 800; font-size: 15px; }
+.mio-rec-meta { color: #5b6b7c; font-size: 12px; display: flex; gap: 12px; flex-wrap: wrap; }
+.mio-rec-badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #eef2f6; color: #334155; }
+.mio-rec-badge.plaud { background: #ede9fe; color: #5b21b6; }
+.mio-rec-badge.sangoma { background: #dbeafe; color: #1d4ed8; }
+.mio-rec-badge.mio { background: #d1fae5; color: #065f46; }
+
+.mio-rec-segments { max-height: 300px; overflow: auto; border: 1px solid #e2e8f0; border-radius: 8px; margin-top: 10px; }
+.mio-rec-seg { display: flex; gap: 10px; padding: 6px 10px; border-bottom: 1px solid #f1f5f9; cursor: pointer; }
+.mio-rec-seg:hover { background: #f8fafc; }
+.mio-rec-seg-time { font-variant-numeric: tabular-nums; color: #64748b; font-size: 12px; min-width: 56px; }
+.mio-rec-seg-speaker { font-weight: 700; font-size: 12px; min-width: 72px; }
+.mio-rec-seg-text { font-size: 13px; }
+
+.mio-rec-candidates { display: grid; gap: 8px; margin-top: 10px; }
+.mio-rec-cand { border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px; }
+.mio-rec-cand.tier-high { border-color: #86efac; background: #f0fdf4; }
+.mio-rec-cand.tier-medium { border-color: #fde68a; background: #fffbeb; }
+.mio-rec-cand.tier-low { border-color: #e2e8f0; background: #f8fafc; }
+.mio-rec-cand-conflict { border-color: #fca5a5; background: #fef2f2; }
+.mio-rec-reason { color: #475569; font-size: 12px; margin: 3px 0; }
+
+.mio-rec-btn { border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; color: #1f2d3d; padding: 7px 12px; font-weight: 600; cursor: pointer; }
+.mio-rec-btn:hover { background: #f1f5f9; }
+.mio-rec-btn.primary { background: #17675e; border-color: #17675e; color: #fff; }
+.mio-rec-btn.primary:hover { background: #12524b; }
+.mio-rec-btn.danger { color: #b91c1c; border-color: #fca5a5; }
+.mio-rec-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.mio-rec-empty { text-align: center; color: #64748b; padding: 40px 16px; }
+.mio-rec-hint { color: #64748b; font-size: 12px; }
+
+.mio-rec-field { display: grid; gap: 4px; margin: 8px 0; }
+.mio-rec-field label { font-size: 12px; font-weight: 700; color: #334155; }
+.mio-rec-field input, .mio-rec-field select { padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; }
+
+.mio-rec-unknown { background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 10px; color: #92400e; font-size: 13px; }
+.mio-rec-conflict { background: #fef2f2; border: 1px solid #fca5a5; border-radius: 8px; padding: 10px; color: #991b1b; font-size: 13px; }
+
+.mio-rec-record-indicator { display: inline-flex; align-items: center; gap: 6px; color: #dc2626; font-weight: 700; }
+.mio-rec-record-dot { width: 10px; height: 10px; border-radius: 999px; background: #dc2626; animation: mioRecBlink 1s infinite; }
+@keyframes mioRecBlink { 50% { opacity: 0.25; } }

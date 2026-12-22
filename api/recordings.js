@@ -50,6 +50,7 @@ export default async function handler(req, res) {
       case 'defer': return defer(req, res, deps)
       case 'archive': return archive(req, res, deps)
       case 'suggestions': return suggestions(req, res, deps)
+      case 'capture': return capture(req, res, deps)
       case 'matter': return matter(req, res, deps)
       default: return res.status(404).json({ ok: false, error: 'Unknown Recordings action.' })
     }
@@ -124,6 +125,18 @@ async function matter(req, res, deps) {
 async function suggestions(req, res, deps) {
   const rows = await deps.store.listSuggestions(req.query?.id)
   return res.status(200).json({ ok: true, suggestions: rows })
+}
+
+async function capture(req, res, deps) {
+  const body = req.body || {}
+  const result = await deps.store.createManual({
+    title: body.title,
+    matterId: body.matterId || null,
+    durationSec: Number(body.durationSec) || 0,
+    audioStorageRef: body.storagePath || null,
+    actorUserId: deps.user?.id || null,
+  })
+  return res.status(200).json({ ok: true, ...result })
 }
 
 async function archive(req, res, deps) {

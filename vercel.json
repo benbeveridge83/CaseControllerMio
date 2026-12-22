@@ -178,6 +178,10 @@
       "destination": "/api/recordings.js?action=suggestions"
     },
     {
+      "source": "/api/recordings/capture",
+      "destination": "/api/recordings.js?action=capture"
+    },
+    {
       "source": "/api/recordings/matter",
       "destination": "/api/recordings.js?action=matter"
     }
