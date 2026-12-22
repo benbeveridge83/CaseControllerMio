@@ -9,11 +9,10 @@ async function token() {
 }
 
 export const paralegalAgent = {
-  async ask({ message, history = [], snapshot = [], model = '', signal, onNavigate }) {
+  async ask({ message, history = [], snapshot = [], model = '', signal, onNavigate, voice = false }) {
     const accessToken = await token()
     const normalized = normalizeNeedToSetSnapshot(snapshot)
-    let payload = { message, history, snapshot: normalized, model }
-    let result = null
+    let payload = { message, history, snapshot: normalized, model, voice }
     // Round-trip loop: the server may pause to let the browser execute
     // navigation tools (app_navigate, app_open_matter, ...). We execute them
     // here and resume the run until it produces a final answer.
@@ -25,16 +24,17 @@ export const paralegalAgent = {
         signal,
       })
       const data = await res.json().catch(() => ({}))
+      signal?.throwIfAborted?.()
       if (!res.ok || !data.ok) throw Object.assign(new Error(data.error || 'Paralegal agent failed.'), { statusCode: res.status })
-      result = data
       if (!Array.isArray(data.pendingClientActions) || !data.pendingClientActions.length) return data
       const clientToolResults = []
       for (const action of data.pendingClientActions) {
+        signal?.throwIfAborted?.()
         const navResult = await executeNavigationTool(action.name, action.input)
         if (typeof onNavigate === 'function') onNavigate(action, navResult)
         clientToolResults.push({ id: action.id, name: action.name, result: navResult })
       }
-      payload = { continuationToken: data.continuationToken, clientToolResults, snapshot: normalized, model }
+      payload = { continuationToken: data.continuationToken, clientToolResults, snapshot: normalized, model, voice }
     }
     throw Object.assign(new Error('Paralegal navigation took too many steps.'), { statusCode: 429 })
   },

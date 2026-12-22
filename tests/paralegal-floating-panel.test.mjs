@@ -39,3 +39,49 @@ test('floating Paralegal panel renders collapsed and expands with text + voice i
     await fs.unlink(componentPath).catch(() => {})
   }
 })
+
+test('a collapsed panel never speaks a late answer, resubmits or retains voice consent', async () => {
+  const dom = new JSDOM('<div id="root"></div>', { url: 'https://mio.test', pretendToBeVisual: true })
+  for (const key of ['window', 'document', 'localStorage', 'Event', 'HTMLElement']) globalThis[key] = dom.window[key]
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  const requests = []
+  let mic, resolve, spoken = 0
+  window.mockAsk = args => { requests.push(args); return new Promise(r => { resolve = r }) }
+  window.SpeechRecognition = class {
+    processLocally = false
+    start() { mic = this }
+    stop() { this.onend() }
+    abort() {}
+  }
+  window.SpeechSynthesisUtterance = class {}
+  window.speechSynthesis = { getVoices: () => [{ lang: 'en-US', localService: true }], speak: () => { spoken++ }, cancel() {} }
+  const src = await fs.readFile(new URL('../src/paralegal/ParalegalFloatingPanel.jsx', import.meta.url), 'utf8')
+  const stub = src.replace("import { paralegalAgent } from './agent-client.js'", 'const paralegalAgent = { ask: window.mockAsk }')
+  const compiled = await transformWithOxc(stub, 'ParalegalFloatingPanel.jsx', { jsx: { runtime: 'automatic' } })
+  const file = new URL('../src/paralegal/.floating-voice-test.mjs', import.meta.url)
+  await fs.writeFile(file, compiled.code)
+  const root = createRoot(document.getElementById('root'))
+  const click = selector => act(async () => document.querySelector(selector).click())
+  try {
+    const { default: Panel } = await import(file.href)
+    await act(async () => root.render(React.createElement(Panel, { getSnapshot: () => [] })))
+    await click('button')
+    await click('input[type=checkbox]')
+    await click('[title="Speak your request"]')
+    await act(async () => mic.onresult({ results: [[{ transcript: 'Sample question' }]] }))
+    assert.equal(requests.length, 1)
+    assert.equal(requests[0].voice, true)
+    await click('[aria-label="Collapse"]')
+    assert.ok(requests[0].signal.aborted)
+    await click('button')
+    await act(async () => resolve({ text: 'Late answer' }))
+    assert.equal(spoken, 0)
+    assert.equal(document.querySelector('input[type=checkbox]').checked, false)
+    assert.doesNotMatch(document.body.textContent, /Late answer/)
+    assert.doesNotMatch(JSON.stringify(localStorage), /Sample question|Late answer/)
+  } finally {
+    await act(async () => root.unmount())
+    dom.window.close()
+    await fs.unlink(file)
+  }
+})

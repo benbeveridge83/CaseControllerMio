@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef } from 'react'
+import { createVoiceSession } from './voiceSession.js'
 import { paralegalAgent } from './agent-client.js'
 import { paralegalWork } from './paralegal-work-client.js'
 import ComputerUsePanel from './ComputerUsePanel.jsx'
@@ -23,8 +24,16 @@ export default function ParalegalDashboard({ getSnapshot }) {
   const [usage, setUsage] = useState(null)
   const [testResult, setTestResult] = useState(null)
   const abortRef = useRef(null)
-  const recognitionRef = useRef(null)
-  const [listening, setListening] = useState(false)
+  const [dictated, setDictated] = useState(false)
+  const [audio, setAudio] = useState(null)
+  const [voice] = useState(() => createVoiceSession(setAudio, text => {
+    setDictated(true)
+    setMessage(m => (m ? m + ' ' : '') + text)
+  }))
+  const listening = audio?.phase === 'listening'
+  const speaking = audio?.phase === 'speaking'
+  const hasMic = typeof window !== 'undefined' && !!(window.SpeechRecognition || window.webkitSpeechRecognition)
+  useEffect(() => voice.watch(), [voice])
   const [assignments, setAssignments] = useState([])
   const [items, setItems] = useState([])
   const [activities, setActivities] = useState([])
@@ -61,6 +70,9 @@ export default function ParalegalDashboard({ getSnapshot }) {
   async function submit(text = message) {
     const question = String(text || '').trim()
     if (!question || busy) return
+    const fromMic = dictated
+    setDictated(false)
+    if (speaking || listening) voice.stop()
     setBusy(true); setError(''); setUsage(null)
     const prior = messages
     setMessages((current) => [...current, { role: 'user', content: question }])
@@ -68,7 +80,7 @@ export default function ParalegalDashboard({ getSnapshot }) {
     abortRef.current = new AbortController()
     try {
       const snapshot = typeof getSnapshot === 'function' ? getSnapshot() : []
-      const result = await paralegalAgent.ask({ message: question, history: prior, snapshot, signal: abortRef.current.signal })
+      const result = await paralegalAgent.ask({ message: question, voice: fromMic, history: prior, snapshot, signal: abortRef.current.signal })
       const toolSteps = (result.steps || []).filter((s) => s.toolCalls && s.toolCalls.length).map((s) => `• ${s.toolCalls.join(', ')}`).join('\n')
       const content = (result.text || '') + (toolSteps ? `\n\nTools used:\n${toolSteps}` : '')
       setMessages((current) => [...current, { role: 'assistant', content }])
@@ -80,27 +92,9 @@ export default function ParalegalDashboard({ getSnapshot }) {
     } finally { setBusy(false); abortRef.current = null }
   }
 
-  function stop() { if (abortRef.current) abortRef.current.abort() }
-
-  function toggleListening() {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition
-    if (!SR) { setError('Voice input is not supported in this browser.'); return }
-    if (listening) { recognitionRef.current?.stop(); setListening(false); return }
-    const recognition = new SR()
-    recognition.lang = 'en-US'
-    recognition.interimResults = false
-    recognition.onresult = (event) => { const transcript = Array.from(event.results).map((r) => r[0].transcript).join(' '); setMessage((m) => (m ? m + ' ' : '') + transcript) }
-    recognition.onerror = () => setListening(false)
-    recognition.onend = () => setListening(false)
-    recognitionRef.current = recognition
-    setListening(true)
-    recognition.start()
-  }
-
-  function speak(text) {
-    if (!('speechSynthesis' in window)) return
-    window.speechSynthesis.cancel()
-    window.speechSynthesis.speak(new SpeechSynthesisUtterance(String(text || '').slice(0, 2000)))
+  function stop() {
+    voice.stop()
+    abortRef.current?.abort()
   }
 
   const modelLabel = status ? (status.model || '') : ''
@@ -120,7 +114,7 @@ export default function ParalegalDashboard({ getSnapshot }) {
     </div>
 
     <div style={{ display: 'flex', gap: 4, padding: '8px 14px', borderBottom: '1px solid #dbeafe', flexWrap: 'wrap' }}>
-      {TABS.map((t) => <button type="button" key={t} onClick={() => setTab(t)} style={{ fontSize: 12, fontWeight: tab === t ? 800 : 500, background: tab === t ? '#2563eb' : '#eef2f7', color: tab === t ? '#fff' : '#334155', border: '1px solid #cbd5e1', borderRadius: 6, padding: '5px 10px' }}>{t}</button>)}
+      {TABS.map((t) => <button type="button" key={t} onClick={() => { voice.stop(); setTab(t) }} style={{ fontSize: 12, fontWeight: tab === t ? 800 : 500, background: tab === t ? '#2563eb' : '#eef2f7', color: tab === t ? '#fff' : '#334155', border: '1px solid #cbd5e1', borderRadius: 6, padding: '5px 10px' }}>{t}</button>)}
     </div>
 
     {workError && <p style={{ padding: '0 14px', color: '#b91c1c', fontSize: 12 }}>{workError}</p>}
@@ -134,16 +128,18 @@ export default function ParalegalDashboard({ getSnapshot }) {
       <div style={{ maxHeight: 380, overflowY: 'auto', display: 'grid', gap: 8 }}>
         {messages.map((item, index) => <div key={`${item.role}-${index}`} style={{ justifySelf: item.role === 'user' ? 'end' : 'start', maxWidth: '92%', padding: '8px 10px', borderRadius: 10, whiteSpace: 'pre-wrap', background: item.role === 'user' ? '#dbeafe' : '#fff', border: '1px solid #dbe4ee' }}>
           <strong style={{ fontSize: 11, color: '#64748b' }}>{item.role === 'user' ? 'You' : 'Paralegal'}</strong>
-          {item.role === 'assistant' && <button type="button" onClick={() => speak(item.content)} style={{ float: 'right', fontSize: 11 }} title="Read aloud">🔊</button>}
+          {item.role === 'assistant' && window.speechSynthesis && <button type="button" onClick={() => voice.read(item.content)} style={{ float: 'right', fontSize: 11 }} title="Read aloud">🔊</button>}
           <div>{item.content}</div>
         </div>)}
       </div>
+      {audio?.notice && <div role="status">{audio.notice}</div>}
+      {hasMic && <label style={{ fontSize: 12 }}><input type="checkbox" checked={audio?.network || false} disabled={listening || speaking} onChange={e => voice.network(e.target.checked)} /> Allow browser transcription (may send audio off device)</label>}
       {usage && <div style={{ fontSize: 11, color: '#64748b' }}>Tokens: {usage.inputTokens || 0} in / {usage.outputTokens || 0} out · Requests: {usage.requests || 0}</div>}
       <div style={{ display: 'flex', gap: 8 }}>
-        <input value={message} onChange={(e) => setMessage(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void submit() } }} placeholder="Ask Paralegal…" disabled={busy} style={{ flex: 1 }} />
-        <button type="button" onClick={toggleListening} disabled={busy} title="Speak" style={{ background: listening ? '#b91c1c' : '#eef2f7', fontWeight: 800 }}>{listening ? '◼' : '🎤'}</button>
+        <input value={message} onChange={e => { if (!e.target.value) setDictated(false); setMessage(e.target.value) }} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void submit() } }} placeholder="Ask Paralegal…" disabled={busy} style={{ flex: 1 }} />
+        <button type="button" onClick={() => listening ? voice.stop() : voice.listen()} disabled={busy || !hasMic} title="Speak" style={{ background: listening ? '#b91c1c' : '#eef2f7', fontWeight: 800 }}>{listening ? '◼' : '🎤'}</button>
         <button type="button" onClick={() => void submit()} disabled={busy || !message.trim()} style={{ background: '#2563eb', color: '#fff', fontWeight: 800 }}>{busy ? 'Working…' : 'Ask'}</button>
-        {busy && <button type="button" onClick={stop} style={{ background: '#b91c1c', color: '#fff', fontWeight: 800 }}>Stop</button>}
+        {(busy || speaking) && <button type="button" onClick={stop} style={{ background: '#b91c1c', color: '#fff', fontWeight: 800 }}>Stop</button>}
       </div>
     </div>}
 

@@ -432,6 +432,7 @@ async function agentRoute(req, res) {
     try {
       const result = await runAgentLoop({
         message: body.message,
+        voice: body.voice === true,
         history: body.history,
         snapshot: snapshotRows,
         registry: defaultToolRegistry,
