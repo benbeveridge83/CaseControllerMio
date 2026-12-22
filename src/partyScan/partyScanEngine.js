@@ -5,6 +5,8 @@
 // heuristic mistake can never silently change a matter's People or Litigation Parties.
 // Callers must keep raw document text out of logs/errors.
 
+import { pleadingVersionLabel } from '../partyCell.js'
+
 export const PLEADING_KINDS = {
   petition: { label: 'Petition', current: true },
   amended_petition: { label: 'Amended Petition', current: true },
@@ -434,6 +436,77 @@ export function selectLatestPleadings(documents = []) {
   return result
 }
 
+// --- Pleading history ----------------------------------------------------------
+// Retains the complete amendment history of each pleading family instead of collapsing
+// to a single "latest" per family. Slot keys follow the canonical convention consumed
+// by pleadingFamilies()/pleadingVersionForKey() in partyCell.js:
+//   petition / amended_petition / amended_petition_2 / …,
+//   counterpetition / amended_counterpetition / amended_counterpetition_2 / …,
+//   answer / amended_answer / amended_answer_2 / ….
+
+const PLEADING_FAMILY_BY_KIND = {
+  petition: 'petition',
+  amended_petition: 'petition',
+  counterpetition: 'counterpetition',
+  amended_counterpetition: 'counterpetition',
+  answer: 'answer',
+  amended_answer: 'answer'
+}
+
+const AMENDMENT_ORDINALS = [
+  ['tenth', 10], ['ninth', 9], ['eighth', 8], ['seventh', 7], ['sixth', 6],
+  ['fifth', 5], ['fourth', 4], ['third', 3], ['second', 2], ['first', 1]
+]
+
+export function pleadingSlotKey(family, version) {
+  if (version <= 0) return family
+  if (version === 1) return `amended_${family}`
+  return `amended_${family}_${version}`
+}
+
+export function pleadingVersionForDoc(doc = {}) {
+  const family = PLEADING_FAMILY_BY_KIND[doc?.kind || '']
+  if (!family) return -1
+  if (!String(doc?.kind || '').startsWith('amended_')) return 0
+  const hay = `${String(doc?.name || '')} ${String(doc?.text || '').slice(0, 2000)}`.toLowerCase()
+  for (const [word, version] of AMENDMENT_ORDINALS) {
+    if (new RegExp(`${word}\\s+amended`).test(hay)) return version
+  }
+  return 1
+}
+
+export function selectPleadingFamilies(documents = []) {
+  const docs = Array.isArray(documents) ? documents : []
+  const grouped = { petition: [], counterpetition: [], answer: [] }
+  const byVersion = new Map()
+  for (const doc of docs) {
+    if (doc?.unreadable || doc?.skipReason) continue
+    const family = PLEADING_FAMILY_BY_KIND[doc?.kind || '']
+    if (!family) continue
+    const version = pleadingVersionForDoc(doc)
+    if (version < 0) continue
+    const key = `${family}:${version}`
+    const slotKey = pleadingSlotKey(family, version)
+    const existing = byVersion.get(key)
+    // Two files sharing the same version: keep the one with the more reliable/later date.
+    if (existing) {
+      if (String(doc?.date || '') > String(existing.doc?.date || '')) {
+        existing.doc = doc
+        existing.uncertain = !doc?.date
+      }
+      continue
+    }
+    const entry = { family, version, slotKey, label: pleadingVersionLabel(family, version), doc, uncertain: !doc?.date }
+    byVersion.set(key, entry)
+    grouped[family].push(entry)
+  }
+  const order = ['petition', 'counterpetition', 'answer']
+  const families = order
+    .map((family) => ({ family, label: PLEADING_KINDS[family].label, entries: grouped[family].sort((a, b) => a.version - b.version) }))
+    .filter((family) => family.entries.length > 0)
+  return { families, all: families.flatMap((family) => family.entries) }
+}
+
 // --- Proposal assembly -----------------------------------------------------------
 
 function topVote(votes) {
@@ -616,6 +689,7 @@ export function buildScanProposals({ documents = [], existingParties = [], exist
   proposals.sort((a, b) => orderRank(a) - orderRank(b) || a.name.localeCompare(b.name))
 
   const pleadings = selectLatestPleadings(docs)
+  const pleadingFamilies = selectPleadingFamilies(docs)
 
   const summary = {
     examined: docs.length,
@@ -627,5 +701,5 @@ export function buildScanProposals({ documents = [], existingParties = [], exist
     requireReview: proposals.length + conflicts.length
   }
 
-  return { documents: docs, proposals, pleadings, conflicts, summary }
+  return { documents: docs, proposals, pleadings, pleadingFamilies, conflicts, summary }
 }
