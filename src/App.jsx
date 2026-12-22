@@ -60049,48 +60049,14 @@ create index if not exists clio_financial_snapshots_clio_matter_idx
     )
   }
 
-  if (publicIntakeToken) return renderPublicClientIntake()
-
-  if (!authChecked) {
-    return <div style={{ padding: 40, textAlign: 'center' }}>Restoring your Mio session...</div>
-  }
-
-  if (!session) {
-    return (
-      <div style={{ padding: 30, fontFamily: 'Arial' }}>
-        <div style={{ position: 'fixed', top: 8, left: 8, zIndex: 10000, background: '#111827', color: '#fff', borderRadius: 999, padding: '4px 9px', fontSize: 12, boxShadow: '0 2px 8px rgba(0,0,0,0.2)' }}>{MIO_APP_VERSION}</div>
-        <h1>Case Controller Login</h1>
-
-        {loginBlockedMessage && (
-          <p style={{ color: 'red', fontWeight: 'bold' }}>{loginBlockedMessage}</p>
-        )}
-
-        <form onSubmit={logIn} style={{ display: 'flex', flexDirection: 'column', gap: 10, width: 300 }}>
-          <input
-            placeholder="Email"
-            value={loginEmail}
-            onChange={(e) => setLoginEmail(e.target.value)}
-          />
-
-          <input
-            placeholder="Password"
-            type="password"
-            value={loginPassword}
-            onChange={(e) => setLoginPassword(e.target.value)}
-          />
-
-          <button type="submit">Log In</button>
-        </form>
-      </div>
-    )
-  }
-
-  if (!userAccessChecked) return <div style={{ padding: 40, textAlign: 'center' }}>Checking your Mio access...</div>
-
-  // Expose Mio's real navigation to the floating Paralegal panel so the agent
-  // can drive pages, matter/client dashboards, tabs, search, and new tabs using
-  // the same setPage / openMatterTaskTemplates / hash routing the app uses.
+  // Register Mio's navigation handlers for the floating Paralegal panel. This
+  // effect is declared unconditionally (Rules of Hooks) and guards the auth state
+  // inside, so it runs before any conditional early return below.
   useEffect(() => {
+    if (!session || !userAccessChecked) {
+      registerMioNavigation(null)
+      return
+    }
     const clientNameOf = (matter) => {
       const c = matter?.clients || clients.find((x) => String(x.id) === String(matter?.client_id)) || {}
       return `${c.first_name || ''} ${c.last_name || ''}`.trim()
@@ -60182,6 +60148,44 @@ create index if not exists clio_financial_snapshots_clio_matter_idx
       }
     })
   })
+
+  if (publicIntakeToken) return renderPublicClientIntake()
+
+  if (!authChecked) {
+    return <div style={{ padding: 40, textAlign: 'center' }}>Restoring your Mio session...</div>
+  }
+
+  if (!session) {
+    return (
+      <div style={{ padding: 30, fontFamily: 'Arial' }}>
+        <div style={{ position: 'fixed', top: 8, left: 8, zIndex: 10000, background: '#111827', color: '#fff', borderRadius: 999, padding: '4px 9px', fontSize: 12, boxShadow: '0 2px 8px rgba(0,0,0,0.2)' }}>{MIO_APP_VERSION}</div>
+        <h1>Case Controller Login</h1>
+
+        {loginBlockedMessage && (
+          <p style={{ color: 'red', fontWeight: 'bold' }}>{loginBlockedMessage}</p>
+        )}
+
+        <form onSubmit={logIn} style={{ display: 'flex', flexDirection: 'column', gap: 10, width: 300 }}>
+          <input
+            placeholder="Email"
+            value={loginEmail}
+            onChange={(e) => setLoginEmail(e.target.value)}
+          />
+
+          <input
+            placeholder="Password"
+            type="password"
+            value={loginPassword}
+            onChange={(e) => setLoginPassword(e.target.value)}
+          />
+
+          <button type="submit">Log In</button>
+        </form>
+      </div>
+    )
+  }
+
+  if (!userAccessChecked) return <div style={{ padding: 40, textAlign: 'center' }}>Checking your Mio access...</div>
 
   return (
     <div style={{ fontFamily: 'Arial', display: 'flex', width: '100vw', maxWidth: 'none', margin: 0 }}>
