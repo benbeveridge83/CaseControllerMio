@@ -136,12 +136,60 @@
     {
       "source": "/api/formspree-notifications",
       "destination": "/api/paralegal.js?action=formspree_notification"
+    },
+    {
+      "source": "/api/recordings/status",
+      "destination": "/api/recordings.js?action=status"
+    },
+    {
+      "source": "/api/recordings/manual-sync",
+      "destination": "/api/recordings.js?action=sync"
+    },
+    {
+      "source": "/api/recordings/list",
+      "destination": "/api/recordings.js?action=list"
+    },
+    {
+      "source": "/api/recordings/get",
+      "destination": "/api/recordings.js?action=get"
+    },
+    {
+      "source": "/api/recordings/predict",
+      "destination": "/api/recordings.js?action=predict"
+    },
+    {
+      "source": "/api/recordings/assign",
+      "destination": "/api/recordings.js?action=assign"
+    },
+    {
+      "source": "/api/recordings/dismiss",
+      "destination": "/api/recordings.js?action=dismiss"
+    },
+    {
+      "source": "/api/recordings/defer",
+      "destination": "/api/recordings.js?action=defer"
+    },
+    {
+      "source": "/api/recordings/archive",
+      "destination": "/api/recordings.js?action=archive"
+    },
+    {
+      "source": "/api/recordings/suggestions",
+      "destination": "/api/recordings.js?action=suggestions"
+    },
+    {
+      "source": "/api/recordings/matter",
+      "destination": "/api/recordings.js?action=matter"
     }
   ],
   "crons": [
     {
       "path": "/api/microsoft/sync",
       "schedule": "0 1 * * *"
+    },
+    {
+      "path": "/api/recordings/sync",
+      "schedule": "*/10 * * * *"
     }
   ]
 }
