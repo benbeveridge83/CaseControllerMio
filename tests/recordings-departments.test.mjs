@@ -4,7 +4,7 @@ import { normalizeRecording, DEPARTMENTS, CHANNELS } from '../lib/recordings/pro
 import { createSangomaAdapter } from '../lib/recordings/sangomaAdapter.js'
 import { SANGOMA_ROUTING } from '../lib/recordings/fixtures.js'
 import { summarizeDepartment } from '../lib/recordings/store.js'
-import { scopeFromMemberships, canAccessDepartment, assertDepartmentAccess, departmentForMatterType } from '../lib/recordings/access.js'
+import { scopeFromMemberships, canAccessDepartment, canAccessAccounting, isFirmWide, assertDepartmentAccess, assertFirmWide, departmentForMatterType, FIRM_WIDE } from '../lib/recordings/access.js'
 
 test('normalizeRecording derives department, channel, and missed', () => {
   const rec = normalizeRecording({ id: 'x', department: 'personal_injury', channel: 'voicemail', disposition: 'NO ANSWER' }, { source: 'sangoma', accountKey: 'a' })
@@ -48,17 +48,30 @@ test('summarizeDepartment splits calls, missed calls, voicemails, recordings, an
   assert.equal(summary.counts.leads, 2) // pending voicemail + pending unassigned call
 })
 
-test('department scope: no memberships = unrestricted (null)', () => {
-  assert.equal(scopeFromMemberships([]), null)
-  assert.equal(scopeFromMemberships(null), null)
+test('department scope: deny by default (no grants)', () => {
+  assert.deepEqual(scopeFromMemberships([]), [])
+  assert.deepEqual(scopeFromMemberships(null), [])
+  assert.equal(canAccessDepartment([], 'personal_injury'), false)
+  assert.equal(canAccessDepartment([], 'family_law'), false)
+  assert.equal(canAccessAccounting([]), false)
 })
 
-test('department scope: memberships restrict to the granted departments', () => {
+test('department scope: explicit department grant restricts to that department', () => {
   const scope = scopeFromMemberships([{ department: 'personal_injury' }])
   assert.deepEqual(scope, ['personal_injury'])
   assert.equal(canAccessDepartment(scope, 'personal_injury'), true)
   assert.equal(canAccessDepartment(scope, 'family_law'), false)
-  assert.equal(canAccessDepartment(null, 'family_law'), true)
+  assert.equal(isFirmWide(scope), false)
+  assert.equal(canAccessAccounting(scope), false)
+})
+
+test('department scope: firm-wide grant ("*") unlocks everything', () => {
+  const scope = scopeFromMemberships([{ department: FIRM_WIDE }])
+  assert.deepEqual(scope, [FIRM_WIDE])
+  assert.equal(isFirmWide(scope), true)
+  assert.equal(canAccessDepartment(scope, 'personal_injury'), true)
+  assert.equal(canAccessDepartment(scope, 'family_law'), true)
+  assert.equal(canAccessAccounting(scope), true)
 })
 
 test('assertDepartmentAccess throws 403 for a restricted user outside their department', async () => {

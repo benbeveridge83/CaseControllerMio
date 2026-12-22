@@ -2,7 +2,11 @@ import React, { useEffect, useState } from 'react'
 import { recordingsClient } from './recordingsClient.js'
 import './recordings.css'
 
-const DEPARTMENTS = [{ value: 'personal_injury', label: 'Personal Injury' }, { value: 'family_law', label: 'Family Law' }]
+const DEPARTMENTS = [
+  { value: '*', label: 'Firm-wide (all departments + accounting)' },
+  { value: 'personal_injury', label: 'Personal Injury' },
+  { value: 'family_law', label: 'Family Law' },
+]
 
 // Admin-only: grant/revoke a colleague's access to a single department. The
 // granting user must be unrestricted (no membership rows). Restricted users only

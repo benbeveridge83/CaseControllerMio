@@ -15,7 +15,7 @@ import { createMicrosoftTokenStore } from '../lib/paralegal/microsoft/tokenStore
 import * as graph from '../lib/paralegal/microsoft/graph.js'
 import { RECORDING_SOURCES, RECORDING_STATUS, DEPARTMENTS } from '../lib/recordings/providers.js'
 import { SYNTHETIC_DIRECTORY, SYNTHETIC_CONTACTS } from '../lib/recordings/fixtures.js'
-import { assertDepartmentAccess, scopeFromMemberships, canAccessDepartment } from '../lib/recordings/access.js'
+import { assertDepartmentAccess, assertFirmWide, scopeFromMemberships, canAccessDepartment, isFirmWide, canAccessAccounting } from '../lib/recordings/access.js'
 
 function mockAdapters() {
   return [
@@ -44,17 +44,17 @@ async function requireDepartment(deps, department) {
   return scope
 }
 
-// Throws unless the requesting user is unrestricted (can grant/revoke memberships).
-async function requireUnrestricted(deps) {
+// Throws unless the requesting user holds a firm-wide grant (can manage access).
+async function requireFirmWide(deps) {
   const scope = await deps.userScope()
-  if (scope !== null) {
-    throw Object.assign(new Error('Only an unrestricted firm administrator can manage department access.'), { code: 'DEPARTMENT_ADMIN_REQUIRED', statusCode: 403 })
+  if (!isFirmWide(scope)) {
+    throw Object.assign(new Error('Only a firm-wide administrator can manage department access.'), { code: 'FIRM_WIDE_REQUIRED', statusCode: 403 })
   }
   return scope
 }
 
 function filterByScope(scope, rows) {
-  if (scope === null) return rows
+  if (isFirmWide(scope)) return rows
   return (rows || []).filter((r) => scope.includes(r.department))
 }
 
@@ -240,25 +240,25 @@ async function departmentList(req, res, deps) {
 
 async function myScope(req, res, deps) {
   const scope = await deps.userScope()
-  return res.status(200).json({ ok: true, scope, unrestricted: scope === null })
+  return res.status(200).json({ ok: true, scope, unrestricted: isFirmWide(scope), departments: scope })
 }
 
 async function grantMembership(req, res, deps) {
-  await requireUnrestricted(deps)
+  await requireFirmWide(deps)
   const body = req.body || {}
   const result = await deps.store.grantMembership(body.userId, body.department, deps.user?.id || null)
   return res.status(200).json({ ok: true, ...result })
 }
 
 async function revokeMembership(req, res, deps) {
-  await requireUnrestricted(deps)
+  await requireFirmWide(deps)
   const body = req.body || {}
   const result = await deps.store.revokeMembership(body.userId, body.department)
   return res.status(200).json({ ok: true, ...result })
 }
 
 async function listMemberships(req, res, deps) {
-  await requireUnrestricted(deps)
+  await requireFirmWide(deps)
   const memberships = await deps.store.listMemberships()
   return res.status(200).json({ ok: true, memberships })
 }
