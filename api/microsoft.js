@@ -3,6 +3,7 @@
 // (?action=...), preserving the OAuth callback and all query strings. The
 // /api/microsoft/sync cron endpoint stays its own function.
 import { requireParalegalUser } from '../lib/paralegal/auth.js'
+import { requireFirmWideForUser } from '../lib/paralegal/matterAccess.js'
 import { buildAuthorizationUrl, exchangeCodeForToken, normalizeTokenResponse } from '../lib/paralegal/microsoft/oauth.js'
 import { signOAuthState, verifyOAuthState } from '../lib/paralegal/microsoft/state.js'
 import { createMicrosoftTokenStore } from '../lib/paralegal/microsoft/tokenStore.js'
@@ -74,6 +75,7 @@ async function oauthStart(req, res) {
   res.setHeader('Cache-Control', 'no-store')
   try {
     const user = await requireParalegalUser(req)
+    await requireFirmWideForUser(user)
     const clientId = process.env.MICROSOFT_CLIENT_ID
     const redirectUri = process.env.MICROSOFT_REDIRECT_URI
     if (!clientId || !redirectUri) {
@@ -97,6 +99,7 @@ async function status(req, res) {
   res.setHeader('Cache-Control', 'no-store')
   try {
     const user = await requireParalegalUser(req)
+    await requireFirmWideForUser(user)
     const token = await createMicrosoftTokenStore().load(user.id)
     if (!token) return res.status(200).json({ ok: true, connected: false })
     return res.status(200).json({

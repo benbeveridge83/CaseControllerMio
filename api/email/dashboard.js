@@ -22,6 +22,7 @@ import { draftFromInstructions } from '../../lib/email/newDraft.js'
 import { createReplyService } from '../../lib/email/replyService.js'
 import { replyRepository } from '../../lib/email/replyRepository.js'
 import { requireParalegalUser } from '../../lib/paralegal/auth.js'
+import { requireFirmWideForUser } from '../../lib/paralegal/matterAccess.js'
 import { buildAuthorizationUrl } from '../../lib/paralegal/microsoft/oauth.js'
 import { signOAuthState } from '../../lib/paralegal/microsoft/state.js'
 import { createEmailTokenStore } from '../../lib/email/tokenStore.js'
@@ -111,6 +112,9 @@ export default async function handler(req, res) {
   const action = String((req.query && req.query.action) || 'status')
   try {
     const user = await requireParalegalUser(req)
+    // Firm-wide gate: the firm's shared mailboxes (and their OneDrive/calendar
+    // context) span departments, so a department-restricted user is denied here.
+    await requireFirmWideForUser(user)
     if (action === 'connect_start') return await connectStart(req, res, user)
     if (action === 'response_status') return await responseStatus(req, res, user)
     if (action === 'compose_instructions') {
