@@ -9,6 +9,9 @@ import {
   parseDocumentDate,
   extractDocumentParties,
   selectLatestPleadings,
+  selectPleadingFamilies,
+  pleadingSlotKey,
+  pleadingVersionForDoc,
   buildScanProposals
 } from '../src/partyScan/partyScanEngine.js'
 
@@ -260,5 +263,53 @@ test('extractDocumentParties handles a caption with no comma before "a child"', 
   assert.ok(chandler, 'extracts child from no-comma multi-line caption')
   assert.equal(chandler.role, 'Children')
 })
+
+test('pleadingSlotKey follows the canonical version convention', () => {
+  assert.equal(pleadingSlotKey('petition', 0), 'petition')
+  assert.equal(pleadingSlotKey('petition', 1), 'amended_petition')
+  assert.equal(pleadingSlotKey('petition', 2), 'amended_petition_2')
+  assert.equal(pleadingSlotKey('counterpetition', 1), 'amended_counterpetition')
+  assert.equal(pleadingSlotKey('answer', 3), 'amended_answer_3')
+})
+
+test('pleadingVersionForDoc derives ordinal from amended wording', () => {
+  assert.equal(pleadingVersionForDoc({ kind: 'petition', name: 'Original Petition.pdf', text: '' }), 0)
+  assert.equal(pleadingVersionForDoc({ kind: 'amended_petition', name: 'First Amended Petition.pdf', text: '' }), 1)
+  assert.equal(pleadingVersionForDoc({ kind: 'amended_petition', name: 'Second Amended Petition.pdf', text: '' }), 2)
+  assert.equal(pleadingVersionForDoc({ kind: 'amended_petition', name: 'Petition.pdf', text: 'THIRD AMENDED PETITION' }), 3)
+  assert.equal(pleadingVersionForDoc({ kind: 'amended_answer', name: 'Amended Answer.pdf', text: '' }), 1)
+  assert.equal(pleadingVersionForDoc({ kind: 'order', name: 'Order.pdf', text: '' }), -1)
+})
+
+test('selectPleadingFamilies retains complete amendment history', () => {
+  const docs = [
+    { name: 'Original Petition.pdf', kind: 'petition', date: '2024-01-01', text: 'x', unreadable: false },
+    { name: 'First Amended Petition.pdf', kind: 'amended_petition', date: '2024-02-01', text: 'x', unreadable: false },
+    { name: 'Second Amended Petition.pdf', kind: 'amended_petition', date: '2024-03-01', text: 'x', unreadable: false },
+    { name: 'Counterpetition.pdf', kind: 'counterpetition', date: '2024-04-01', text: 'x', unreadable: false },
+    { name: 'Answer.pdf', kind: 'answer', date: '2024-05-01', text: 'x', unreadable: false },
+    { name: 'Amended Answer.pdf', kind: 'amended_answer', date: '2024-06-01', text: 'x', unreadable: false }
+  ]
+  const result = selectPleadingFamilies(docs)
+  const petition = result.families.find((f) => f.family === 'petition')
+  const counterpetition = result.families.find((f) => f.family === 'counterpetition')
+  const answer = result.families.find((f) => f.family === 'answer')
+
+  assert.equal(result.families.length, 3)
+  assert.equal(petition.entries.length, 3)
+  assert.deepEqual(petition.entries.map((e) => e.slotKey), ['petition', 'amended_petition', 'amended_petition_2'])
+  assert.deepEqual(petition.entries.map((e) => e.version), [0, 1, 2])
+  assert.equal(petition.entries[2].doc.name, 'Second Amended Petition.pdf')
+
+  assert.equal(counterpetition.entries.length, 1)
+  assert.equal(counterpetition.entries[0].slotKey, 'counterpetition')
+
+  assert.equal(answer.entries.length, 2)
+  assert.deepEqual(answer.entries.map((e) => e.slotKey), ['answer', 'amended_answer'])
+
+  // Every entry is present in the flat list too.
+  assert.equal(result.all.length, 6)
+})
+
 
 

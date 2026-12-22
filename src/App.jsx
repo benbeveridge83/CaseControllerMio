@@ -37,6 +37,8 @@ import { discoveryTypeLabel } from './discoveryRelief/types.js'
 import { generateDiscoveryDocx, buildDiscoveryRequestsData } from './discoveryRelief/generate.js'
 import { ATTORNEY_TYPES, PARTY_ROLES, buildScanProposals, classifyPleading, extractDocumentParties, nameKey, parseDocumentDate } from './partyScan/partyScanEngine.js'
 import { pdfTextItemsToLines } from './partyScan/pdfText.js'
+import AttorneySearchComboBox from './AttorneySearchComboBox.jsx'
+import { FAMILY_ROLE_OPTIONS, REPRESENTATION_STATUS_OPTIONS, attorneyDisplayName, familyRoleLabel, isBlankPartyCell, isSpecialCounsel, partyVerification, pleadingFamilies, pleadingVersionLabel, representationFor, resetVerificationForSubstantiveChange } from './partyCell.js'
 
 const MioFilerCorrectionControl = React.memo(function MioFilerCorrectionControl({ matterId, filerId, options, affectedCount, onApply }) {
   const [selected, setSelected] = useState('')
@@ -1129,8 +1131,48 @@ function ensureLitigationPartyShape(party = {}, matterId = '', index = 0) {
     associated_pleadings: party?.associated_pleadings && typeof party.associated_pleadings === 'object' ? party.associated_pleadings : {},
     filer_source: party?.filer_source || '',
     filer_original_id: party?.filer_original_id || '',
+    is_client: Boolean(party?.is_client),
+    family_roles: Array.isArray(party?.family_roles) ? party.family_roles.filter((role) => FAMILY_ROLE_OPTIONS.includes(role)) : [],
+    representation_status: REPRESENTATION_STATUS_OPTIONS.some((option) => option.value === party?.representation_status) ? party.representation_status : 'not_recorded',
+    verification: party?.verification && typeof party.verification === 'object' ? {
+      verified: Boolean(party.verification.verified),
+      verified_at: party.verification.verified_at || '',
+      verified_by: party.verification.verified_by || ''
+    } : { verified: false, verified_at: '', verified_by: '' },
     source: ['client', 'opposing', 'other', 'appointment'].includes(party?.source) ? party.source : 'other'
   }
+}
+
+function MioShieldIcon({ size = 22, color = '#1d4ed8' }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" role="img" aria-label="Client" focusable="false">
+      <path d="M12 2l8 3v6c0 5-3.4 8.6-8 11-4.6-2.4-8-6-8-11V5l8-3z" fill="rgba(29,78,216,0.12)" stroke={color} strokeWidth="1.6" strokeLinejoin="round" />
+      <path d="M8.7 12l2.2 2.3 4.4-4.6" fill="none" stroke={color} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+function MioGavelIcon({ size = 14, color = '#334155' }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" role="img" aria-label="Attorney" focusable="false">
+      <g stroke={color} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" fill="none">
+        <path d="M4.5 9h9" />
+        <path d="M14 3l3 3-2.4 5H9.5L4.5 6 8 3h6z" />
+        <path d="M6.5 14l1.8 5h6.4l1.8-5" />
+        <path d="M3.5 20h12" />
+      </g>
+    </svg>
+  )
+}
+
+function MioStarIcon({ filled = false, size = 15, color = '#2563eb', gold = false }) {
+  const stroke = gold ? '#b45309' : color
+  const fill = gold ? '#f59e0b' : color
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" role="img" aria-hidden="true" focusable="false">
+      <path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z" fill={filled ? fill : 'none'} stroke={stroke} strokeWidth="1.3" strokeLinejoin="round" />
+    </svg>
+  )
 }
 
 function litigationHexToRgba(hex = '#dbeafe', alpha = 0.14) {
@@ -18463,18 +18505,32 @@ async function handleDiscoveryNewRequestFiles(fileList) {
     const current = matterExtraFor(matterId)
     const parties = litigationStoredParties(matterId)
     while (parties.length <= index) parties.push(ensureLitigationPartyShape({ id: `lit-party-${matterId}-${parties.length + 1}` }, matterId, parties.length))
-    parties[index] = ensureLitigationPartyShape({ ...(parties[index] || {}), ...patch }, matterId, index)
+    const existing = parties[index] || {}
+    // Reset a prior confirmation whenever a substantive field changes, through every
+    // write path, not just one button's local state.
+    parties[index] = ensureLitigationPartyShape({ ...existing, ...resetVerificationForSubstantiveChange(existing, patch) }, matterId, index)
     const nextExtra = syncOpposingPartiesFromLitigationParties({ ...current, litigation_parties: parties }, matterId)
     setMatterExtraInfoById((all) => ({ ...all, [matterId]: nextExtra }))
+  }
+
+  function toggleLitigationPartyVerification(matterId, index, party) {
+    if (!matterId) return
+    const current = partyVerification(party)
+    const next = current.verified
+      ? { verified: false, verified_at: '', verified_by: '' }
+      : { verified: true, verified_at: new Date().toISOString(), verified_by: session?.user?.id || '' }
+    updateLitigationMatterPartyAt(matterId, index, { verification: next })
   }
 
   function addLitigationMatterParty(matterId) {
     if (!matterId) return
     const current = matterExtraFor(matterId)
     const parties = litigationStoredParties(matterId)
-    parties.push(ensureLitigationPartyShape({ id: `lit-party-${matterId}-${Date.now()}` }, matterId, parties.length))
+    const newId = `lit-party-${matterId}-${Date.now()}`
+    parties.push(ensureLitigationPartyShape({ id: newId }, matterId, parties.length))
     const nextExtra = syncOpposingPartiesFromLitigationParties({ ...current, litigation_parties: parties }, matterId)
     setMatterExtraInfoById((all) => ({ ...all, [matterId]: nextExtra }))
+    setExpandedLitigationPartyIds((currentIds) => currentIds.includes(newId) ? currentIds : [...currentIds, newId])
   }
 
   function addLitigationMatterAppointment(matterId) {
@@ -20118,6 +20174,19 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
     setPartyScanDraft((draft) => ({ ...(draft || {}), partyPleadings: { ...((draft || {}).partyPleadings || {}), [proposalId]: { ...((draft || {}).partyPleadings?.[proposalId] || {}), [slotKey]: value } }, pleadings: value ? { ...((draft || {}).pleadings || {}), [slotKey]: true } : (draft?.pleadings || {}) }))
   }
 
+  function partyScanPleadingEntries(result) {
+    const all = result?.pleadingFamilies?.all
+    if (Array.isArray(all) && all.length) return all
+    const fallback = []
+    const labels = { petition: 'Petition', amended_petition: 'Amended Petition', counterpetition: 'Counterpetition', answer: 'Answer' }
+    for (const slotKey of ['petition', 'amended_petition', 'counterpetition', 'answer']) {
+      const slot = result?.pleadings?.[slotKey]
+      if (!slot?.doc) continue
+      fallback.push({ slotKey, family: slotKey.includes('counter') ? 'counterpetition' : slotKey.includes('answer') ? 'answer' : 'petition', version: slotKey.startsWith('amended_') ? 1 : 0, label: labels[slotKey], doc: slot.doc, uncertain: slot.uncertain })
+    }
+    return fallback
+  }
+
   async function commitPartyScanApprovals() {
     const session = partyScanSession
     const draft = partyScanDraft
@@ -20127,6 +20196,8 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
     const edits = draft?.edits || {}
     const approvals = draft?.approvals || {}
     const pleadingsApproved = draft?.pleadings || {}
+    const pleadingEntries = partyScanPleadingEntries(result)
+    const slotDocMap = new Map(pleadingEntries.map((entry) => [entry.slotKey, entry.doc]))
 
     // Re-read current matter state before committing; merge (dedupe) against it.
     const current = matterExtraFor(matterId)
@@ -20166,7 +20237,7 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
       const existing = byKey.get(key)
       const associatedPleadings = { ...(existing?.associated_pleadings || {}) }
       for (const [slotKey, selected] of Object.entries(draft?.partyPleadings?.[proposal.id] || {})) {
-        const doc = result.pleadings?.[slotKey]?.doc
+        const doc = slotDocMap.get(slotKey)
         if (selected && doc) associatedPleadings[slotKey] = { name: doc.name || '', webUrl: doc.webUrl || '', driveItemId: doc.driveItemId || '', date: doc.date || '' }
         else if (!selected) delete associatedPleadings[slotKey]
       }
@@ -20187,14 +20258,13 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
     }
 
     const approvedPleadings = {}
-    for (const slotKey of ['petition', 'amended_petition', 'counterpetition', 'answer']) {
-      const slot = result.pleadings?.[slotKey]
-      if (!pleadingsApproved[slotKey] || !slot?.doc) continue
-      approvedPleadings[slotKey] = {
-        name: slot.doc.name || '',
-        webUrl: slot.doc.webUrl || '',
-        driveItemId: slot.doc.driveItemId || '',
-        date: slot.doc.date || '',
+    for (const entry of pleadingEntries) {
+      if (!pleadingsApproved[entry.slotKey]) continue
+      approvedPleadings[entry.slotKey] = {
+        name: entry.doc.name || '',
+        webUrl: entry.doc.webUrl || '',
+        driveItemId: entry.doc.driveItemId || '',
+        date: entry.doc.date || '',
         associated_at: new Date().toISOString()
       }
     }
@@ -20242,7 +20312,7 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
     const partyTypeOptions = (options('party_type') || []).length ? options('party_type') : PARTY_ROLES.map((name) => ({ id: name, name }))
     const attorneyTypeOptions = (options('attorney_type') || []).length ? options('attorney_type') : ATTORNEY_TYPES.map((name) => ({ id: name, name }))
     const approvalLabel = (id) => { const v = (draft.approvals || {})[id]; return v === true ? 'Approved' : v === false ? 'Rejected' : 'Pending' }
-    const pleadingSlotLabel = { petition: 'Petition', amended_petition: 'Amended Petition', counterpetition: 'Counterpetition', answer: 'Answer' }
+    const pleadingEntries = partyScanPleadingEntries(result)
 
     return (
       <Modal title={`Scan e-file folder — ${matterName(session.matterId) || matterLabel(session.matterId)}`} onClose={close} wide zIndex={2600}>
@@ -20274,19 +20344,16 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
               )}
 
               <div>
-                <div style={{ fontWeight: 700, marginBottom: 6 }}>Latest pleadings (associate for later relief review)</div>
+                <div style={{ fontWeight: 700, marginBottom: 6 }}>Pleadings (associate for later relief review)</div>
+                {!pleadingEntries.length && <div style={{ fontSize: 12, color: '#94a3b8' }}>No pleadings identified.</div>}
                 <div style={{ display: 'grid', gap: 6 }}>
-                  {['petition', 'amended_petition', 'counterpetition', 'answer'].map((slotKey) => {
-                    const slot = result.pleadings?.[slotKey]
-                    if (!slot?.doc) {
-                      return <div key={slotKey} style={{ fontSize: 12, color: '#94a3b8' }}>{pleadingSlotLabel[slotKey]}: none found</div>
-                    }
-                    const approved = (draft.pleadings || {})[slotKey] === true
+                  {pleadingEntries.map((entry) => {
+                    const approved = (draft.pleadings || {})[entry.slotKey] === true
                     return (
-                      <label key={slotKey} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 12 }}>
-                        <input type="checkbox" checked={approved} onChange={(event) => setPartyScanPleadingApproval(slotKey, event.target.checked)} />
-                        <span><strong>{pleadingSlotLabel[slotKey]}</strong> — {slot.doc.name}{slot.doc.date ? ` (${slot.doc.date})` : ''}{slot.uncertain ? ' · uncertain date' : ''}</span>
-                        {slot.doc.webUrl ? <a href={slot.doc.webUrl} target="_blank" rel="noreferrer">Open</a> : null}
+                      <label key={entry.slotKey} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 12 }}>
+                        <input type="checkbox" checked={approved} onChange={(event) => setPartyScanPleadingApproval(entry.slotKey, event.target.checked)} />
+                        <span><strong>{entry.label}</strong> — {entry.doc.name}{entry.doc.date ? ` (${entry.doc.date})` : ''}{entry.uncertain ? ' · uncertain date' : ''}</span>
+                        {entry.doc.webUrl ? <a href={entry.doc.webUrl} target="_blank" rel="noreferrer">Open</a> : null}
                       </label>
                     )
                   })}
@@ -20360,9 +20427,9 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
                         )}
                         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 12, marginBottom: 7 }}>
                           <strong>Assign filing to this party:</strong>
-                          {Object.entries(pleadingSlotLabel).filter(([slotKey]) => result.pleadings?.[slotKey]?.doc).map(([slotKey, label]) => (
-                            <label key={slotKey} title={result.pleadings[slotKey].doc.name}>
-                              <input type="checkbox" checked={draft.partyPleadings?.[proposal.id]?.[slotKey] === true} onChange={(event) => setPartyScanPartyPleading(proposal.id, slotKey, event.target.checked)} /> {label}
+                          {pleadingEntries.map((entry) => (
+                            <label key={entry.slotKey} title={entry.doc.name}>
+                              <input type="checkbox" checked={draft.partyPleadings?.[proposal.id]?.[entry.slotKey] === true} onChange={(event) => setPartyScanPartyPleading(proposal.id, entry.slotKey, event.target.checked)} /> {entry.label}
                             </label>
                           ))}
                         </div>
@@ -20438,7 +20505,7 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
     const isDerivedOpposing = isDerived && party._origin === 'opposing'
     const editIndex = party._stored_index ?? index
     const isAppointment = party.source === 'appointment'
-    const isClientCell = party.source === 'client' || isDerivedClient
+    const isClientCell = party.source === 'client' || party.is_client === true || isDerivedClient
     const isExpanded = expandedLitigationPartyIds.includes(party.id || '')
     const toggleExpanded = () => setExpandedLitigationPartyIds((current) => current.includes(party.id) ? current.filter((x) => x !== party.id) : [...current, party.id])
     const filerDraft = filerDrafts[party.id] || {}
@@ -20455,6 +20522,11 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
       { id: 'guardian-ad-litem', name: 'Guardian ad Litem' },
       { id: 'amicus-attorney', name: 'Amicus Attorney' }
     ]
+    const attorneyTypeOptions = (options('attorney_type') || []).length ? options('attorney_type') : ATTORNEY_TYPES.map((name) => ({ id: name, name }))
+    const representation = representationFor(party)
+    const verification = partyVerification(party)
+    const pleadingFamiliesList = pleadingFamilies(party.associated_pleadings)
+    const isBlankSlot = isBlankPartyCell(party, { isAppointment, isFilingFiler, isDerived })
     const edit = (patch) => {
       if (isFilingFiler) {
         updateFilerDraft(patch)
@@ -20497,7 +20569,7 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
         updateFilerDraft({ attorney_directory_id: directoryId || '', attorney_name: row?.name || party.attorney_name || '', attorney_email: row?.email || party.attorney_email || '', attorney_firm: row?.firm || party.attorney_firm || '', attorney_phone: row?.phone || party.attorney_phone || '' })
         return
       }
-      edit({ attorney_directory_id: directoryId || '', attorney_name: row?.name || party.attorney_name || '', attorney_email: row?.email || party.attorney_email || '', attorney_firm: row?.firm || party.attorney_firm || '', attorney_phone: row?.phone || party.attorney_phone || '' })
+      edit({ attorney_directory_id: directoryId || '', attorney_name: row?.name || party.attorney_name || '', attorney_email: row?.email || party.attorney_email || '', attorney_firm: row?.firm || party.attorney_firm || '', attorney_phone: row?.phone || party.attorney_phone || '', representation_status: directoryId ? 'represented' : 'not_recorded' })
     }
     const addAttorneyInline = () => {
       const name = window.prompt('New attorney / counsel name')
@@ -20506,6 +20578,22 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
       const firm = window.prompt('Firm (optional)') || ''
       const row = upsertAttorneyDirectoryRow({ name: String(name).trim(), email: String(email).trim(), firm: String(firm).trim() })
       if (row) assignAttorney(row.id)
+    }
+    const setRepresentation = (status) => {
+      if (status === 'pro_se') {
+        edit({ representation_status: 'pro_se', attorney_directory_id: '', attorney_name: '', attorney_email: '', attorney_firm: '', attorney_phone: '' })
+      } else {
+        edit({ representation_status: status })
+      }
+    }
+    const toggleFamilyRole = (role) => {
+      const roles = Array.isArray(party.family_roles) ? party.family_roles : []
+      const next = roles.includes(role) ? roles.filter((value) => value !== role) : [...roles, role]
+      edit({ family_roles: next })
+    }
+    const openBlankSlot = () => {
+      if (String(party.id || '').includes('-blank-')) { addLitigationMatterParty(matter.id); return }
+      toggleExpanded()
     }
 
     if (isFilingFiler) {
@@ -20558,16 +20646,81 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
       )
     }
 
+    if (isBlankSlot) {
+      return (
+        <td key={party.id || index} style={{ padding: 6, borderTop: '1px solid #e2e8f0', borderRight: '2px solid #cbd5e1', verticalAlign: 'top' }}>
+          <div style={{ minHeight: 132, padding: 10, borderRadius: 7, border: '1px dashed #cbd5e1', background: '#fff', display: 'grid', placeItems: 'center', alignContent: 'center', gap: 6 }}>
+            <button type="button" onClick={openBlankSlot}>Add Party</button>
+          </div>
+        </td>
+      )
+    }
+
+    const resolvedAttorneyName = party.attorney_name || (party.attorney_directory_id ? (attorneyDirectoryById(party.attorney_directory_id)?.name || '') : '') || party.attorney_email
+
     return (
       <td key={party.id || index} style={{ padding: 6, borderTop: '1px solid #e2e8f0', borderRight: '2px solid #cbd5e1', verticalAlign: 'top' }}>
         <div style={{ display: 'grid', gap: 6, padding: 7, borderRadius: 7, border: `${isClientCell ? 3 : 1}px solid ${partyColor}`, background: partyFill }}>
           {!isExpanded ? (
-            <div style={{ display: 'grid', gap: 3, cursor: 'pointer' }} onClick={toggleExpanded} title="Expand this party">
-              <div style={{ fontWeight: 800, fontSize: 13 }}>{party.name || party.role || (isAppointment ? 'Appointment' : 'Party')}</div>
-              <div style={{ fontSize: 11, color: '#64748b' }}>{isAppointment ? (attorneyType || 'Appointment') : (party.role || (party.source === 'client' ? 'Client' : party.source === 'opposing' ? 'Opposing' : 'Other'))}</div>
-              {!isClientCell && !isAppointment && (party.attorney_name || party.attorney_email) && <div style={{ fontSize: 11, color: '#64748b' }}>Atty: {party.attorney_name || party.attorney_email}{attorneyType ? ` · ${attorneyType}` : ''}</div>}
-              {Object.entries(party.associated_pleadings || {}).map(([slotKey, filing]) => filing?.webUrl ? <a key={slotKey} href={filing.webUrl} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()} style={{ fontSize: 11 }} title={filing.name}>{({ petition: 'Petition', amended_petition: 'Amended Petition', counterpetition: 'Counterpetition', answer: 'Answer' })[slotKey] || slotKey}</a> : null)}
-              <button type="button" onClick={(event) => { event.stopPropagation(); toggleExpanded() }}>Edit</button>
+            <div style={{ display: 'grid', gap: 6 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: isClientCell ? '30px 1fr' : '1fr', gap: 7, alignItems: 'start', cursor: 'pointer' }} onClick={toggleExpanded} title="Expand this party">
+                {isClientCell && (
+                  <div style={{ display: 'grid', justifyItems: 'center', gap: 1, paddingTop: 2 }} title="My client">
+                    <MioShieldIcon size={26} color="#1d4ed8" />
+                    <span style={{ fontSize: 8, fontWeight: 900, letterSpacing: 0.3, color: '#1d4ed8', textAlign: 'center', lineHeight: 1.1 }}>MY<br />CLIENT</span>
+                  </div>
+                )}
+                <div style={{ display: 'grid', gap: 4, minWidth: 0 }}>
+                  <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: 0.5, color: litigationTrackAccentColor(partyColor), textTransform: 'uppercase' }}>{isAppointment ? 'Appointment' : (party.role || (party.source === 'client' ? 'Client' : party.source === 'opposing' ? 'Opposing' : 'Party'))}</div>
+                  <div style={{ fontWeight: 800, fontSize: 14, color: '#0f172a', wordBreak: 'break-word' }}>{party.name || (isAppointment ? 'Unnamed appointment' : 'Unnamed party')}</div>
+                  {familyRoleLabel(party) && <div style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>{familyRoleLabel(party)}</div>}
+                  {isAppointment ? (
+                    isSpecialCounsel(party) ? (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, flexWrap: 'wrap' }}>
+                        <MioStarIcon filled size={13} gold />
+                        <strong style={{ color: '#334155' }}>{attorneyType}</strong>
+                        <MioStarIcon filled size={13} gold />
+                      </div>
+                    ) : null
+                  ) : representation.kind === 'special' ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, flexWrap: 'wrap' }}>
+                      <MioStarIcon filled size={13} gold />
+                      <strong style={{ color: '#334155', wordBreak: 'break-word' }}>{resolvedAttorneyName || 'Special counsel'}</strong>
+                      <span style={{ color: '#b45309', fontWeight: 700 }}>· {representation.label}</span>
+                      <MioStarIcon filled size={13} gold />
+                    </div>
+                  ) : representation.kind === 'attorney' ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, fontWeight: 700, color: '#334155' }}>
+                      <MioGavelIcon size={14} />
+                      <span style={{ wordBreak: 'break-word' }}>{attorneyDisplayName(resolvedAttorneyName)}</span>
+                    </div>
+                  ) : representation.kind === 'pro_se' ? (
+                    <div style={{ display: 'inline-flex', justifySelf: 'start', padding: '1px 7px', borderRadius: 999, fontSize: 10, fontWeight: 800, letterSpacing: 0.5, color: '#7c2d12', background: '#ffedd5', border: '1px solid #fdba74' }}>PRO SE</div>
+                  ) : (
+                    <div style={{ fontSize: 11, color: '#94a3b8' }}>Attorney not recorded</div>
+                  )}
+                  {pleadingFamiliesList.map((family) => (
+                    <div key={family.family} style={{ display: 'grid', gap: 1 }}>
+                      {family.primary?.filing?.webUrl ? (
+                        <a href={family.primary.filing.webUrl} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()} style={{ fontSize: 11, fontWeight: 700 }} title={family.primary.filing.name}>{pleadingVersionLabel(family.family, family.primary.version)}</a>
+                      ) : (
+                        <span style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>{pleadingVersionLabel(family.family, family.primary?.version ?? 0)}</span>
+                      )}
+                      {family.entries.filter((entry) => entry !== family.primary).map((entry) => (
+                        entry.filing?.webUrl ? <a key={entry.slotKey} href={entry.filing.webUrl} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()} style={{ fontSize: 10, color: '#64748b' }} title={entry.filing.name}>{pleadingVersionLabel(family.family, entry.version)}</a> : null
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
+                {!isDerived && (
+                  <button type="button" onClick={(event) => { event.stopPropagation(); toggleLitigationPartyVerification(matter.id, editIndex, party) }} title={verification.verified ? `Verified${verification.verified_at ? ` ${verification.verified_at}` : ''}` : 'Not verified — click to confirm this party is correct'} aria-label={verification.verified ? 'Mark as unverified' : 'Confirm this party is correct'} style={{ display: 'inline-flex', alignItems: 'center', background: 'transparent', border: 'none', cursor: 'pointer', padding: 2 }}>
+                    <MioStarIcon filled={verification.verified} size={18} />
+                  </button>
+                )}
+                <button type="button" onClick={(event) => { event.stopPropagation(); toggleExpanded() }}>Edit</button>
+              </div>
             </div>
           ) : (
             <>
@@ -20610,18 +20763,36 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
               {options('party_type').map((option) => <option key={option.id} value={option.name}>{option.name}</option>)}
             </select>
           </div>
+          {!isDerived && (
+            <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12 }}>
+              <input type="checkbox" checked={party.is_client === true} onChange={(event) => edit({ is_client: event.target.checked })} />
+              <span><strong>Client</strong> — show the MY CLIENT shield</span>
+            </label>
+          )}
           <input value={party.name || ''} onChange={(event) => edit({ name: event.target.value })} placeholder="Party name" />
           <input value={party.email || ''} onChange={(event) => edit({ email: event.target.value })} placeholder="Party email" />
+          <div style={{ display: 'grid', gap: 5, padding: 6, borderRadius: 6, border: '1px dashed #cbd5e1' }}>
+            <div style={{ fontSize: 11, fontWeight: 800, color: '#475569' }}>Family roles (Mom / Dad / Husband / Wife)</div>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              {FAMILY_ROLE_OPTIONS.map((role) => (
+                <label key={role} style={{ display: 'flex', gap: 4, alignItems: 'center', fontSize: 12 }}>
+                  <input type="checkbox" checked={(Array.isArray(party.family_roles) ? party.family_roles : []).includes(role)} onChange={() => toggleFamilyRole(role)} />
+                  <span>{role}</span>
+                </label>
+              ))}
+            </div>
+          </div>
           {String(party.id || '').startsWith('filing-filer-') && <div style={{ fontSize: 11, color: '#64748b' }}>Assigned from a Service Emails filing</div>}
           <div style={{ display: 'grid', gap: 5, padding: 6, borderRadius: 6, border: attorneyColor ? `1px solid ${attorneyColor}` : '1px dashed #cbd5e1', background: attorneyFill }}>
-            <div style={{ fontSize: 11, fontWeight: 800, color: attorneyColor ? litigationTrackAccentColor(attorneyColor) : '#64748b' }}>Party attorney</div>
-            <select aria-label="Attorney" value={party.attorney_directory_id || ''} onChange={(event) => assignAttorney(event.target.value)}>
-              <option value="">Choose attorney…</option>
-              {attorneyDirectory.filter((item) => item.name).map((item) => <option key={item.id} value={item.id}>{item.name}{item.firm ? ` — ${item.firm}` : ''}</option>)}
+            <div style={{ fontSize: 11, fontWeight: 800, color: attorneyColor ? litigationTrackAccentColor(attorneyColor) : '#64748b' }}>Representation</div>
+            <select aria-label="Representation" value={party.representation_status || 'not_recorded'} onChange={(event) => setRepresentation(event.target.value)}>
+              {REPRESENTATION_STATUS_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
+            <div style={{ fontSize: 11, fontWeight: 800, color: attorneyColor ? litigationTrackAccentColor(attorneyColor) : '#64748b' }}>Party attorney</div>
+            <AttorneySearchComboBox value={party.attorney_directory_id || ''} directory={attorneyDirectory.filter((item) => item.name)} placeholder="Search attorneys…" onSelect={assignAttorney} />
             <select aria-label="Attorney type" value={attorneyType} onChange={(event) => edit({ attorney_type: event.target.value })}>
               <option value="">Attorney type…</option>
-              <option value="Party Attorney">Party Attorney</option>
+              {attorneyTypeOptions.map((option) => <option key={option.id} value={option.name}>{option.name}</option>)}
             </select>
             <input value={party.attorney_name || ''} onChange={(event) => edit({ attorney_name: event.target.value })} placeholder="Attorney name" />
             <input value={party.attorney_email || ''} onChange={(event) => edit({ attorney_email: event.target.value })} placeholder="Attorney email" />
