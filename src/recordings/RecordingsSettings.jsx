@@ -16,6 +16,31 @@ export default function RecordingsSettings({ onBack }) {
   }
   useEffect(() => { load() }, [])
 
+  const [plaud, setPlaud] = useState(null)
+  const [plaudBusy, setPlaudBusy] = useState(false)
+  const [plaudResult, setPlaudResult] = useState(null)
+
+  const loadPlaud = async () => { try { setPlaud(await recordingsClient.plaudStatus()) } catch {} }
+  useEffect(() => { loadPlaud() }, [])
+
+  const connectPlaud = async () => {
+    setPlaudBusy(true); setError('')
+    try {
+      const { authorizeUrl } = await recordingsClient.plaudAuthorize()
+      window.location.href = authorizeUrl
+    } catch (e) { setError(e.message); setPlaudBusy(false) }
+  }
+  const disconnectPlaud = async () => {
+    setPlaudBusy(true); setError('')
+    try { setPlaud(await recordingsClient.plaudDisconnect()) }
+    catch (e) { setError(e.message) } finally { setPlaudBusy(false); loadPlaud() }
+  }
+  const testPlaud = async () => {
+    setPlaudBusy(true); setError(''); setPlaudResult(null)
+    try { setPlaudResult(await recordingsClient.plaudTest()) }
+    catch (e) { setError(e.message) } finally { setPlaudBusy(false) }
+  }
+
   const test = async () => {
     setBusy(true); setError('')
     try { setStatus(await recordingsClient.status()); setSyncResult(null) }
@@ -59,6 +84,34 @@ export default function RecordingsSettings({ onBack }) {
           </div>
         ))}
         {(!status || (status.providers || []).length === 0) && <div className="mio-rec-empty">Loading provider status…</div>}
+      </div>
+
+      <div className="mio-rec-card" style={{ background: '#f0fdfa', border: '1px solid #99f6e4' }}>
+        <div className="mio-rec-title">PLAUD <span className={`mio-rec-badge plaud`}>plaud</span></div>
+        <div className="mio-rec-meta" style={{ marginTop: 4 }}>
+          <span>{plaud?.connected ? 'Connected' : 'Not connected'}</span>
+          {plaud?.account && <span>{plaud.account}</span>}
+        </div>
+        <div className="mio-rec-hint" style={{ marginTop: 6 }}>
+          Connects to the PLAUD MCP server (https://mcp.plaud.ai/mcp) via browser OAuth. Recording metadata, transcripts, summaries and audio download links sync automatically once connected.
+        </div>
+        <div className="mio-rec-meta" style={{ marginTop: 8, gap: 8 }}>
+          {!plaud?.connected ? (
+            <button className="mio-rec-btn primary" onClick={connectPlaud} disabled={plaudBusy}>Connect PLAUD</button>
+          ) : (
+            <>
+              <button className="mio-rec-btn" onClick={testPlaud} disabled={plaudBusy}>Test PLAUD retrieval</button>
+              <button className="mio-rec-btn" onClick={disconnectPlaud} disabled={plaudBusy}>Disconnect</button>
+            </>
+          )}
+        </div>
+        {plaudResult && (
+          <div className="mio-rec-hint" style={{ marginTop: 6 }}>
+            Test: {plaudResult.recordingsFound} recording(s) found
+            {plaudResult.transcriptSegments != null ? ` · ${plaudResult.transcriptSegments} transcript segment(s)` : ''}
+            {plaudResult.transcriptError ? ` · transcript: ${plaudResult.transcriptError}` : ''}
+          </div>
+        )}
       </div>
 
       <div className="mio-rec-card" style={{ background: '#f8fafc' }}>

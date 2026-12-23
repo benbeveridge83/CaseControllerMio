@@ -16,6 +16,9 @@ import * as graph from '../lib/paralegal/microsoft/graph.js'
 import { RECORDING_SOURCES, RECORDING_STATUS, DEPARTMENTS } from '../lib/recordings/providers.js'
 import { SYNTHETIC_DIRECTORY, SYNTHETIC_CONTACTS } from '../lib/recordings/fixtures.js'
 import { assertDepartmentAccess, assertFirmWide, scopeFromMemberships, canAccessDepartment, isFirmWide, canAccessAccounting } from '../lib/recordings/access.js'
+import { createPlaudConnection } from '../lib/recordings/plaudConnection.js'
+import { buildAuthorizationUrl, generatePkcePair } from '../lib/recordings/plaudMcp.js'
+import { signState } from '../lib/recordings/plaudOauth.js'
 
 function mockAdapters() {
   return [
@@ -31,7 +34,18 @@ function resolveDeps(deps) {
     directory: deps?.directory || SYNTHETIC_DIRECTORY,
     contacts: deps?.contacts || SYNTHETIC_CONTACTS,
     complete: deps?.complete !== undefined ? deps.complete : createSemanticCompleter(),
+    plaudConnection: deps?.plaudConnection || createPlaudConnection(),
   }
+}
+
+// Swap the mock PLAUD adapter for the live MCP-backed one when the account is
+// connected; otherwise keep the mock so the pipeline still runs on synthetic data.
+async function resolveAdapters(deps) {
+  const realPlaud = await deps.plaudConnection.getAdapter().catch(() => null)
+  return [
+    { provider: RECORDING_SOURCES.PLAUD, adapter: realPlaud || createPlaudAdapter() },
+    { provider: RECORDING_SOURCES.SANGOMA, adapter: createSangomaAdapter() },
+  ]
 }
 
 // Throw unless the requesting user may access the given department. Unrestricted
@@ -85,6 +99,10 @@ export default async function handler(req, res) {
       case 'grant_membership': return grantMembership(req, res, deps)
       case 'revoke_membership': return revokeMembership(req, res, deps)
       case 'list_memberships': return listMemberships(req, res, deps)
+      case 'plaud_authorize': return plaudAuthorize(req, res, deps)
+      case 'plaud_status': return plaudStatus(req, res, deps)
+      case 'plaud_disconnect': return plaudDisconnect(req, res, deps)
+      case 'plaud_test': return plaudTest(req, res, deps)
       default: return res.status(404).json({ ok: false, error: 'Unknown Recordings action.' })
     }
   } catch (error) {
@@ -94,7 +112,9 @@ export default async function handler(req, res) {
 }
 
 async function status(req, res, deps) {
-  const providers = await Promise.all(deps.adapters.map(async ({ provider, adapter }) => {
+  const adapters = await resolveAdapters(deps)
+  const plaud = await deps.plaudConnection.getStatus().catch(() => ({ connected: false }))
+  const providers = await Promise.all(adapters.map(async ({ provider, adapter }) => {
     try {
       const h = await adapter.health()
       return { provider, connected: Boolean(h.connected), account: h.account || null, supports: adapter.supports }
@@ -102,11 +122,11 @@ async function status(req, res, deps) {
       return { provider, connected: false, error: e.message }
     }
   }))
-  return res.status(200).json({ ok: true, providers, note: 'Mock adapters — no real provider accounts accessed.' })
+  return res.status(200).json({ ok: true, providers, plaud, note: 'PLAUD connects via the live MCP server when authorized.' })
 }
 
 async function sync(req, res, deps) {
-  const service = createSyncService({ store: deps.store, adapters: deps.adapters, directory: deps.directory, contacts: deps.contacts, complete: deps.complete })
+  const service = createSyncService({ store: deps.store, adapters: await resolveAdapters(deps), directory: deps.directory, contacts: deps.contacts, complete: deps.complete })
   const result = await service.runSync({ after: req.query?.after || null })
   return res.status(200).json(result)
 }
@@ -261,4 +281,54 @@ async function listMemberships(req, res, deps) {
   await requireFirmWide(deps)
   const memberships = await deps.store.listMemberships()
   return res.status(200).json({ ok: true, memberships })
+}
+
+// --- PLAUD MCP OAuth + live connection -----------------------------------------
+
+function redirectBase(req) {
+  const proto = req.headers?.['x-forwarded-proto'] || 'https'
+  const host = req.headers?.host || 'case-controller-mio.vercel.app'
+  return `${proto}://${host}`
+}
+
+async function plaudAuthorize(req, res, deps) {
+  const cfg = deps.plaudConnection.cfg
+  if (!cfg.encKey) {
+    return res.status(503).json({ ok: false, error: 'PLAUD OAuth is not configured (RECORDINGS_ENC_KEY is missing).' })
+  }
+  const { codeVerifier, codeChallenge } = await generatePkcePair()
+  const state = signState({ codeVerifier, ts: Date.now() }, cfg.encKey)
+  const redirectUri = cfg.redirectUri || `${redirectBase(req)}/api/plaud/callback`
+  const authorizeUrl = buildAuthorizationUrl({
+    authorizationUrl: cfg.authorizationUrl,
+    clientId: cfg.clientId,
+    redirectUri,
+    scopes: cfg.scopes,
+    codeChallenge,
+    state,
+  })
+  return res.status(200).json({ ok: true, authorizeUrl })
+}
+
+async function plaudStatus(req, res, deps) {
+  const status = await deps.plaudConnection.getStatus().catch(() => ({ connected: false }))
+  return res.status(200).json({ ok: true, ...status })
+}
+
+async function plaudDisconnect(req, res, deps) {
+  await deps.plaudConnection.disconnect()
+  return res.status(200).json({ ok: true, connected: false })
+}
+
+async function plaudTest(req, res, deps) {
+  const adapter = await deps.plaudConnection.getAdapter().catch(() => null)
+  if (!adapter) return res.status(409).json({ ok: false, error: 'PLAUD is not connected. Connect the account first.' })
+  const recent = await adapter.listRecent({})
+  const sample = recent.slice(0, 3).map((r) => ({ id: r.sourceRecordingId, title: r.title, startedAt: r.startedAt, durationSec: r.durationSec }))
+  let transcriptSegments = null
+  let transcriptError = null
+  if (recent[0]) {
+    try { transcriptSegments = (await adapter.getTranscript(recent[0].sourceRecordingId)).length } catch (e) { transcriptError = e.message }
+  }
+  return res.status(200).json({ ok: true, recordingsFound: recent.length, sample, transcriptSegments, transcriptError })
 }
