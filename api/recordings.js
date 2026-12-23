@@ -7,6 +7,7 @@
 import { requireParalegalUser } from '../lib/paralegal/auth.js'
 import { createRecordingStore } from '../lib/recordings/store.js'
 import { createPlaudAdapter } from '../lib/recordings/plaudAdapter.js'
+import { createPlaudCli } from '../lib/recordings/plaudCli.js'
 import { createSangomaAdapter } from '../lib/recordings/sangomaAdapter.js'
 import { predictMatterSemantic, createSemanticCompleter } from '../lib/recordings/semanticPrediction.js'
 import { createSyncService } from '../lib/recordings/syncService.js'
@@ -17,9 +18,23 @@ import { RECORDING_SOURCES, RECORDING_STATUS, DEPARTMENTS } from '../lib/recordi
 import { SYNTHETIC_DIRECTORY, SYNTHETIC_CONTACTS } from '../lib/recordings/fixtures.js'
 import { assertDepartmentAccess, assertFirmWide, scopeFromMemberships, canAccessDepartment, isFirmWide, canAccessAccounting } from '../lib/recordings/access.js'
 
-function mockAdapters() {
+// Build the PLAUD adapter. Real CLI bridge when PLAUD is enabled (PLAUD_ENABLED or
+// PLAUD_CLI_PATH set); otherwise the synthetic mock for safe testing.
+function plaudConfigured(env = process.env) {
+  return String(env.PLAUD_ENABLED || '').trim() === '1' || Boolean(String(env.PLAUD_CLI_PATH || '').trim())
+}
+
+function resolvePlaudAdapter(env = process.env) {
+  if (plaudConfigured(env)) {
+    const cli = createPlaudCli({ bin: String(env.PLAUD_CLI_PATH || 'plaud').trim() })
+    return createPlaudAdapter({ cli })
+  }
+  return createPlaudAdapter() // mock
+}
+
+function resolveAdapters() {
   return [
-    { provider: RECORDING_SOURCES.PLAUD, adapter: createPlaudAdapter() },
+    { provider: RECORDING_SOURCES.PLAUD, adapter: resolvePlaudAdapter() },
     { provider: RECORDING_SOURCES.SANGOMA, adapter: createSangomaAdapter() },
   ]
 }
@@ -27,7 +42,7 @@ function mockAdapters() {
 function resolveDeps(deps) {
   return {
     store: deps?.store || createRecordingStore(),
-    adapters: deps?.adapters || mockAdapters(),
+    adapters: deps?.adapters || resolveAdapters(),
     directory: deps?.directory || SYNTHETIC_DIRECTORY,
     contacts: deps?.contacts || SYNTHETIC_CONTACTS,
     complete: deps?.complete !== undefined ? deps.complete : createSemanticCompleter(),
@@ -85,6 +100,7 @@ export default async function handler(req, res) {
       case 'grant_membership': return grantMembership(req, res, deps)
       case 'revoke_membership': return revokeMembership(req, res, deps)
       case 'list_memberships': return listMemberships(req, res, deps)
+      case 'plaud_status': return plaudStatus(req, res, deps)
       default: return res.status(404).json({ ok: false, error: 'Unknown Recordings action.' })
     }
   } catch (error) {
@@ -97,12 +113,29 @@ async function status(req, res, deps) {
   const providers = await Promise.all(deps.adapters.map(async ({ provider, adapter }) => {
     try {
       const h = await adapter.health()
-      return { provider, connected: Boolean(h.connected), account: h.account || null, supports: adapter.supports }
+      return { provider, connected: Boolean(h.connected), account: h.account || null, supports: adapter.supports, note: h.note || null }
     } catch (e) {
       return { provider, connected: false, error: e.message }
     }
   }))
-  return res.status(200).json({ ok: true, providers, note: 'Mock adapters — no real provider accounts accessed.' })
+  const plaudReal = plaudConfigured()
+  return res.status(200).json({ ok: true, providers, plaud: { real: plaudReal }, note: plaudReal ? 'PLAUD uses the CLI bridge.' : 'Mock adapters — no real provider accounts accessed.' })
+}
+
+async function plaudStatus(req, res, deps) {
+  const plaud = deps.adapters.find((a) => a.provider === RECORDING_SOURCES.PLAUD)?.adapter
+  const h = await plaud.health()
+  const real = plaudConfigured()
+  return res.status(200).json({
+    ok: true,
+    real,
+    connected: Boolean(h.connected),
+    account: h.account || null,
+    error: h.error || null,
+    instructions: real
+      ? 'Run `npm install -g @plaud-ai/cli` on the managed worker, then `plaud login` and click Authorize in the browser. PLAUD tokens stay on the worker (~/.plaud/tokens.json).'
+      : 'PLAUD is not enabled (mock). Set PLAUD_ENABLED=1 and PLAUD_CLI_PATH to enable the real CLI bridge.',
+  })
 }
 
 async function sync(req, res, deps) {

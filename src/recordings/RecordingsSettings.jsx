@@ -5,13 +5,17 @@ import './recordings.css'
 
 export default function RecordingsSettings({ onBack }) {
   const [status, setStatus] = useState(null)
+  const [plaud, setPlaud] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [syncResult, setSyncResult] = useState(null)
 
   const load = async () => {
     setBusy(true); setError('')
-    try { setStatus(await recordingsClient.status()) }
+    try {
+      setStatus(await recordingsClient.status())
+      setPlaud(await recordingsClient.plaudStatus())
+    }
     catch (e) { setError(e.message) } finally { setBusy(false) }
   }
   useEffect(() => { load() }, [])
@@ -59,6 +63,17 @@ export default function RecordingsSettings({ onBack }) {
           </div>
         ))}
         {(!status || (status.providers || []).length === 0) && <div className="mio-rec-empty">Loading provider status…</div>}
+      </div>
+
+      <div className="mio-rec-card" style={{ background: '#f8fafc' }}>
+        <div className="mio-rec-title">PLAUD connection</div>
+        <div className="mio-rec-meta" style={{ marginTop: 4 }}>
+          {plaud?.real ? <span>Using the real CLI bridge</span> : <span style={{ color: '#b45309' }}>Mock adapter (PLAUD not enabled)</span>}
+          {plaud?.real && <span>{plaud.connected ? 'Connected' : 'Not authenticated'}</span>}
+          {plaud?.account && <span>{plaud.account}</span>}
+        </div>
+        {plaud?.error && <div className="mio-rec-conflict" style={{ marginTop: 6 }}>{plaud.error}</div>}
+        <div className="mio-rec-hint" style={{ marginTop: 6, lineHeight: 1.6 }}>{plaud?.instructions || 'Loading PLAUD status…'}</div>
       </div>
 
       <div className="mio-rec-card" style={{ background: '#f8fafc' }}>

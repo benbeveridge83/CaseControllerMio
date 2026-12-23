@@ -5,30 +5,19 @@
 | Email | User id | Proposed permission |
 | --- | --- | --- |
 | `ben@beveridgelawfirm.com` | `726c048e-cc35-4364-b17f-acaf64bcf293` | **Firm-wide** (`*`) — owner/administrator |
-| `scott.wedge@ymail.com` | `cfc208fa-5590-4045-b6e7-198d2c65161f` | **Personal Injury only** (`personal_injury`) |
+| `scott.wedge@ymail.com` | `cfc208fa-5590-4045-b6e7-198d2c65161f` | **DO NOT GRANT** (you will confirm the intended PI colleague separately) |
 
-## ⚠️ Blocking issue: the colleague's email is not a firm domain
+## ⚠️ Note on the colleague's email domain
 
-`scott.wedge@ymail.com` does not end in `@beveridgelawfirm.com`, so the existing
-firm-staff gates — `requireParalegalUser` (API) and `is_firm_staff()` (RLS) —
-would **deny him entirely**, regardless of any department grant.
+Any department-restricted colleague whose email is **not** `@beveridgelawfirm.com`
+(e.g. the `@ymail.com` address above) is denied entirely by the existing firm-staff
+domain gate (`requireParalegalUser` / `is_firm_staff()`), regardless of grants. When
+you confirm the intended PI colleague, you must also add them to an explicit staff
+allowlist (`MIO_STAFF_EMAILS`) or give them a firm address.
 
-To grant him Personal-Injury-only access you must first add him to an explicit
-staff allowlist (not infer from email domain). Options:
+## Resulting access matrix (after the confirmed colleague is granted)
 
-1. **Recommended — configurable allowlist**: add a `MIO_STAFF_EMAILS` (or
-   `MIO_DEPARTMENT_STAFF_EMAILS`) env var / a `mio_staff_allowlist` table, and
-   update `requireParalegalUser` + `is_firm_staff()` to accept those addresses in
-   addition to `@beveridgelawfirm.com`. Add `scott.wedge@ymail.com` there.
-2. Give him a `@beveridgelawfirm.com` address (e.g. a licensed alias).
-
-Once he passes the staff gate, grant `personal_injury` (NOT `'*'`) via the
-explicit grant migration (`20261223030100_firm_wide_grants_explicit.sql`) or the
-Connections → Recordings screen.
-
-## Resulting access matrix (after the above fix)
-
-| Surface | `ben@` (firm-wide) | `scott@` (PI-only) |
+| Surface | `ben@` (firm-wide) | confirmed PI colleague |
 | --- | --- | --- |
 | Personal Injury recordings/matters | ✅ | ✅ |
 | Family Law recordings/matters | ✅ | ❌ |
@@ -40,5 +29,7 @@ Connections → Recordings screen.
 ## Approve / edit
 
 Reply with the exact list of firm-wide vs department-restricted users (and their
-emails) and I'll encode it into `20261223030100_firm_wide_grants_explicit.sql` and
-the staff allowlist.
+emails), and I'll encode it into `20261223030100_firm_wide_grants_explicit.sql` and
+the staff allowlist. Until then, **no one but `ben@beveridgelawfirm.com` is
+firm-wide, and Scott Wedge is not granted access.**
+

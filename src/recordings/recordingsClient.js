@@ -43,4 +43,5 @@ export const recordingsClient = {
   grantMembership: (userId, department) => request('grant_membership', { method: 'POST', body: { userId, department } }),
   revokeMembership: (userId, department) => request('revoke_membership', { method: 'POST', body: { userId, department } }),
   listMemberships: () => request('list_memberships'),
+  plaudStatus: () => request('plaud_status'),
 }

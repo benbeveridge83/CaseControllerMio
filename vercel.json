@@ -206,6 +206,10 @@
       "destination": "/api/recordings.js?action=list_memberships"
     },
     {
+      "source": "/api/recordings/plaud-status",
+      "destination": "/api/recordings.js?action=plaud_status"
+    },
+    {
       "source": "/api/recordings/matter",
       "destination": "/api/recordings.js?action=matter"
     }
