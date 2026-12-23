@@ -4607,15 +4607,22 @@ const billingImportantFieldStyle = {
 
 function RichTextBox({ value = '', onChange, placeholder = '', minHeight = 110 }) {
   const editorRef = useRef(null)
+  const focusedRef = useRef(false)
 
+  // Sync external value changes into the editor only when the user is not
+  // actively typing. Writing innerHTML while the editor is focused would
+  // overwrite the user's input and move the caret, which made the field feel
+  // like it refused to accept text.
   useEffect(() => {
-    if (editorRef.current && editorRef.current.innerHTML !== (value || '')) {
+    if (!editorRef.current) return
+    if (focusedRef.current) return
+    if (editorRef.current.innerHTML !== (value || '')) {
       editorRef.current.innerHTML = value || ''
     }
   }, [value])
 
-  function runCommand(command) {
-    document.execCommand(command, false, null)
+  function runCommand(command, valueArg = null) {
+    document.execCommand(command, false, valueArg)
     onChange(editorRef.current?.innerHTML || '')
   }
 
@@ -4636,26 +4643,29 @@ function RichTextBox({ value = '', onChange, placeholder = '', minHeight = 110 }
   return (
     <div style={{ border: '1px solid #ccc', borderRadius: 4, background: 'white' }}>
       <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', borderBottom: '1px solid #ddd', padding: 6, background: '#f7f7f7' }}>
-        <button type="button" onClick={() => runCommand('bold')}><strong>B</strong></button>
-        <button type="button" onClick={() => runCommand('italic')}><em>I</em></button>
-        <button type="button" onClick={() => runCommand('underline')}><u>U</u></button>
-        <button type="button" onClick={() => { document.execCommand('formatBlock', false, 'h2'); onChange(editorRef.current?.innerHTML || '') }}>H2</button>
-        <button type="button" onClick={() => { document.execCommand('formatBlock', false, 'h3'); onChange(editorRef.current?.innerHTML || '') }}>H3</button>
-        <button type="button" onClick={() => { document.execCommand('formatBlock', false, 'p'); onChange(editorRef.current?.innerHTML || '') }}>P</button>
-        <button type="button" onClick={() => runCommand('insertOrderedList')}>1.</button>
-        <button type="button" onClick={() => runCommand('insertUnorderedList')}>•</button>
-        <button type="button" onClick={() => runCommand('indent')}>Indent</button>
-        <button type="button" onClick={() => runCommand('outdent')}>Outdent</button>
+        <button type="button" aria-label="Bold" title="Bold" onMouseDown={(e) => e.preventDefault()} onClick={() => runCommand('bold')}><strong>B</strong></button>
+        <button type="button" aria-label="Italic" title="Italic" onMouseDown={(e) => e.preventDefault()} onClick={() => runCommand('italic')}><em>I</em></button>
+        <button type="button" aria-label="Underline" title="Underline" onMouseDown={(e) => e.preventDefault()} onClick={() => runCommand('underline')}><u>U</u></button>
+        <button type="button" aria-label="Heading 2" title="Heading 2" onMouseDown={(e) => e.preventDefault()} onClick={() => runCommand('formatBlock', 'h2')}>H2</button>
+        <button type="button" aria-label="Heading 3" title="Heading 3" onMouseDown={(e) => e.preventDefault()} onClick={() => runCommand('formatBlock', 'h3')}>H3</button>
+        <button type="button" aria-label="Paragraph" title="Paragraph" onMouseDown={(e) => e.preventDefault()} onClick={() => runCommand('formatBlock', 'p')}>P</button>
+        <button type="button" aria-label="Ordered list" title="Ordered list" onMouseDown={(e) => e.preventDefault()} onClick={() => runCommand('insertOrderedList')}>1.</button>
+        <button type="button" aria-label="Unordered list" title="Unordered list" onMouseDown={(e) => e.preventDefault()} onClick={() => runCommand('insertUnorderedList')}>•</button>
+        <button type="button" aria-label="Indent" title="Indent" onMouseDown={(e) => e.preventDefault()} onClick={() => runCommand('indent')}>Indent</button>
+        <button type="button" aria-label="Outdent" title="Outdent" onMouseDown={(e) => e.preventDefault()} onClick={() => runCommand('outdent')}>Outdent</button>
         <span style={{ fontSize: 12, color: '#666', alignSelf: 'center' }}>Paste images directly into the box</span>
       </div>
       <div
         ref={editorRef}
         contentEditable
         suppressContentEditableWarning
+        tabIndex={0}
         data-placeholder={placeholder}
+        onFocus={() => { focusedRef.current = true }}
+        onBlur={() => { focusedRef.current = false }}
         onInput={(e) => onChange(e.currentTarget.innerHTML)}
         onPaste={handlePaste}
-        style={{ minHeight, padding: 8, outline: 'none', overflow: 'auto' }}
+        style={{ minHeight, padding: 8, outline: 'none', overflow: 'auto', cursor: 'text' }}
       />
     </div>
   )
@@ -11144,7 +11154,7 @@ function App() {
       assign_date: new Date().toISOString().slice(0, 10),
       task_category: template.parent_name || '',
       task_subcategory: template.name || '',
-      assigned_user_ids: meta.assigned_user_id ? [meta.assigned_user_id] : [],
+      assigned_user_ids: meta.assigned_user_id ? [meta.assigned_user_id] : defaultTaskAssignedUserIds(),
       template_subparts: meta.subparts || [],
       task_priority: meta.task_priority || 'normal',
       mark_review_when: meta.mark_review_when || '',
@@ -11162,6 +11172,10 @@ function App() {
 
   function getLoggedInTeamMember() {
     return team.find((member) => member.email?.toLowerCase() === session?.user?.email?.toLowerCase())
+  }
+
+  function defaultTaskAssignedUserIds() {
+    return currentTeamMember?.id ? [currentTeamMember.id] : []
   }
 
   function taskAssignmentsFor(taskId) {
@@ -11248,13 +11262,14 @@ function App() {
     return ageOutlineColor(task.status_changed_at || task.created_at)
   }
 
-  function taskCategoriesByCount() {
+  function taskCategoriesByCount(list) {
+    const source = list || filteredTasks()
     const activeCategories = options('task_category').map((option) => option.name)
-    const categoryNames = [...new Set([...activeCategories, ...tasks.map((task) => task.task_category || 'Uncategorized')])]
+    const categoryNames = [...new Set([...activeCategories, ...source.map((task) => task.task_category || 'Uncategorized')])]
 
     return categoryNames.sort((a, b) => {
-      const aCount = filteredTasks().filter((task) => (task.task_category || 'Uncategorized') === a).length
-      const bCount = filteredTasks().filter((task) => (task.task_category || 'Uncategorized') === b).length
+      const aCount = source.filter((task) => (task.task_category || 'Uncategorized') === a).length
+      const bCount = source.filter((task) => (task.task_category || 'Uncategorized') === b).length
       return bCount - aCount || a.localeCompare(b)
     })
   }
@@ -11274,6 +11289,157 @@ function App() {
       if (taskSortBy === 'newest') return new Date(b.created_at) - new Date(a.created_at)
       return new Date(a.created_at) - new Date(b.created_at)
     })
+  }
+
+  function matterFilteredTasks(matter) {
+    if (!matter) return filteredTasks()
+    const matterId = String(matter.id)
+    return filteredTasks().filter((task) => String(task.matter_id) === matterId)
+  }
+
+  function renderTaskFilters() {
+    return (
+      <>
+        <label>
+          Assigned to:{' '}
+          <select value={taskAssignedFilter} onChange={(e) => setTaskAssignedFilter(e.target.value)}>
+            <option value="all">All Users</option>
+            {team.filter((member) => member.is_active).map((member) => (
+              <option key={member.id} value={member.id}>{member.first_name} {member.last_name}</option>
+            ))}
+          </select>
+        </label>
+
+        <label>
+          Status:{' '}
+          <select value={taskStatusFilter} onChange={(e) => setTaskStatusFilter(e.target.value)}>
+            <option value="all">All</option>
+            {taskStatuses.map((status) => (
+              <option key={status} value={status}>{status}</option>
+            ))}
+          </select>
+        </label>
+
+        <label>
+          Sort by:{' '}
+          <select value={taskSortBy} onChange={(e) => setTaskSortBy(e.target.value)}>
+            <option value="oldest">Created: oldest to newest</option>
+            <option value="newest">Created: newest to oldest</option>
+          </select>
+        </label>
+      </>
+    )
+  }
+
+  function renderMatterTasksPanel(matter) {
+    return (
+      <div>
+        <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 20, flexWrap: 'wrap' }}>
+          <button type="button" onClick={() => openAddTaskWindow(matter?.id || '')} style={{ padding: '8px 14px', fontWeight: 'bold', background: '#2f6584', color: 'white', border: '1px solid #2f6584', borderRadius: 4 }}>Add Task</button>
+          <span style={{ color: '#64748b' }}>Showing tasks for {matter?.name || 'this matter'}</span>
+        </div>
+        <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 20, flexWrap: 'wrap' }}>
+          {renderTaskFilters()}
+        </div>
+        {renderTaskBoard(matterFilteredTasks(matter))}
+      </div>
+    )
+  }
+
+  function renderTaskBoard(list) {
+    const source = list || filteredTasks()
+    return (
+      <div style={{ display: 'flex', gap: 14, overflowX: 'auto', alignItems: 'flex-start', paddingBottom: 20 }}>
+        {taskCategoriesByCount(source).map((category) => {
+          const categoryTasks = source.filter((task) => (task.task_category || 'Uncategorized') === category)
+
+          return (
+            <div key={category} style={{ minWidth: 290, background: '#eee', border: '1px solid #ccc', borderRadius: 6 }}>
+              <div style={{ padding: 10, background: '#d9d9d9', borderBottom: '3px solid #3f6680', fontWeight: 'bold' }}>
+                {category} ({categoryTasks.length})
+              </div>
+
+              <div style={{ padding: 10 }}>
+                {categoryTasks.map((task) => (
+                  <div
+                    key={task.id}
+                    onClick={() => openTaskDetail(task)}
+                    onMouseEnter={() => {
+                      clearTimeout(taskHoverTimerRef.current)
+                      taskHoverTimerRef.current = setTimeout(() => setHoveredTaskId(task.id), 500)
+                    }}
+                    onMouseLeave={() => {
+                      clearTimeout(taskHoverTimerRef.current)
+                      setHoveredTaskId(null)
+                    }}
+                    style={{
+                      position: 'relative',
+                      background: currentUserWasTaggedAndHasNotOpened(task) ? '#ffd6d6' : 'white',
+                      border: `3px solid ${ageOutlineColor(task.created_at)}`,
+                      borderRadius: 6,
+                      padding: 10,
+                      marginBottom: 10,
+                      cursor: 'pointer',
+                      boxShadow: '0 1px 3px rgba(0,0,0,0.15)'
+                    }}
+                  >
+                    <strong>{task.title}</strong>
+                    <div style={{ fontSize: 13 }}>{task.task_category}{task.task_subcategory ? ` / ${task.task_subcategory}` : ''}</div>
+                    <div style={{ fontSize: 13 }}>
+                      <strong>Matter:</strong> {task.matters?.name}
+                    </div>
+                    <div style={{ fontSize: 13 }}>
+                      <strong>Client:</strong> {matterClientName(task)}
+                    </div>
+                    <div style={{ fontSize: 13 }}>
+                      <strong>Assigned:</strong> {assignedNames(task.id)}
+                    </div>
+                    {taskPriority(task) === 'high' && <div style={{ fontSize: 13, color: '#b84444', fontWeight: 'bold' }}>High priority</div>}
+
+                    {taskSubpartProgress(task).total > 0 && (
+                      <div style={{ fontSize: 13, marginTop: 5, fontWeight: 'bold' }}>
+                        {taskSubpartProgress(task).complete} out of {taskSubpartProgress(task).total} parts complete
+                      </div>
+                    )}
+
+                    {hoveredTaskId === task.id && taskSubpartProgress(task).total > 0 && (
+                      <div style={{ position: 'absolute', left: '100%', top: 0, marginLeft: 8, width: 260, background: 'white', border: '1px solid #8aa0b5', borderRadius: 4, padding: 10, zIndex: 50, boxShadow: '0 3px 12px rgba(0,0,0,0.25)' }}>
+                        <strong>Subparts</strong>
+                        {taskTemplateSubparts(task).map((subpart, index) => (
+                          <div key={index} style={{ marginTop: 6, color: completedTaskSubparts(task)[index] ? '#777' : '#222', background: completedTaskSubparts(task)[index] ? '#eeeeee' : 'transparent', padding: 4 }}>
+                            {completedTaskSubparts(task)[index] ? '✓' : '○'} {subpart.name || `Subpart ${index + 1}`}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <div style={{ marginTop: 8 }}>
+                      <select
+                        value={task.status}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => quickChangeTaskStatus(task, e.target.value)}
+                        style={{
+                          border: `3px solid ${statusOutlineColor(task)}`,
+                          padding: 4
+                        }}
+                      >
+                        {taskStatuses.map((status) => (
+                          <option key={status} value={status}>{status}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                ))}
+
+                {categoryTasks.length === 0 && (
+                  <div style={{ color: '#666', fontStyle: 'italic' }}>No tasks</div>
+                )}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    )
   }
 
   function downloadTaskFile(file) {
@@ -27966,11 +28132,13 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
     }
   }
 
-  function openAddTaskWindow() {
+  function openAddTaskWindow(matterId) {
     setEditingTaskId(null)
     setTaskForm({
       ...emptyTaskForm,
-      assign_date: new Date().toISOString().slice(0, 10)
+      matter_id: matterId || '',
+      assign_date: new Date().toISOString().slice(0, 10),
+      assigned_user_ids: defaultTaskAssignedUserIds()
     })
     setShowTaskWindow(true)
   }
@@ -28081,7 +28249,7 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
     setCommentTaggedUsers([])
     setCommentFiles([])
 
-    const current = currentTeamMember()
+    const current = currentTeamMember
     if (current) {
       await supabase.from('task_views').upsert({
         task_id: task.id,
@@ -28107,7 +28275,7 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
       return
     }
 
-    const current = currentTeamMember()
+    const current = currentTeamMember
     const { data, error } = await supabase
       .from('task_comments')
       .insert([{
@@ -61484,7 +61652,7 @@ create index if not exists clio_financial_snapshots_clio_matter_idx
           <>
             <h1>Tasks</h1>
 
-            {selectedTemplateMatterId && selectedTemplateMatter() && (
+            {selectedTemplateMatterId && selectedTemplateMatter() ? (
               <div style={{ marginBottom: 24, padding: 18, border: '1px solid #cfd8e1', borderRadius: 6, background: '#f7fbff' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
                   <h2 style={{ margin: 0 }}>Matter Dashboard for {selectedTemplateMatter().name} | Client Name: {`${selectedTemplateMatter().clients?.first_name || ''} ${selectedTemplateMatter().clients?.last_name || ''}`.trim()}</h2>
@@ -61537,6 +61705,13 @@ create index if not exists clio_financial_snapshots_clio_matter_idx
                     style={{ padding: '8px 14px', border: '1px solid #c8d0d8', borderLeft: 0, background: clientDashboardTab === 'task_templates' ? '#2f6584' : 'white', color: clientDashboardTab === 'task_templates' ? 'white' : '#1f2d3d', fontWeight: clientDashboardTab === 'task_templates' ? 'bold' : 'normal' }}
                   >
                     Task Templates
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setClientDashboardTab('tasks')}
+                    style={{ padding: '8px 14px', border: '1px solid #c8d0d8', borderLeft: 0, background: clientDashboardTab === 'tasks' ? '#2f6584' : 'white', color: clientDashboardTab === 'tasks' ? 'white' : '#1f2d3d', fontWeight: clientDashboardTab === 'tasks' ? 'bold' : 'normal' }}
+                  >
+                    Tasks
                   </button>
                   <button
                     type="button"
@@ -61657,6 +61832,8 @@ create index if not exists clio_financial_snapshots_clio_matter_idx
                   </div>
                 ))}
 
+                {clientDashboardTab === 'tasks' && renderMatterTasksPanel(selectedTemplateMatter())}
+
                 {clientDashboardTab === 'timeline' && renderClientTimeline(selectedTemplateMatter())}
 
                 {clientDashboardTab === 'paralegal_activity' && <MatterParalegalActivity matterId={selectedTemplateMatter().id} />}
@@ -61720,10 +61897,10 @@ create index if not exists clio_financial_snapshots_clio_matter_idx
                   </div>
                 )}
               </div>
-            )}
-
-            <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 20, flexWrap: 'wrap' }}>
-              <button onClick={openAddTaskWindow}>Add New</button>
+            ) : (
+              <>
+                <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 20, flexWrap: 'wrap' }}>
+                  <button onClick={() => openAddTaskWindow()}>Add New</button>
 
               <label>
                 Assigned to:{' '}
@@ -61754,96 +61931,9 @@ create index if not exists clio_financial_snapshots_clio_matter_idx
               </label>
             </div>
 
-            <div style={{ display: 'flex', gap: 14, overflowX: 'auto', alignItems: 'flex-start', paddingBottom: 20 }}>
-              {taskCategoriesByCount().map((category) => {
-                const categoryTasks = filteredTasks().filter((task) => (task.task_category || 'Uncategorized') === category)
-
-                return (
-                  <div key={category} style={{ minWidth: 290, background: '#eee', border: '1px solid #ccc', borderRadius: 6 }}>
-                    <div style={{ padding: 10, background: '#d9d9d9', borderBottom: '3px solid #3f6680', fontWeight: 'bold' }}>
-                      {category} ({categoryTasks.length})
-                    </div>
-
-                    <div style={{ padding: 10 }}>
-                      {categoryTasks.map((task) => (
-                        <div
-                          key={task.id}
-                          onClick={() => openTaskDetail(task)}
-                          onMouseEnter={() => {
-                            clearTimeout(taskHoverTimerRef.current)
-                            taskHoverTimerRef.current = setTimeout(() => setHoveredTaskId(task.id), 500)
-                          }}
-                          onMouseLeave={() => {
-                            clearTimeout(taskHoverTimerRef.current)
-                            setHoveredTaskId(null)
-                          }}
-                          style={{
-                            position: 'relative',
-                            background: currentUserWasTaggedAndHasNotOpened(task) ? '#ffd6d6' : 'white',
-                            border: `3px solid ${ageOutlineColor(task.created_at)}`,
-                            borderRadius: 6,
-                            padding: 10,
-                            marginBottom: 10,
-                            cursor: 'pointer',
-                            boxShadow: '0 1px 3px rgba(0,0,0,0.15)'
-                          }}
-                        >
-                          <strong>{task.title}</strong>
-                          <div style={{ fontSize: 13 }}>{task.task_category}{task.task_subcategory ? ` / ${task.task_subcategory}` : ''}</div>
-                          <div style={{ fontSize: 13 }}>
-                            <strong>Matter:</strong> {task.matters?.name}
-                          </div>
-                          <div style={{ fontSize: 13 }}>
-                            <strong>Client:</strong> {matterClientName(task)}
-                          </div>
-                          <div style={{ fontSize: 13 }}>
-                            <strong>Assigned:</strong> {assignedNames(task.id)}
-                          </div>
-                          {taskPriority(task) === 'high' && <div style={{ fontSize: 13, color: '#b84444', fontWeight: 'bold' }}>High priority</div>}
-
-                          {taskSubpartProgress(task).total > 0 && (
-                            <div style={{ fontSize: 13, marginTop: 5, fontWeight: 'bold' }}>
-                              {taskSubpartProgress(task).complete} out of {taskSubpartProgress(task).total} parts complete
-                            </div>
-                          )}
-
-                          {hoveredTaskId === task.id && taskSubpartProgress(task).total > 0 && (
-                            <div style={{ position: 'absolute', left: '100%', top: 0, marginLeft: 8, width: 260, background: 'white', border: '1px solid #8aa0b5', borderRadius: 4, padding: 10, zIndex: 50, boxShadow: '0 3px 12px rgba(0,0,0,0.25)' }}>
-                              <strong>Subparts</strong>
-                              {taskTemplateSubparts(task).map((subpart, index) => (
-                                <div key={index} style={{ marginTop: 6, color: completedTaskSubparts(task)[index] ? '#777' : '#222', background: completedTaskSubparts(task)[index] ? '#eeeeee' : 'transparent', padding: 4 }}>
-                                  {completedTaskSubparts(task)[index] ? '✓' : '○'} {subpart.name || `Subpart ${index + 1}`}
-                                </div>
-                              ))}
-                            </div>
-                          )}
-
-                          <div style={{ marginTop: 8 }}>
-                            <select
-                              value={task.status}
-                              onClick={(e) => e.stopPropagation()}
-                              onChange={(e) => quickChangeTaskStatus(task, e.target.value)}
-                              style={{
-                                border: `3px solid ${statusOutlineColor(task)}`,
-                                padding: 4
-                              }}
-                            >
-                              {taskStatuses.map((status) => (
-                                <option key={status} value={status}>{status}</option>
-                              ))}
-                            </select>
-                          </div>
-                        </div>
-                      ))}
-
-                      {categoryTasks.length === 0 && (
-                        <div style={{ color: '#666', fontStyle: 'italic' }}>No tasks</div>
-                      )}
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
+            {renderTaskBoard(filteredTasks())}
+              </>
+            )}
 
             {showTaskWindow && (
               <TaskModal
