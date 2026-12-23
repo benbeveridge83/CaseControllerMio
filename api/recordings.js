@@ -8,6 +8,7 @@ import { requireParalegalUser } from '../lib/paralegal/auth.js'
 import { createRecordingStore } from '../lib/recordings/store.js'
 import { createPlaudAdapter } from '../lib/recordings/plaudAdapter.js'
 import { createPlaudCli } from '../lib/recordings/plaudCli.js'
+import { createPlaudWorkerClient } from '../lib/recordings/plaudWorker.js'
 import { createSangomaAdapter } from '../lib/recordings/sangomaAdapter.js'
 import { predictMatterSemantic, createSemanticCompleter } from '../lib/recordings/semanticPrediction.js'
 import { createSyncService } from '../lib/recordings/syncService.js'
@@ -18,18 +19,23 @@ import { RECORDING_SOURCES, RECORDING_STATUS, DEPARTMENTS } from '../lib/recordi
 import { SYNTHETIC_DIRECTORY, SYNTHETIC_CONTACTS } from '../lib/recordings/fixtures.js'
 import { assertDepartmentAccess, assertFirmWide, scopeFromMemberships, canAccessDepartment, isFirmWide, canAccessAccounting } from '../lib/recordings/access.js'
 
-// Build the PLAUD adapter. Real CLI bridge when PLAUD is enabled (PLAUD_ENABLED or
-// PLAUD_CLI_PATH set); otherwise the synthetic mock for safe testing.
-function plaudConfigured(env = process.env) {
-  return String(env.PLAUD_ENABLED || '').trim() === '1' || Boolean(String(env.PLAUD_CLI_PATH || '').trim())
+// Build the PLAUD transport. Priority: remote worker (cloud) > local CLI > mock.
+function resolvePlaudTransport(env = process.env) {
+  const workerUrl = String(env.PLAUD_WORKER_URL || '').trim()
+  const workerSecret = String(env.PLAUD_WORKER_SECRET || '').trim()
+  if (workerUrl && workerSecret) return createPlaudWorkerClient({ baseUrl: workerUrl, secret: workerSecret })
+  const cliPath = String(env.PLAUD_CLI_PATH || '').trim()
+  if (String(env.PLAUD_ENABLED || '').trim() === '1' || cliPath) return createPlaudCli({ bin: cliPath || 'plaud' })
+  return null
 }
 
 function resolvePlaudAdapter(env = process.env) {
-  if (plaudConfigured(env)) {
-    const cli = createPlaudCli({ bin: String(env.PLAUD_CLI_PATH || 'plaud').trim() })
-    return createPlaudAdapter({ cli })
-  }
-  return createPlaudAdapter() // mock
+  const transport = resolvePlaudTransport(env)
+  return transport ? createPlaudAdapter({ cli: transport }) : createPlaudAdapter() // mock
+}
+
+function plaudConfigured(env = process.env) {
+  return Boolean(resolvePlaudTransport(env))
 }
 
 function resolveAdapters() {
@@ -133,8 +139,8 @@ async function plaudStatus(req, res, deps) {
     account: h.account || null,
     error: h.error || null,
     instructions: real
-      ? 'Run `npm install -g @plaud-ai/cli` on the managed worker, then `plaud login` and click Authorize in the browser. PLAUD tokens stay on the worker (~/.plaud/tokens.json).'
-      : 'PLAUD is not enabled (mock). Set PLAUD_ENABLED=1 and PLAUD_CLI_PATH to enable the real CLI bridge.',
+      ? 'PLAUD uses the cloud worker. Authorize once by running `plaud login` on the worker (see docs/plaud-worker.md). Mio connects via PLAUD_WORKER_URL + PLAUD_WORKER_SECRET.'
+      : 'PLAUD is not enabled (mock). Set PLAUD_WORKER_URL + PLAUD_WORKER_SECRET to connect Mio to the persistent cloud worker.',
   })
 }
 
