@@ -5,29 +5,32 @@ Everything runs on **synthetic data** today. These steps are the exact actions y
 via chat, email, or Git** — enter them in the Vercel/Supabase dashboards or the
 in-app Connections screen.
 
-## A. PLAUD (Personal account)
+## A. PLAUD (Personal account) — direct MCP OAuth (verified)
 
-PLAUD's MCP/CLI is **read-oriented**: it lists your recordings, returns timestamped
-transcripts and summaries, and issues temporary audio download links. It cannot
-initiate recordings or edit transcripts. There is **no consumer API key** for the
-ordinary account — you authenticate via a browser sign-in.
+PLAUD's MCP is **read-oriented**: it lists recordings, returns timestamped
+transcripts and summaries, and issues temporary audio download links. There is no
+consumer API key — Mio authenticates via **OAuth 2.1 (Authorization Code + PKCE)**
+against `https://mcp.plaud.ai`, which publishes a standard OAuth discovery document
+and a dynamic client registration endpoint (RFC 7591).
 
-1. Confirm your account is a **Personal** workspace (Team workspace files are not
-   exposed to the MCP/CLI).
-2. Deploy the persistent **Railway worker** (`worker/plaud-worker/`) — full steps in
-   `docs/plaud-worker.md`. This runs the PLAUD CLI in the cloud so sync continues
-   when your computer is off.
-3. Authorize once: open a shell into the Railway container and run `plaud login`,
-   then complete the **browser sign-in/authorization** with your PLAUD account.
-   Tokens persist on the Railway volume; Mio never stores them.
-4. Verify with `plaud me` and `plaud files` that one of your **non-confidential
-   test recordings** is listed with its title, date, duration, transcript, and audio.
-5. Set the Vercel env vars `PLAUD_WORKER_URL` + `PLAUD_WORKER_SECRET` (see the doc).
+**Verified against the live endpoints:**
+- Discovery metadata is real: `/authorize`, `/token`, `/revoke`, `/register`.
+- Dynamic client registration succeeds (HTTP 201) and returns a `client_id`.
+- The only accepted scope is `recordingInfo` (the old `files-all` placeholder was wrong).
+- The authorize endpoint 302-redirects to PLAUD's consent page with the registered
+  `client_id`, then returns `code` + `state` to Mio's callback.
 
-Mio's adapter (`lib/recordings/plaudAdapter.js`) is real when the worker is
-configured, and is otherwise **disabled (never mock) in production** via
-`lib/recordings/providerMode.js`. PLAUD does not publish a caller number — the inbox
-shows "Unknown" unless a number is correlated or entered by you.
+To connect: deploy the branch to a Vercel Preview, set `RECORDINGS_ENC_KEY`
+(base64-encoded 32-byte key), then **Connections → Recordings → Connect PLAUD**.
+Full steps and the callback URL are in `docs/plaud-mcp-connection.md`.
+
+**Fallback (if PLAUD rejects a client registration):** the Railway worker
+(`worker/plaud-worker/`) runs the PLAUD CLI in the cloud and is authorized inside
+the container with `railway ssh` → `plaud login`. It lives on
+`feature/recordings-integration`; see `docs/plaud-worker.md` there.
+
+PLAUD does not publish a caller number — the inbox shows "Unknown" unless a number
+is correlated or entered by you.
 
 ## B. Sangoma PBXact
 
@@ -70,8 +73,7 @@ transport behind the same interface.
 
 | Name | Where | Notes |
 | --- | --- | --- |
-| `PLAUD_WORKER_URL` / `PLAUD_WORKER_SECRET` | Vercel env | point to the Railway worker |
-| Railway `PLAUD_WORKER_SECRET` + volume | Railway | worker auth + token persistence |
+| `PLAUD_*` (CLI/bridge) | managed worker | no consumer API key assumed |
 | Sangoma OAuth client id/secret + scopes | Vercel env | read-only CDR + recordings |
 | Sangoma audio export URL/credentials | Vercel env | authenticated offload |
 | `MICROSOFT_CLIENT_ID/SECRET/…` | Vercel env | existing |
