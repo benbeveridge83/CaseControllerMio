@@ -9,7 +9,7 @@ export async function createCaseOpinionPdf(opinion) {
     try{font.encodeText(ch);return ch}catch{return '?'}
   }).join('')
   let page,y
-  function newPage(){page=pdf.addPage([612,792]);y=744;page.drawText('Mio · Imported opinion text (not an official court PDF)',{x:48,y:28,size:9,font,color:rgb(.3,.35,.4)})}
+  function newPage(){page=pdf.addPage([612,792]);y=744;page.drawText('Mio · Imported legal text (not an official PDF)',{x:48,y:28,size:9,font,color:rgb(.3,.35,.4)})}
   function line(text,face,size) {
     if(y<54)newPage()
     page.drawText(text,{x:48,y,size,font:face,color:rgb(.12,.15,.2)});y-=size*1.45
@@ -33,7 +33,7 @@ export async function createCaseOpinionPdf(opinion) {
   }
   newPage()
   paragraph(opinion.title,bold,17)
-  paragraph([opinion.citation,opinion.court,opinion.decided_on].filter(Boolean).join(' · '))
+  paragraph([opinion.citation,opinion.collection,opinion.court,opinion.decided_on].filter(Boolean).join(' · '))
   paragraph(opinion.source_url);y-=12
   paragraph(opinion.body)
   return pdf.save()

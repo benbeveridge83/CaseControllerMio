@@ -23,3 +23,26 @@ test('creates a downloadable multi-page case PDF from local opinion text',async(
   const pdf=await PDFDocument.load(bytes)
   assert.ok(pdf.getPageCount()>1)
 })
+test('legal authority source and collection filters preserve mixed document searches',async()=>{
+  const {legalSearchArgs,SOURCE_TYPES}=await import('../lib/paralegal/caseSearch.js')
+  const filters={...EMPTY_FILTERS,sources:['case','statute','rule'],collections:['Texas Family Code','Texas Rules of Civil Procedure']}
+  const args=legalSearchArgs(['§ 153.002','best interest'],filters,1)
+  assert.deepEqual(args.p_sources,['case','statute','rule'])
+  assert.deepEqual(args.p_collections,filters.collections)
+  assert.equal(args.p_queries[0],"'153.002'")
+  assert.equal(args.p_offset,20)
+  assert.throws(()=>legalSearchArgs([],{...filters,sources:[]}))
+  assert.throws(()=>legalSearchArgs([],{...filters,sources:['not-real']}))
+  assert.ok(SOURCE_TYPES.some(([id])=>id==='constitution'))
+})
+test('native document URLs round-trip case and statute IDs and search highlights',async()=>{
+  const {legalDocumentHref,readLegalDocumentHash,compactLegalExcerpt}=await import('../lib/paralegal/caseSearch.js')
+  for(const row of [{id:'cl-123',source_type:'case'},{id:'TX:FA:153.002',source_type:'statute'}]){
+    const hash=legalDocumentHref(row,['"child support"','custody OR possession'])
+    assert.ok(hash.startsWith('#case_search?'))
+    assert.deepEqual(readLegalDocumentHash(hash),{row,queries:[compileBoolean('"child support"'),compileBoolean('custody OR possession')],expressions:['"child support"','custody OR possession']})
+  }
+  assert.equal(readLegalDocumentHash('#case_search'),null)
+  assert.equal(readLegalDocumentHash('#case_search?document=1&source=bogus'),null)
+  assert.equal(compactLegalExcerpt('lots  \n of \t whitespace [[child support]]'),'lots of whitespace [[child support]]')
+})
