@@ -84,7 +84,7 @@ only; `denied` sees nothing; none of the restricted accounts read accounting.
 - [ ] Deploy `worker/plaud-worker/` to Railway (Dockerfile + `railway.json`),
       attach the `/root/.plaud` volume, set `PLAUD_WORKER_SECRET`, generate a domain.
       See `docs/plaud-worker.md`.
-- [ ] Authorize once: `railway shell` → `plaud login` → approve in browser.
+- [ ] Authorize once: `railway ssh` → `plaud login` → approve in browser.
 - [ ] Set Vercel `PLAUD_WORKER_URL` + `PLAUD_WORKER_SECRET`.
 - [ ] ⚠️ Confirm strict mode: in production a provider is **real or disabled, never
       mock** (`lib/recordings/providerMode.js`). The cron blocks any mock-in-strict

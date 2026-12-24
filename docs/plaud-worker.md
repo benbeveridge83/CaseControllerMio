@@ -41,7 +41,7 @@ it on our own worker.
 
 1. Deploy the service. The image installs `@plaud-ai/cli` and starts `node index.js`.
 2. Open a shell into the container (Railway dashboard → service → **Shell**, or CLI
-   `railway shell`) and run:
+   `railway ssh`) and run:
    ```
    plaud login
    ```
