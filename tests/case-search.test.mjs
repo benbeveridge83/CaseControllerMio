@@ -72,3 +72,14 @@ test('family issue, enforced-order and marital history facets share both search 
  assert.deepEqual(args.p_collections,collections)
  assert.deepEqual(familyFacetNames({case_tags:['enforcement'],family_facets:{issue:['property_enforcement','reimbursement'],order:['divorce_decree'],history:['formerly_married']}}),['Enforcement','Property enforcement','Reimbursement claims','Divorce decree','Prior marriage indicated'])
 })
+
+test('proceeding types narrow both modes and combine with family case filters',async()=>{
+ const {legalSearchArgs,proceedingName,isCaseFacet}=await import('../lib/paralegal/caseSearch.js')
+ const collections=['tag:modification','proceeding:mandamus','proceeding:direct_appeal']
+ const args=legalSearchArgs([],{...EMPTY_FILTERS,collections})
+ assert.deepEqual(args.p_sources,['case']); assert.deepEqual(args.p_collections,collections)
+ assert.equal(proceedingName({proceeding_type:'mandamus'}),'Mandamus')
+ assert.equal(proceedingName({}),''); assert.ok(isCaseFacet('proceeding:appeal'))
+ assert.throws(()=>legalSearchArgs([],{...EMPTY_FILTERS,collections:['proceeding:invalid']}))
+ assert.throws(()=>legalSearchArgs([],{...EMPTY_FILTERS,sources:['rule'],collections:['proceeding:mandamus']}))
+})
