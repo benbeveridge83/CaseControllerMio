@@ -83,3 +83,17 @@ test('proceeding types narrow both modes and combine with family case filters',a
  assert.throws(()=>legalSearchArgs([],{...EMPTY_FILTERS,collections:['proceeding:invalid']}))
  assert.throws(()=>legalSearchArgs([],{...EMPTY_FILTERS,sources:['rule'],collections:['proceeding:mandamus']}))
 })
+
+
+test('original suit and challenged trial action are independent case facets',async()=>{
+ const {legalSearchArgs,postureSummary,isCaseFacet}=await import('../lib/paralegal/caseSearch.js')
+ const collections=['origin:divorce','action:enforcement','proceeding:mandamus']
+ const args=legalSearchArgs([],{...EMPTY_FILTERS,collections})
+ assert.deepEqual(args.p_sources,['case']);assert.deepEqual(args.p_collections,collections)
+ assert.ok(isCaseFacet('origin:divorce'));assert.ok(isCaseFacet('action:enforcement'))
+ assert.throws(()=>legalSearchArgs([],{...EMPTY_FILTERS,collections:['action:invalid']}))
+ assert.throws(()=>legalSearchArgs([],{...EMPTY_FILTERS,sources:['rule'],collections:['origin:divorce']}))
+ assert.match(postureSummary({family_posture:{family_candidate:true,origin_types:['divorce'],challenged_actions:['enforcement'],classification_status:'suggested'}}),/Divorce.*Enforcement.*automated suggestion/)
+ assert.match(postureSummary({family_posture:{family_candidate:true,origin_types:[],challenged_actions:['modification'],classification_status:'needs_review'}}),/Not established/)
+ assert.equal(postureSummary({family_posture:{family_candidate:false}}),'')
+})
