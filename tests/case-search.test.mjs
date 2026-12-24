@@ -64,3 +64,11 @@ test('most cited sorting and family tags pass through to unified search; unknown
  assert.equal(citationCountLabel(null),'Citation count unavailable')
  assert.equal(citationCountLabel(0),'Cited by 0 opinions')
 })
+test('family issue, enforced-order and marital history facets share both search modes', async()=>{
+ const {legalSearchArgs,familyFacetNames}=await import('../lib/paralegal/caseSearch.js')
+ const collections=['tag:enforcement','issue:property_enforcement','order:divorce_decree','history:formerly_married']
+ const args=legalSearchArgs([], {...EMPTY_FILTERS,collections})
+ assert.deepEqual(args.p_sources,['case'])
+ assert.deepEqual(args.p_collections,collections)
+ assert.deepEqual(familyFacetNames({case_tags:['enforcement'],family_facets:{issue:['property_enforcement','reimbursement'],order:['divorce_decree'],history:['formerly_married']}}),['Enforcement','Property enforcement','Reimbursement claims','Divorce decree','Prior marriage indicated'])
+})
