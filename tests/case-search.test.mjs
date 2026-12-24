@@ -55,3 +55,12 @@ test('private uploaded PDF search is opt-in and preserves selected document IDs'
  assert.deepEqual(args.p_collections,['private:'+id])
  assert.equal(readLegalDocumentHash(legalDocumentHref({id,source_type:'private'},['relief'])).row.source_type,'private')
 })
+test('most cited sorting and family tags pass through to unified search; unknown counts are not zero',async()=>{
+ const {legalSearchArgs,caseTagName,citationCountLabel}=await import('../lib/paralegal/caseSearch.js')
+ const a=legalSearchArgs(['custody'],{...EMPTY_FILTERS,sources:['case'],collections:['tag:modification'],sort:'most_cited'})
+ assert.equal(a.p_sort,'most_cited')
+ assert.deepEqual(a.p_collections,['tag:modification'])
+ assert.equal(caseTagName('original_sapcr'),'Original SAPCR')
+ assert.equal(citationCountLabel(null),'Citation count unavailable')
+ assert.equal(citationCountLabel(0),'Cited by 0 opinions')
+})

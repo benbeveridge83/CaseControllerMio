@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import {supabase} from '../supabaseClient'
-import {COURTS, TOPICS, SOURCE_TYPES, EMPTY_FILTERS, legalSearchArgs, legalDocumentHref, readLegalDocumentHash, compactLegalExcerpt} from '../../lib/paralegal/caseSearch.js'
+import {COURTS, TOPICS, CASE_TAGS, caseTagName, citationCountLabel, SOURCE_TYPES, EMPTY_FILTERS, legalSearchArgs, legalDocumentHref, readLegalDocumentHash, compactLegalExcerpt} from '../../lib/paralegal/caseSearch.js'
 import {createCaseOpinionPdf} from './caseOpinionPdf.js'
 import './caseSearch.css'
 import ResearchLibrary from './ResearchLibrary.jsx'
@@ -41,6 +41,7 @@ function OpinionReader({opinion,queries,expressions,onClose,onOpen}) {
   const [detail,setDetail]=useState(null)
   const [error,setError]=useState('')
   const [relationships,setRelationships]=useState(null)
+  const [graph,setGraph]=useState(null)
   const [direction,setDirection]=useState('')
   const [linkBusy,setLinkBusy]=useState(false)
   const [match,setMatch]=useState(0)
@@ -69,29 +70,44 @@ function OpinionReader({opinion,queries,expressions,onClose,onOpen}) {
     catch(e){setError('PDF export failed: '+e.message)}finally{setPdfBusy(false)}
   }
   async function citations(next,offset=0) {
-    setDirection(next);setLinkBusy(true);setError('');setRelationships(null)
+    setDirection(next);setLinkBusy(true);setError('');setRelationships(null);setGraph(null)
     try {setRelationships({...await rpc('mio_case_search_citations',{p_id:opinion.id,p_direction:next,p_offset:offset}),offset})}
     catch(e){setError(e.message)}finally{setLinkBusy(false)}
   }
+  async function loadGraph(){
+    setLinkBusy(true);setError('');setRelationships(null);setGraph(null);setDirection('graph')
+    try{const [incoming,outgoing]=await Promise.all(['cited_by','cites'].map(p_direction=>rpc('mio_case_search_citations',{p_id:opinion.id,p_direction,p_offset:0})));setGraph({incoming,outgoing})}
+    catch(e){setError(e.message)}finally{setLinkBusy(false)}
+  }
   const shown=detail||opinion
+  function graphNode(row){return <a key={row.id} className="cs-graph-node" href={legalDocumentHref(row,expressions)} title={row.title} onClick={e=>{if(e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;e.preventDefault();onOpen(row,expressions)}}><strong>{row.title}</strong><span>{citationCountLabel(row.cited_by_count)}</span></a>}
+
   return <section className="cs-reader" aria-label="Legal authority reader">
     <div className="cs-reader-top"><button onClick={onClose}>← Back to results</button>{originalUrl&&<a href={originalUrl} target="_blank" rel="noreferrer">Open original PDF at page {shown.page_number} ↗</a>}{shown.source_url&&<a href={shown.source_url} target="_blank" rel="noreferrer">Original source ↗</a>}</div>
-    <h2>{shown.title||'Loading legal authority…'}</h2><p className="cs-meta">{rowMeta(shown)}</p>{shown.source_type==='private'&&<div className="cs-meta">User-uploaded material, not an official legal authority. {shown.related_case&&<p>Related case: {shown.related_case}</p>}{shown.issues&&<p>Issues: {shown.issues}</p>}{shown.requested_relief&&<p>Requested relief: {shown.requested_relief}</p>}</div>}{!isCase(opinion)&&shown.source_type!=='private'&&<p className="cs-meta">{shown.source_version_date?'Source version: '+shown.source_version_date:'Source version and effective date not independently verified. Check the official source before relying on this text.'}</p>}
+    <h2>{shown.title||'Loading legal authority…'}</h2><p className="cs-meta">{rowMeta(shown)}</p>{isCase(shown)&&<p className="cs-citation-count">{citationCountLabel(shown.cited_by_count)}{shown.citation_snapshot?' · CourtListener '+shown.citation_snapshot:''}{shown.case_tags?.length?' · Suggested tags: '+shown.case_tags.map(caseTagName).join(', '):''}</p>}{shown.source_type==='private'&&<div className="cs-meta">User-uploaded material, not an official legal authority. {shown.related_case&&<p>Related case: {shown.related_case}</p>}{shown.issues&&<p>Issues: {shown.issues}</p>}{shown.requested_relief&&<p>Requested relief: {shown.requested_relief}</p>}</div>}{!isCase(opinion)&&shown.source_type!=='private'&&<p className="cs-meta">{shown.source_version_date?'Source version: '+shown.source_version_date:'Source version and effective date not independently verified. Check the official source before relying on this text.'}</p>}
     <div className="cs-actions">
       <button disabled={!detail} onClick={()=>downloadOpinion(detail)}>Download text (.txt)</button>
       {shown.source_type==='private'?<button disabled={!detail||pdfBusy} onClick={async()=>{setPdfBusy(true);try{const {data,error}=await supabase.storage.from('mio-private-research').download(detail.storage_path);if(error)throw error;saveBlob(data,{title:detail.file_name.replace(/\.pdf$/i,'')},'.pdf')}catch(e){setError(e.message)}finally{setPdfBusy(false)}}}>Download original PDF</button>:<button disabled={!detail||pdfBusy} onClick={downloadPdf}>{pdfBusy?'Preparing PDF…':'Download PDF'}</button>}
       <button disabled={!detail} onClick={()=>window.print()}>Print</button>
       {isCase(opinion)&&<><button disabled={linkBusy} aria-pressed={direction==='cited_by'} onClick={()=>citations('cited_by')}>Cited by</button>
-      <button disabled={linkBusy} aria-pressed={direction==='cites'} onClick={()=>citations('cites')}>Cases cited</button></>}
+      <button disabled={linkBusy} aria-pressed={direction==='cites'} onClick={()=>citations('cites')}>Cases cited</button><button disabled={linkBusy} aria-pressed={direction==='graph'} onClick={loadGraph}>Citation map</button></>}
     </div>
     {error&&<p role="alert" className="cs-error">{error}</p>}
-    {linkBusy&&<p role="status">Finding reporter citation matches…</p>}
+    {linkBusy&&<p role="status">Loading citation relationships…</p>}
     {relationships&&<div className="cs-relations">
       <h3>{direction==='cited_by'?'Opinions citing this case':'Opinions cited by this case'} ({relationships.total})</h3>
-      <p className="cs-meta">Possible reporter-citation matches in the imported collection only; not a verified citator or subsequent-treatment check.</p>
+      <p className="cs-meta">{relationships.global_total==null?'Citation data unavailable for this opinion.':Number(relationships.global_total).toLocaleString()+' opinions nationwide in CourtListener snapshot '+relationships.snapshot+'; '+Number(relationships.total).toLocaleString()+' locally available.'} Citation counts do not verify subsequent treatment.</p>
       {relationships.rows.map(row=><div key={row.id}><a className="cs-link" href={legalDocumentHref(row,expressions)} onClick={e=>{if(e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;e.preventDefault();onOpen(row,expressions)}}>{row.title}</a><div className="cs-meta">{row.citation} · {row.court} · {row.decided_on}</div></div>)}
-      {!relationships.total&&<p>No local citation matches. The opinion may lack an indexed reporter citation.</p>}
+      {!relationships.total&&<p>No locally available citation relationships in this snapshot.</p>}
       <div className="cs-actions"><button disabled={!relationships.offset} onClick={()=>citations(direction,relationships.offset-25)}>Previous</button><button disabled={relationships.offset+25>=relationships.total} onClick={()=>citations(direction,relationships.offset+25)}>Next</button><button onClick={()=>{setRelationships(null);setDirection('')}}>Close citations</button></div>
+    </div>}
+    {graph&&<div className="cs-relations"><div className="cs-reader-top"><h3>Citation map</h3><button onClick={()=>{setGraph(null);setDirection('')}}>Close map</button></div>
+       <p className="cs-meta">Arrows point from citing to cited opinions. Select a node to open that opinion and explore its own map. Showing up to 12 local opinions per direction; counts include nationwide relationships where known. Not a citator.</p>
+       <div className="cs-graph">
+         <div className="cs-graph-side incoming"><h4>Citing opinions ({graph.incoming.global_total??'unknown'})</h4>{graph.incoming.rows.slice(0,12).map(graphNode)}{!graph.incoming.rows.length&&<p className="cs-meta">No local matches</p>}</div>
+         <div className="cs-graph-center"><div className="cs-graph-node focal"><strong>{shown.title}</strong><span>{citationCountLabel(shown.cited_by_count)}</span></div></div>
+         <div className="cs-graph-side outgoing"><h4>Cited opinions ({graph.outgoing.global_total??'unknown'})</h4>{graph.outgoing.rows.slice(0,12).map(graphNode)}{!graph.outgoing.rows.length&&<p className="cs-meta">No local matches</p>}</div>
+       </div><div className="cs-actions"><button onClick={()=>citations('cited_by')}>All local citing opinions ({graph.incoming.total})</button><button onClick={()=>citations('cites')}>All local cited opinions ({graph.outgoing.total})</button></div>
     </div>}
     {!detail&&!error&&<p role="status">Loading full opinion…</p>}
     {detail&&<><div className="cs-actions"><button onClick={()=>jump(-1)}>Previous match</button><button onClick={()=>jump(1)}>Next match</button><span className="cs-meta">Highlighted indexed search terms</span></div>
@@ -164,6 +180,7 @@ export default function CaseSearch() {
         {catalog?.collections?.length?catalog.collections.map(c=><label key={c}><input type="checkbox" checked={filters.collections.includes(c)} onChange={()=>toggle('collections',c)}/> {collectionName(c)}</label>):<p className="cs-meta">No statutory or rule provisions have been indexed yet.</p>}
       </fieldset>}
       {filters.sources.includes('private')&&<fieldset disabled={busy}><legend>My PDFs (select none for all)</legend>{privateDocs.map(d=><label key={d.id}><input type="checkbox" checked={filters.collections.includes('private:'+d.id)} onChange={()=>toggle('collections','private:'+d.id)}/>{d.title}</label>)}</fieldset>}
+      {filters.sources.includes('case')&&<fieldset disabled={busy}><legend>Family-law tags (suggested)</legend><p className="cs-meta">Matches any selected tag; text-based, not verified case types. Applies to opinions only.</p>{CASE_TAGS.map(([id,label])=><label key={id}><input type="checkbox" checked={filters.collections.includes('tag:'+id)} onChange={()=>toggle('collections','tag:'+id)}/>{label}</label>)}</fieldset>}
       {filters.sources.includes('case')&&<><fieldset disabled={busy}><legend>Courts (cases only)</legend>
         <label><input type="checkbox" checked={filters.courts.includes(COURTS[0])} onChange={()=>toggle('courts',COURTS[0])}/> Supreme Court of Texas</label>
         <label><input type="checkbox" checked={filters.courts.includes(COURTS[1])} onChange={()=>toggle('courts',COURTS[1])}/> Court of Criminal Appeals</label>
@@ -179,7 +196,7 @@ export default function CaseSearch() {
         <details className="cs-library"><summary>Research coverage &amp; acquisition reminders</summary>
           <p>Obtain missing opinions; reconcile Mio's holdings against official court inventories by court and year. The exact missing-case list is not verified yet.</p>
           <p>Retrieve appellate briefs from TAMES for important cases. Index issues presented, requested relief, arguments and outcomes. Citation counts are not a substitute for legal authority or subsequent treatment.</p>
-          <p className="cs-meta">Imported opinion counts below are not proof of coverage. Reporter citations indexed: {(catalog?.courtCoverage||[]).reduce((n,c)=>n+Number(c.with_citations),0).toLocaleString()}. Citation network and most-cited rankings require citation-edge data.</p>
+          <p className="cs-meta">Imported opinion counts below are not proof of coverage. Reporter citations indexed: {(catalog?.courtCoverage||[]).reduce((n,c)=>n+Number(c.with_citations),0).toLocaleString()}. Citation counts available for {Number(catalog?.citationCoverage?.observed||0).toLocaleString()} opinions{catalog?.citationCoverage?.snapshot?' as of '+catalog.citationCoverage.snapshot:''}. Unobserved opinions have unknown counts.</p>
           {catalog?.courtCoverage?.map(c=><div className="cs-library-row" key={c.court}><strong>{c.court}</strong><span>{Number(c.opinions).toLocaleString()} opinions · {c.earliest||'unknown'}–{c.latest||'unknown'}</span></div>)}
           <a href="https://search.txcourts.gov/" target="_blank" rel="noreferrer">Texas appellate case search / TAMES</a>
         </details>
@@ -196,11 +213,11 @@ export default function CaseSearch() {
         {selected?<OpinionReader key={(selected.source_type||'case')+selected.id} opinion={selected} queries={readerQueries} expressions={readerExpressions} onClose={closeReader} onOpen={openOpinion}/>:<>
         {aiResult&&mode==='ai'&&<div className="cs-ai-answer"><h2>AI research summary</h2><p className="cs-meta">Generated search: {aiResult.expression}</p><p style={{whiteSpace:'pre-wrap'}}>{aiResult.text}</p><button disabled={busy} onClick={()=>{setMode('boolean');setQuery(aiResult.expression);run([aiResult.expression])}}>View all matching authorities in Boolean Search</button></div>}
         <div className="cs-result-heading"><div><h2>{active?Number(active.total).toLocaleString()+' matching authorities':'Search results'}</h2>{mode==='ai'&&aiResult&&<p className="cs-meta">AI reviewed up to 12 of these authorities.</p>}</div>
-          <label>Sort <select disabled={busy} value={filters.sort} onChange={e=>{const next={...filters,sort:e.target.value};setFilters(next);if(mode==='boolean'){setAiResult(null);if(result)run(steps,0,next)}else{setResult(null);if(aiResult)runAI(next)}}}><option value="relevance">Relevance</option><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select></label></div>
+          <label>Sort <select disabled={busy} value={filters.sort} onChange={e=>{const next={...filters,sort:e.target.value};setFilters(next);if(mode==='boolean'){setAiResult(null);if(result)run(steps,0,next)}else{setResult(null);if(aiResult)runAI(next)}}}><option value="relevance">Relevance</option><option value="most_cited">Most cited (opinions)</option><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select></label></div>
         <p className="cs-meta">Imported collection, not a complete or verified citator. Verify source text, effective dates and subsequent treatment before relying on results.</p>
         {active&&!rows?.length&&<p>No matching authorities. Try broader terms or remove a filter.</p>}
         {!active&&!busy&&<p className="cs-empty">Enter a search or browse by selecting filters.</p>}
-        {rows?.map(row=>{const expressions=mode==='boolean'?steps:[aiResult.expression];return <article className="cs-result" key={(row.source_type||'case')+row.id}><a className="cs-link cs-case-title" href={legalDocumentHref(row,expressions)} onClick={e=>{if(e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;e.preventDefault();openOpinion(row,expressions)}}>{row.sourceNumber?'['+row.sourceNumber+'] ':''}{row.title}</a><div className="cs-meta">{rowMeta(row)}</div><p className="cs-excerpt"><Highlight value={compactLegalExcerpt(row.excerpt)}/></p></article>})}
+        {rows?.map(row=>{const expressions=mode==='boolean'?steps:[aiResult.expression];return <article className="cs-result" key={(row.source_type||'case')+row.id}><a className="cs-link cs-case-title" href={legalDocumentHref(row,expressions)} onClick={e=>{if(e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;e.preventDefault();openOpinion(row,expressions)}}>{row.sourceNumber?'['+row.sourceNumber+'] ':''}{row.title}</a><div className="cs-meta">{isCase(row)&&<><strong className="cs-citation-count">{citationCountLabel(row.cited_by_count)}</strong>{row.case_tags?.length?' · Suggested: '+row.case_tags.map(caseTagName).join(', '):''} · </>}{rowMeta(row)}</div><p className="cs-excerpt"><Highlight value={compactLegalExcerpt(row.excerpt)}/></p></article>})}
         {mode==='boolean'&&result?.total>0&&<div className="cs-pagination"><button disabled={busy||page===0} onClick={()=>run(steps,page-1)}>Previous</button><span>{page*PAGE_SIZE+1}–{Math.min((page+1)*PAGE_SIZE,result.total)} of {result.total}</span><button disabled={busy||(page+1)*PAGE_SIZE>=result.total} onClick={()=>run(steps,page+1)}>Next</button></div>}
         </>}
       </section>
