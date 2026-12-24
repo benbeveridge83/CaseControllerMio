@@ -37,6 +37,27 @@ function downloadOpinion(opinion) {
   const text=[opinion.title,opinion.citation,opinion.court,opinion.decided_on,opinion.source_url,'Imported legal text (not an official PDF)', '',opinion.body].filter(v=>v!==null).join('\n')
   saveBlob(new Blob([text],{type:'text/plain;charset=utf-8'}),opinion,'.txt')
 }
+function TamesBriefs({opinionId}) {
+  const [rows,setRows]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[downloading,setDownloading]=useState('')
+  async function load(){
+    setBusy(true);setError('')
+    try{setRows(await rpc('mio_tames_briefs_for_opinion',{p_id:opinionId}))}catch(e){setError(e.message)}finally{setBusy(false)}
+  }
+  async function download(b){
+    setDownloading(b.media_version_id);setError('')
+    try{const d=await rpc('mio_tames_brief_text',{p_media_version_id:b.media_version_id});if(!d?.pages?.length)throw new Error('Indexed text is not available for this brief.')
+      const text=[d.docket_no,d.party,d.event,d.filed_on,d.source_url,'Extracted court-filed brief text; check the official PDF.',...d.pages.map(p=>'\n--- PDF page '+p.page_number+' ---\n'+p.body)].join('\n')
+      saveBlob(new Blob([text],{type:'text/plain;charset=utf-8'}),{title:b.docket_no+' '+(b.party||'Brief')+' '+b.filed_on},'.txt')
+    }catch(e){setError(e.message)}finally{setDownloading('')}
+  }
+  return <div className="cs-relations">
+    <div className="cs-reader-top"><h3>Appellate briefs (TAMES)</h3><button disabled={busy} onClick={load}>{busy?'Loading…':rows?'Refresh briefs':'Find collected briefs'}</button></div>
+    {error&&<p role="alert" className="cs-error">{error}</p>}
+    {rows&&<><p className="cs-meta">Public court-filed briefs linked by appellate docket. This collection is incomplete; briefs are party arguments, not court holdings.</p>
+    {!rows.length&&<p>No collected briefs linked to this opinion yet.</p>}
+    {rows.map(b=><div key={b.media_version_id}><strong>{b.party||'Party not specified'} — {b.event||'Brief'}</strong><div className="cs-meta">{b.filed_on||'Date unavailable'} · {b.page_count?b.page_count+' PDF pages · ':''}{b.retrieval_status==='text_extracted'?'Indexed text available':b.retrieval_status==='ocr_needed'?'PDF retrieved; OCR needed':b.sha256?'PDF retrieved; indexing pending':'Public link found; download not verified'}</div><div className="cs-actions">{b.source_url&&<a href={b.source_url} target="_blank" rel="noreferrer">Original TAMES PDF ↗</a>}{b.retrieval_status==='text_extracted'&&<button disabled={!!downloading} onClick={()=>download(b)}>{downloading===b.media_version_id?'Preparing…':'Download indexed text'}</button>}</div></div>)}</>}
+  </div>
+}
 function OpinionReader({opinion,queries,expressions,onClose,onOpen}) {
   const [detail,setDetail]=useState(null)
   const [error,setError]=useState('')
@@ -92,6 +113,7 @@ function OpinionReader({opinion,queries,expressions,onClose,onOpen}) {
       {isCase(opinion)&&<><button disabled={linkBusy} aria-pressed={direction==='cited_by'} onClick={()=>citations('cited_by')}>Cited by</button>
       <button disabled={linkBusy} aria-pressed={direction==='cites'} onClick={()=>citations('cites')}>Cases cited</button><button disabled={linkBusy} aria-pressed={direction==='graph'} onClick={loadGraph}>Citation map</button></>}
     </div>
+    {isCase(opinion)&&<TamesBriefs key={opinion.id} opinionId={opinion.id}/>}
     {error&&<p role="alert" className="cs-error">{error}</p>}
     {linkBusy&&<p role="status">Loading citation relationships…</p>}
     {relationships&&<div className="cs-relations">
