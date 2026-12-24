@@ -17,7 +17,7 @@ import { RECORDING_SOURCES, RECORDING_STATUS, DEPARTMENTS } from '../lib/recordi
 import { SYNTHETIC_DIRECTORY, SYNTHETIC_CONTACTS } from '../lib/recordings/fixtures.js'
 import { assertDepartmentAccess, assertFirmWide, scopeFromMemberships, canAccessDepartment, isFirmWide, canAccessAccounting } from '../lib/recordings/access.js'
 import { createPlaudConnection } from '../lib/recordings/plaudConnection.js'
-import { buildAuthorizationUrl, generatePkcePair } from '../lib/recordings/plaudMcp.js'
+import { buildAuthorizationUrl, generatePkcePair, registerClient } from '../lib/recordings/plaudMcp.js'
 import { signState } from '../lib/recordings/plaudOauth.js'
 
 function mockAdapters() {
@@ -296,18 +296,27 @@ async function plaudAuthorize(req, res, deps) {
   if (!cfg.encKey) {
     return res.status(503).json({ ok: false, error: 'PLAUD OAuth is not configured (RECORDINGS_ENC_KEY is missing).' })
   }
-  const { codeVerifier, codeChallenge } = await generatePkcePair()
-  const state = signState({ codeVerifier, ts: Date.now() }, cfg.encKey)
   const redirectUri = cfg.redirectUri || `${redirectBase(req)}/api/plaud/callback`
+  // Dynamic client registration (RFC 7591). PLAUD issues no fixed third-party
+  // client_id, so each deployment registers its own client. The returned
+  // client_id is carried through the signed state to the callback (no extra
+  // persistence needed) and cached in env via PLAUD_MCP_CLIENT_ID when set.
+  let clientId = cfg.clientId
+  if (!clientId) {
+    const reg = await registerClient({ clientName: 'case-controller-mio', redirectUris: [redirectUri] })
+    clientId = reg.client_id
+  }
+  const { codeVerifier, codeChallenge } = await generatePkcePair()
+  const state = signState({ codeVerifier, clientId, ts: Date.now() }, cfg.encKey)
   const authorizeUrl = buildAuthorizationUrl({
     authorizationUrl: cfg.authorizationUrl,
-    clientId: cfg.clientId,
+    clientId,
     redirectUri,
     scopes: cfg.scopes,
     codeChallenge,
     state,
   })
-  return res.status(200).json({ ok: true, authorizeUrl })
+  return res.status(200).json({ ok: true, authorizeUrl, clientId })
 }
 
 async function plaudStatus(req, res, deps) {

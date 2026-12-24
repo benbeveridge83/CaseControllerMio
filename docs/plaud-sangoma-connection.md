@@ -5,34 +5,32 @@ Everything runs on **synthetic data** today. These steps are the exact actions y
 via chat, email, or Git** — enter them in the Vercel/Supabase dashboards or the
 in-app Connections screen.
 
-## A. PLAUD (Personal account)
+## A. PLAUD (Personal account) — direct MCP OAuth (verified)
 
-PLAUD's MCP/CLI is **read-oriented**: it lists your recordings, returns timestamped
-transcripts and summaries, and issues temporary audio download links. It cannot
-initiate recordings or edit transcripts. There is **no consumer API key** for the
-ordinary account — you authenticate via a browser sign-in.
+PLAUD's MCP is **read-oriented**: it lists recordings, returns timestamped
+transcripts and summaries, and issues temporary audio download links. There is no
+consumer API key — Mio authenticates via **OAuth 2.1 (Authorization Code + PKCE)**
+against `https://mcp.plaud.ai`, which publishes a standard OAuth discovery document
+and a dynamic client registration endpoint (RFC 7591).
 
-1. Confirm your account is a **Personal** workspace (Team workspace files are not
-   exposed to the MCP/CLI).
-2. On a managed machine with Node.js, install the PLAUD CLI:
-   `npm install -g @plaud/plaud-cli` (verify the exact package name against
-   https://docs.plaud.ai/plaud-mcp-cli/cli).
-3. Run the CLI login command (e.g. `plaud login`) and complete the **browser
-   sign-in/authorization** with your PLAUD account. This stores a refresh token
-   locally — keep that machine secure and authorized by the firm.
-4. Verify with `plaud list` (or the documented "list recordings" command). Confirm
-   it returns one of your **non-confidential test recordings** with its title,
-   date, duration, transcript, and an audio download link.
-5. Record the **account identifier / workspace** and confirm the refresh token
-   location for the background bridge.
-6. If unattended background auth is not supported by the CLI, use a **securely
-   managed local worker** (a locked-down machine or approved bridge) that runs the
-   CLI and exposes read-only results to Mio. Do not embed the CLI token in the repo.
+**Verified against the live endpoints:**
+- Discovery metadata is real: `/authorize`, `/token`, `/revoke`, `/register`.
+- Dynamic client registration succeeds (HTTP 201) and returns a `client_id`.
+- The only accepted scope is `recordingInfo` (the old `files-all` placeholder was wrong).
+- The authorize endpoint 302-redirects to PLAUD's consent page with the registered
+  `client_id`, then returns `code` + `state` to Mio's callback.
 
-Mio's adapter (`lib/recordings/plaudAdapter.js`) is currently a mock. When you
-supply the CLI/bridge, I wire the real transport behind the same interface. PLAUD
-does not publish a caller number — the inbox shows "Unknown" unless a number is
-correlated or entered by you.
+To connect: deploy the branch to a Vercel Preview, set `RECORDINGS_ENC_KEY`
+(base64-encoded 32-byte key), then **Connections → Recordings → Connect PLAUD**.
+Full steps and the callback URL are in `docs/plaud-mcp-connection.md`.
+
+**Fallback (if PLAUD rejects a client registration):** the Railway worker
+(`worker/plaud-worker/`) runs the PLAUD CLI in the cloud and is authorized inside
+the container with `railway ssh` → `plaud login`. It lives on
+`feature/recordings-integration`; see `docs/plaud-worker.md` there.
+
+PLAUD does not publish a caller number — the inbox shows "Unknown" unless a number
+is correlated or entered by you.
 
 ## B. Sangoma PBXact
 

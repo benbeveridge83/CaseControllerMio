@@ -35,9 +35,10 @@ export default async function handler(req, res) {
     }
 
     const redirectUri = cfg.redirectUri || `${redirectBase(req)}/api/plaud/callback`
+    const clientId = payload.clientId || cfg.clientId
     const tokenSet = await exchangeAuthorizationCode({
       tokenUrl: cfg.tokenUrl,
-      clientId: cfg.clientId,
+      clientId,
       clientSecret: cfg.clientSecret,
       redirectUri,
       code: String(code),
@@ -51,6 +52,7 @@ export default async function handler(req, res) {
       expiresAt: tokenSet.expires_in ? new Date(Date.now() + Number(tokenSet.expires_in) * 1000).toISOString() : null,
       scopes: String(tokenSet.scope || cfg.scopes || '').split(/[\s,]+/).filter(Boolean),
       accountLabel: payload.accountLabel || null,
+      clientId,
     })
     return res.redirect(302, '/?plaud=connected')
   } catch (err) {

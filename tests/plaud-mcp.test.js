@@ -10,6 +10,7 @@ import {
   buildAuthorizationUrl,
   exchangeAuthorizationCode,
   refreshAccessToken,
+  registerClient,
   createPlaudMcpClient,
 } from '../lib/recordings/plaudMcp.js'
 import { signState, verifyState } from '../lib/recordings/plaudOauth.js'
@@ -32,7 +33,7 @@ test('buildAuthorizationUrl emits Authorization Code + PKCE params', () => {
   const url = buildAuthorizationUrl({
     clientId: 'client_x',
     redirectUri: 'https://app.example/callback',
-    scopes: 'files-all',
+    scopes: 'recordingInfo',
     codeChallenge: 'challenge',
     state: 'state123',
   })
@@ -41,10 +42,29 @@ test('buildAuthorizationUrl emits Authorization Code + PKCE params', () => {
   assert.equal(parsed.searchParams.get('response_type'), 'code')
   assert.equal(parsed.searchParams.get('client_id'), 'client_x')
   assert.equal(parsed.searchParams.get('redirect_uri'), 'https://app.example/callback')
-  assert.equal(parsed.searchParams.get('scope'), 'files-all')
+  assert.equal(parsed.searchParams.get('scope'), 'recordingInfo')
   assert.equal(parsed.searchParams.get('code_challenge'), 'challenge')
   assert.equal(parsed.searchParams.get('code_challenge_method'), 'S256')
   assert.equal(parsed.searchParams.get('state'), 'state123')
+})
+
+test('registerClient performs RFC 7591 dynamic registration and returns client_id', async () => {
+  let captured
+  const fetchImpl = async (url, opts) => {
+    captured = { url, body: JSON.parse(opts.body) }
+    return jsonResponse({ client_id: 'client_reg_123', client_id_issued_at: 1798077324 })
+  }
+  const reg = await registerClient({ clientName: 'case-controller-mio', redirectUris: ['https://app.example/callback'], fetchImpl })
+  assert.equal(reg.client_id, 'client_reg_123')
+  assert.equal(captured.url, PLAUD_MCP.registerUrl)
+  assert.equal(captured.body.token_endpoint_auth_method, 'none')
+  assert.deepEqual(captured.body.code_challenge_methods, ['S256'])
+  assert.deepEqual(captured.body.redirect_uris, ['https://app.example/callback'])
+})
+
+test('registerClient surfaces registration failures', async () => {
+  const fetchImpl = async () => jsonResponse({ error: 'invalid_redirect_uri', error_description: 'Bad URI' }, 400)
+  await assert.rejects(() => registerClient({ redirectUris: ['https://x'], fetchImpl }), /Bad URI/)
 })
 
 test('exchangeAuthorizationCode posts PKCE code exchange and returns tokens', async () => {
