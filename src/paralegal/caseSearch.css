@@ -9,3 +9,4 @@
 .cs-result .cs-meta{margin:3px 0;font-size:12px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cs-result p.cs-excerpt{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;max-width:none;width:auto;margin:4px 0 0;white-space:normal;line-height:1.35;font-size:13px;text-align:left;overflow-wrap:anywhere}
 .cs a.cs-link:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+.cs-library{border:1px solid #dce3eb;border-radius:7px;padding:8px 12px;margin:0 0 10px;background:#fafcfe}.cs-library summary{font-weight:700;cursor:pointer}.cs-library .cs-query{margin-top:10px}.cs-library label{display:flex;flex-direction:column;gap:4px}.cs-library-row{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;border-top:1px solid #dce3eb;padding:6px 0;font-size:13px}.cs-library-row p{margin:2px 0;max-width:none;text-align:left}

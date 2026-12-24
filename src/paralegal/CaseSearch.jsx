@@ -3,13 +3,15 @@ import {supabase} from '../supabaseClient'
 import {COURTS, TOPICS, SOURCE_TYPES, EMPTY_FILTERS, legalSearchArgs, legalDocumentHref, readLegalDocumentHash, compactLegalExcerpt} from '../../lib/paralegal/caseSearch.js'
 import {createCaseOpinionPdf} from './caseOpinionPdf.js'
 import './caseSearch.css'
+import ResearchLibrary from './ResearchLibrary.jsx'
+import {originalResearchUrl} from './privateResearch.js'
 
 const PAGE_SIZE=20
 const sourceName = kind => SOURCE_TYPES.find(([id])=>id===kind)?.[1] || 'Case opinions'
 const COLLECTION_LABELS = {AG:'Agriculture Code',AL:'Alcoholic Beverage Code',BC:'Business & Commerce Code',BO:'Business Organizations Code',CP:'Civil Practice & Remedies Code',CR:'Code of Criminal Procedure',ED:'Education Code',EL:'Election Code',ES:'Estates Code',FA:'Family Code',FI:'Finance Code',GV:'Government Code',HS:'Health & Safety Code',HR:'Human Resources Code',IN:'Insurance Code',I1:'Insurance Code (legacy)',LA:'Labor Code',LG:'Local Government Code',NR:'Natural Resources Code',OC:'Occupations Code',PW:'Parks & Wildlife Code',PE:'Penal Code',PR:'Property Code',SD:'Special District Local Laws Code',TX:'Tax Code',TN:'Transportation Code',UT:'Utilities Code',WA:'Water Code',WL:'Water Auxiliary Laws',CN:'Texas Constitution',TRCP:'Texas Rules of Civil Procedure',TRE:'Texas Rules of Evidence',TRAP:'Texas Rules of Appellate Procedure'}
 const collectionName = code => COLLECTION_LABELS[code] || code
 const isCase = row => !row.source_type || row.source_type==='case'
-const rowMeta=row=>[sourceName(row.source_type),collectionName(row.collection),row.citation,row.court,row.decided_on ? (!isCase(row)?'Effective '+row.decided_on:row.decided_on):null,typeName(row.opinion_type)].filter(Boolean).join(' · ')
+const rowMeta=row=>[sourceName(row.source_type),row.source_type==='private'?null:collectionName(row.collection),row.citation,row.court,row.decided_on ? (!isCase(row)?'Effective '+row.decided_on:row.decided_on):null,typeName(row.opinion_type)].filter(Boolean).join(' · ')
 const typeName = type => ({'020lead':'Lead opinion','010combined':'Combined opinion','030concurrence':'Concurrence','040dissent':'Dissent','050addendum':'Addendum','060remittitur':'Remittitur','070rehearing':'Rehearing','080onthemerits':'On the merits','090onmotiontostrike':'On motion to strike','100trialcourt':'Trial court'}[type] || type)
 function Highlight({value=''}) {
   return value.split(/(\[\[[\s\S]*?\]\])/g).map((part,i)=>part.startsWith('[[')&&part.endsWith(']]')?<mark key={i}>{part.slice(2,-2)}</mark>:part)
@@ -43,11 +45,12 @@ function OpinionReader({opinion,queries,expressions,onClose,onOpen}) {
   const [linkBusy,setLinkBusy]=useState(false)
   const [match,setMatch]=useState(0)
   const [pdfBusy,setPdfBusy]=useState(false)
+  const [originalUrl,setOriginalUrl]=useState('')
   const bodyRef=useRef(null)
   useEffect(()=>{
     let active=true
     rpc('mio_legal_search_document',{p_id:opinion.id,p_source_type:opinion.source_type||'case',p_queries:queries}).then(value=>{
-      if(active) {if(value)setDetail(value);else setError('Opinion unavailable.')}
+      if(active) {if(value){setDetail(value);if(value.storage_path)originalResearchUrl(supabase,value.storage_path,value.page_number).then(url=>active&&setOriginalUrl(url)).catch(e=>active&&setError(e.message))}else setError('Document unavailable.')}
     }).catch(e=>{if(active)setError(e.message)})
     return ()=>{active=false}
   },[opinion.id,queries])
@@ -72,11 +75,11 @@ function OpinionReader({opinion,queries,expressions,onClose,onOpen}) {
   }
   const shown=detail||opinion
   return <section className="cs-reader" aria-label="Legal authority reader">
-    <div className="cs-reader-top"><button onClick={onClose}>← Back to results</button>{shown.source_url&&<a href={shown.source_url} target="_blank" rel="noreferrer">Original source ↗</a>}</div>
-    <h2>{shown.title||'Loading legal authority…'}</h2><p className="cs-meta">{rowMeta(shown)}</p>{!isCase(opinion)&&<p className="cs-meta">{shown.source_version_date?'Source version: '+shown.source_version_date:'Source version and effective date not independently verified. Check the official source before relying on this text.'}</p>}
+    <div className="cs-reader-top"><button onClick={onClose}>← Back to results</button>{originalUrl&&<a href={originalUrl} target="_blank" rel="noreferrer">Open original PDF at page {shown.page_number} ↗</a>}{shown.source_url&&<a href={shown.source_url} target="_blank" rel="noreferrer">Original source ↗</a>}</div>
+    <h2>{shown.title||'Loading legal authority…'}</h2><p className="cs-meta">{rowMeta(shown)}</p>{shown.source_type==='private'&&<div className="cs-meta">User-uploaded material, not an official legal authority. {shown.related_case&&<p>Related case: {shown.related_case}</p>}{shown.issues&&<p>Issues: {shown.issues}</p>}{shown.requested_relief&&<p>Requested relief: {shown.requested_relief}</p>}</div>}{!isCase(opinion)&&shown.source_type!=='private'&&<p className="cs-meta">{shown.source_version_date?'Source version: '+shown.source_version_date:'Source version and effective date not independently verified. Check the official source before relying on this text.'}</p>}
     <div className="cs-actions">
       <button disabled={!detail} onClick={()=>downloadOpinion(detail)}>Download text (.txt)</button>
-      <button disabled={!detail||pdfBusy} onClick={downloadPdf}>{pdfBusy?'Preparing PDF…':'Download PDF'}</button>
+      {shown.source_type==='private'?<button disabled={!detail||pdfBusy} onClick={async()=>{setPdfBusy(true);try{const {data,error}=await supabase.storage.from('mio-private-research').download(detail.storage_path);if(error)throw error;saveBlob(data,{title:detail.file_name.replace(/\.pdf$/i,'')},'.pdf')}catch(e){setError(e.message)}finally{setPdfBusy(false)}}}>Download original PDF</button>:<button disabled={!detail||pdfBusy} onClick={downloadPdf}>{pdfBusy?'Preparing PDF…':'Download PDF'}</button>}
       <button disabled={!detail} onClick={()=>window.print()}>Print</button>
       {isCase(opinion)&&<><button disabled={linkBusy} aria-pressed={direction==='cited_by'} onClick={()=>citations('cited_by')}>Cited by</button>
       <button disabled={linkBusy} aria-pressed={direction==='cites'} onClick={()=>citations('cites')}>Cases cited</button></>}
@@ -119,10 +122,11 @@ export default function CaseSearch() {
     window.addEventListener('hashchange',sync);return()=>window.removeEventListener('hashchange',sync)
   },[])
   useEffect(()=>{let active=true;rpc('mio_legal_search_catalog').then(data=>active&&setCatalog(data)).catch(e=>active&&setCatalogError(e.message));return()=>{active=false}},[])
+  async function refreshCatalog(){try{setCatalog(await rpc('mio_legal_search_catalog'));setCatalogError('')}catch(e){setCatalogError(e.message)}}
   function updateFilters(patch) {
     setFilters(current=>({...current,...patch}));setResult(null);setAiResult(null);closeReader();setError('');setPage(0)
   }
-  function toggle(key,value) {updateFilters({[key]:filters[key].includes(value)?filters[key].filter(x=>x!==value):[...filters[key],value]})}
+  function toggle(key,value) {const next=filters[key].includes(value)?filters[key].filter(x=>x!==value):[...filters[key],value];const patch={[key]:next};if(key==='sources'&&!next.includes('private'))patch.collections=filters.collections.filter(c=>!c.startsWith('private:'));updateFilters(patch)}
   function toggleGroup(values) {
     const all=values.every(c=>filters.courts.includes(c))
     updateFilters({courts:all?filters.courts.filter(c=>!values.includes(c)):[...new Set([...filters.courts,...values])]})
@@ -144,6 +148,7 @@ export default function CaseSearch() {
     setReaderQueries(legalSearchArgs(expressions,filters).p_queries);setReaderExpressions(expressions);setSelected(row)
     if(typeof window!=='undefined')window.history.replaceState(null,'',legalDocumentHref(row,expressions))
   }
+  const privateDocs=catalog?.privateDocuments||[]
   const appellate=COURTS.slice(2)
   const active=mode==='boolean'?result:aiResult
   const rows=mode==='boolean'?result?.rows:aiResult?.sources
@@ -153,11 +158,12 @@ export default function CaseSearch() {
     <div className="cs-layout">
       <aside className="cs-filters" aria-label="Search filters"><div className="cs-filter-heading"><h2>Filters</h2><button disabled={busy} onClick={()=>updateFilters(EMPTY_FILTERS)}>Clear all</button></div>
       <fieldset disabled={busy}><legend>Document type</legend>
-        {SOURCE_TYPES.map(([id,label])=><label key={id}><input type="checkbox" checked={filters.sources.includes(id)} onChange={()=>toggle('sources',id)}/> {label} {catalog&&<span className="cs-meta">({Number(id==='case'?catalog.total:catalog.sourceCounts?.[id]||0).toLocaleString()})</span>}</label>)}
+        {SOURCE_TYPES.map(([id,label])=><label key={id}><input type="checkbox" checked={filters.sources.includes(id)} onChange={()=>toggle('sources',id)}/> {label} {catalog&&<span className="cs-meta">({Number(id==='case'?catalog.total:id==='private'?privateDocs.length:catalog.sourceCounts?.[id]||0).toLocaleString()})</span>}</label>)}
       </fieldset>
-      {filters.sources.some(s=>s!=='case')&&<fieldset disabled={busy}><legend>Code / rule collection</legend>
+      {filters.sources.some(s=>s!=='case'&&s!=='private')&&<fieldset disabled={busy}><legend>Code / rule collection</legend>
         {catalog?.collections?.length?catalog.collections.map(c=><label key={c}><input type="checkbox" checked={filters.collections.includes(c)} onChange={()=>toggle('collections',c)}/> {collectionName(c)}</label>):<p className="cs-meta">No statutory or rule provisions have been indexed yet.</p>}
       </fieldset>}
+      {filters.sources.includes('private')&&<fieldset disabled={busy}><legend>My PDFs (select none for all)</legend>{privateDocs.map(d=><label key={d.id}><input type="checkbox" checked={filters.collections.includes('private:'+d.id)} onChange={()=>toggle('collections','private:'+d.id)}/>{d.title}</label>)}</fieldset>}
       {filters.sources.includes('case')&&<><fieldset disabled={busy}><legend>Courts (cases only)</legend>
         <label><input type="checkbox" checked={filters.courts.includes(COURTS[0])} onChange={()=>toggle('courts',COURTS[0])}/> Supreme Court of Texas</label>
         <label><input type="checkbox" checked={filters.courts.includes(COURTS[1])} onChange={()=>toggle('courts',COURTS[1])}/> Court of Criminal Appeals</label>
@@ -169,6 +175,14 @@ export default function CaseSearch() {
       {filters.sources.includes('case')&&!!catalog?.types?.length&&<fieldset disabled={busy}><legend>Opinion type</legend>{catalog.types.map(t=><label key={t}><input type="checkbox" checked={filters.types.includes(t)} onChange={()=>toggle('types',t)}/> {typeName(t)}</label>)}</fieldset>}
       </aside>
       <section className="cs-workspace">
+        <ResearchLibrary documents={privateDocs} disabled={busy} onRefresh={refreshCatalog} onOnly={()=>updateFilters({sources:['private'],collections:[],topics:[],courts:[],types:[],fromYear:'',toYear:''})}/>
+        <details className="cs-library"><summary>Research coverage &amp; acquisition reminders</summary>
+          <p>Obtain missing opinions; reconcile Mio's holdings against official court inventories by court and year. The exact missing-case list is not verified yet.</p>
+          <p>Retrieve appellate briefs from TAMES for important cases. Index issues presented, requested relief, arguments and outcomes. Citation counts are not a substitute for legal authority or subsequent treatment.</p>
+          <p className="cs-meta">Imported opinion counts below are not proof of coverage. Reporter citations indexed: {(catalog?.courtCoverage||[]).reduce((n,c)=>n+Number(c.with_citations),0).toLocaleString()}. Citation network and most-cited rankings require citation-edge data.</p>
+          {catalog?.courtCoverage?.map(c=><div className="cs-library-row" key={c.court}><strong>{c.court}</strong><span>{Number(c.opinions).toLocaleString()} opinions · {c.earliest||'unknown'}–{c.latest||'unknown'}</span></div>)}
+          <a href="https://search.txcourts.gov/" target="_blank" rel="noreferrer">Texas appellate case search / TAMES</a>
+        </details>
         <div className="cs-tabs" role="group" aria-label="Search mode">{[['boolean','Boolean Search'],['ai','AI Legal Search']].map(([id,label])=><button key={id} disabled={busy} aria-pressed={mode===id} onClick={()=>{setMode(id);closeReader();setError('')}}>{label}</button>)}</div>
         {mode==='boolean'?<><form onSubmit={e=>{e.preventDefault();run(query.trim()?[query.trim()]:[])}} className="cs-query">
           <label htmlFor="cs-query">Search legal authorities</label><div className="cs-input-row"><input id="cs-query" value={query} maxLength={600} onChange={e=>setQuery(e.target.value)} placeholder={'"child support" AND (gift OR inheritance)'} disabled={busy}/><button className="cs-primary" disabled={busy}>Search</button></div>
@@ -177,7 +191,7 @@ export default function CaseSearch() {
         {!!steps.length&&<div className="cs-chain"><span>Search steps</span>{steps.map((s,i)=><button key={i} disabled={busy} title="Remove this search step" onClick={()=>{const next=steps.filter((_,j)=>j!==i);setQuery(next[0]||'');run(next)}}>{i?'AND ':''}{s} ×</button>)}</div>}
         {!!steps.length&&!result&&<button disabled={busy} onClick={()=>run(steps)}>Apply filters to current search steps</button>}
         {result&&<form className="cs-input-row cs-refine" onSubmit={e=>{e.preventDefault();if(refine.trim())run([...steps,refine.trim()])}}><input aria-label="Search within results" placeholder="Search within these results…" value={refine} onChange={e=>setRefine(e.target.value)} maxLength={600} disabled={busy}/><button disabled={busy||!refine.trim()||steps.length>=12}>Refine results</button></form>}
-        </>:<form className="cs-query" onSubmit={e=>{e.preventDefault();runAI()}}><label htmlFor="cs-ai">Ask a legal research question</label><textarea id="cs-ai" rows={4} value={question} maxLength={5000} onChange={e=>setQuestion(e.target.value)} disabled={busy} placeholder="What Texas cases address a parent’s failure to follow a possession order?"/><p className="cs-meta">AI uses the selected filters and indexed legal authorities. Do not include confidential client facts.</p><button className="cs-primary" disabled={busy||!question.trim()}>Search with AI</button></form>}
+        </>:<form className="cs-query" onSubmit={e=>{e.preventDefault();runAI()}}><label htmlFor="cs-ai">Ask a legal research question</label><textarea id="cs-ai" rows={4} value={question} maxLength={5000} onChange={e=>setQuestion(e.target.value)} disabled={busy} placeholder="What Texas cases address a parent’s failure to follow a possession order?"/><p className="cs-meta">AI uses selected filters and indexed materials. Selected uploaded excerpts are sent to Mio’s AI provider. Do not include confidential client facts or select confidential PDFs.</p><button className="cs-primary" disabled={busy||!question.trim()}>Search with AI</button></form>}
         {busy&&<p role="status">Searching the legal authority index…</p>}{error&&<p role="alert" className="cs-error">{error}</p>}
         {selected?<OpinionReader key={(selected.source_type||'case')+selected.id} opinion={selected} queries={readerQueries} expressions={readerExpressions} onClose={closeReader} onOpen={openOpinion}/>:<>
         {aiResult&&mode==='ai'&&<div className="cs-ai-answer"><h2>AI research summary</h2><p className="cs-meta">Generated search: {aiResult.expression}</p><p style={{whiteSpace:'pre-wrap'}}>{aiResult.text}</p><button disabled={busy} onClick={()=>{setMode('boolean');setQuery(aiResult.expression);run([aiResult.expression])}}>View all matching authorities in Boolean Search</button></div>}

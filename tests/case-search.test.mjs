@@ -46,3 +46,12 @@ test('native document URLs round-trip case and statute IDs and search highlights
   assert.equal(readLegalDocumentHash('#case_search?document=1&source=bogus'),null)
   assert.equal(compactLegalExcerpt('lots  \n of \t whitespace [[child support]]'),'lots of whitespace [[child support]]')
 })
+test('private uploaded PDF search is opt-in and preserves selected document IDs',async()=>{
+ const {legalSearchArgs,legalDocumentHref,readLegalDocumentHash}=await import('../lib/paralegal/caseSearch.js')
+ assert.ok(!EMPTY_FILTERS.sources.includes('private'))
+ const id='12345678-0000-4000-8000-000000000001'
+ const args=legalSearchArgs(['requested relief'],{...EMPTY_FILTERS,sources:['private'],collections:['private:'+id]})
+ assert.deepEqual(args.p_sources,['private'])
+ assert.deepEqual(args.p_collections,['private:'+id])
+ assert.equal(readLegalDocumentHash(legalDocumentHref({id,source_type:'private'},['relief'])).row.source_type,'private')
+})
