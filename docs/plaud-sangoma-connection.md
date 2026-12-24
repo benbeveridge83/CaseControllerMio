@@ -73,7 +73,11 @@ transport behind the same interface.
 
 | Name | Where | Notes |
 | --- | --- | --- |
-| `PLAUD_*` (CLI/bridge) | managed worker | no consumer API key assumed |
+| `RECORDINGS_ENC_KEY` | Vercel env | base64 32-byte key (required for PLAUD OAuth state + token encryption) |
+| `PLAUD_MCP_CLIENT_ID` | Vercel env (optional) | pin a registered PLAUD client; Mio auto-registers if unset |
+| `PLAUD_MCP_REDIRECT_URI` | Vercel env (optional) | defaults to `https://<host>/api/plaud/callback` |
+| `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` | Vercel env | encrypted PLAUD token storage (existing) |
+| `PLAUD_WORKER_URL` / `PLAUD_WORKER_SECRET` | Vercel env (fallback) | Railway worker — optional fallback to direct MCP |
 | Sangoma OAuth client id/secret + scopes | Vercel env | read-only CDR + recordings |
 | Sangoma audio export URL/credentials | Vercel env | authenticated offload |
 | `MICROSOFT_CLIENT_ID/SECRET/…` | Vercel env | existing |
