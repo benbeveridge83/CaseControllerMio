@@ -40,3 +40,24 @@ test('runSync persists candidates and suggestions for new recordings', async () 
   assert.ok(store.calls.some((c) => c[0] === 'candidates'))
   assert.ok(store.calls.some((c) => c[0] === 'suggestions'))
 })
+
+test('real-mode provider that is disconnected aborts sync (no silent fallback)', async () => {
+  const adapter = {
+    async health() { return { connected: false, error: 'not authenticated' } },
+    async listRecent() { throw new Error('should not be called') },
+  }
+  const service = createSyncService({ store: fakeStore(), adapters: [{ provider: 'plaud', adapter, mode: 'real' }], directory: SYNTHETIC_DIRECTORY, contacts: SYNTHETIC_CONTACTS })
+  await assert.rejects(() => service.runSync(), /not connected/i)
+})
+
+test('real-mode provider that is connected runs normally', async () => {
+  const store = fakeStore()
+  const adapter = {
+    async health() { return { connected: true } },
+    async listRecent() { return [] },
+  }
+  const service = createSyncService({ store, adapters: [{ provider: 'plaud', adapter, mode: 'real' }], directory: SYNTHETIC_DIRECTORY, contacts: SYNTHETIC_CONTACTS })
+  const r = await service.runSync()
+  assert.equal(r.summary[0].created, 0)
+  assert.equal(r.summary[0].deduped, 0)
+})

@@ -78,3 +78,21 @@ only; `denied` sees nothing; none of the restricted accounts read accounting.
 - [ ] PI colleague isolation verified in staging.
 - [ ] ⚠️ You approve the user list + the four-table RLS + the colleague staff-gate fix.
 - [ ] Deploy DB migrations, then code, then verify again.
+
+## 8. PLAUD worker (Railway) + strict-mode sync
+
+- [ ] Deploy `worker/plaud-worker/` to Railway (Dockerfile + `railway.json`),
+      attach the `/root/.plaud` volume, set `PLAUD_WORKER_SECRET`, generate a domain.
+      See `docs/plaud-worker.md`.
+- [ ] Authorize once: `railway shell` → `plaud login` → approve in browser.
+- [ ] Set Vercel `PLAUD_WORKER_URL` + `PLAUD_WORKER_SECRET`.
+- [ ] ⚠️ Confirm strict mode: in production a provider is **real or disabled, never
+      mock** (`lib/recordings/providerMode.js`). The cron blocks any mock-in-strict
+      sync; `syncService` aborts if a real provider's health check is disconnected.
+- [ ] Test with exactly one non-confidential PLAUD recording in Preview before
+      enabling Production env vars + cron.
+
+## 9. Go / no-go (PLAUD live)
+- [ ] Railway worker deployed + `plaud login` completed.
+- [ ] Preview sync imports exactly the one test recording (no synthetic fixtures).
+- [ ] ⚠️ You approve enabling Production PLAUD env vars + cron.

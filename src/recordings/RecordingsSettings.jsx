@@ -53,13 +53,14 @@ export default function RecordingsSettings({ onBack }) {
       <div className="mio-rec-list">
         {(status?.providers || []).map((p) => (
           <div key={p.provider} className="mio-rec-card">
-            <div className="mio-rec-title">{p.provider} <span className={`mio-rec-badge ${p.provider}`}>{p.provider}</span></div>
+            <div className="mio-rec-title">{p.provider} <span className={`mio-rec-badge ${p.provider}`}>{p.mode || 'unknown'}</span></div>
             <div className="mio-rec-meta" style={{ marginTop: 4 }}>
-              <span>{p.connected ? 'Connected' : 'Not connected'}</span>
+              <span>{p.disabled ? 'Disabled' : (p.connected ? 'Connected' : 'Not connected')}</span>
               {p.account && <span>{p.account}</span>}
               {p.error && <span style={{ color: '#b91c1c' }}>{p.error}</span>}
             </div>
             {p.supports && <div className="mio-rec-hint" style={{ marginTop: 4 }}>Capabilities: {Object.entries(p.supports).filter(([, v]) => v).map(([k]) => k).join(', ')}</div>}
+            {p.note && <div className="mio-rec-hint" style={{ marginTop: 4 }}>{p.note}</div>}
           </div>
         ))}
         {(!status || (status.providers || []).length === 0) && <div className="mio-rec-empty">Loading provider status…</div>}
@@ -68,8 +69,10 @@ export default function RecordingsSettings({ onBack }) {
       <div className="mio-rec-card" style={{ background: '#f8fafc' }}>
         <div className="mio-rec-title">PLAUD connection</div>
         <div className="mio-rec-meta" style={{ marginTop: 4 }}>
-          {plaud?.real ? <span>Using the real CLI bridge</span> : <span style={{ color: '#b45309' }}>Mock adapter (PLAUD not enabled)</span>}
-          {plaud?.real && <span>{plaud.connected ? 'Connected' : 'Not authenticated'}</span>}
+          {plaud?.mode === 'real' && <span>Using the persistent cloud worker (Railway)</span>}
+          {plaud?.mode === 'disabled' && <span style={{ color: '#b45309' }}>Disabled (no real connection — synthetic never served)</span>}
+          {plaud?.mode === 'mock' && <span style={{ color: '#b45309' }}>Mock adapter (non-production only)</span>}
+          {plaud?.mode === 'real' && <span>{plaud.connected ? 'Connected' : 'Not authenticated'}</span>}
           {plaud?.account && <span>{plaud.account}</span>}
         </div>
         {plaud?.error && <div className="mio-rec-conflict" style={{ marginTop: 6 }}>{plaud.error}</div>}

@@ -14,25 +14,20 @@ ordinary account — you authenticate via a browser sign-in.
 
 1. Confirm your account is a **Personal** workspace (Team workspace files are not
    exposed to the MCP/CLI).
-2. On a managed machine with Node.js, install the PLAUD CLI:
-   `npm install -g @plaud/plaud-cli` (verify the exact package name against
-   https://docs.plaud.ai/plaud-mcp-cli/cli).
-3. Run the CLI login command (e.g. `plaud login`) and complete the **browser
-   sign-in/authorization** with your PLAUD account. This stores a refresh token
-   locally — keep that machine secure and authorized by the firm.
-4. Verify with `plaud list` (or the documented "list recordings" command). Confirm
-   it returns one of your **non-confidential test recordings** with its title,
-   date, duration, transcript, and an audio download link.
-5. Record the **account identifier / workspace** and confirm the refresh token
-   location for the background bridge.
-6. If unattended background auth is not supported by the CLI, use a **securely
-   managed local worker** (a locked-down machine or approved bridge) that runs the
-   CLI and exposes read-only results to Mio. Do not embed the CLI token in the repo.
+2. Deploy the persistent **Railway worker** (`worker/plaud-worker/`) — full steps in
+   `docs/plaud-worker.md`. This runs the PLAUD CLI in the cloud so sync continues
+   when your computer is off.
+3. Authorize once: open a shell into the Railway container and run `plaud login`,
+   then complete the **browser sign-in/authorization** with your PLAUD account.
+   Tokens persist on the Railway volume; Mio never stores them.
+4. Verify with `plaud me` and `plaud files` that one of your **non-confidential
+   test recordings** is listed with its title, date, duration, transcript, and audio.
+5. Set the Vercel env vars `PLAUD_WORKER_URL` + `PLAUD_WORKER_SECRET` (see the doc).
 
-Mio's adapter (`lib/recordings/plaudAdapter.js`) is currently a mock. When you
-supply the CLI/bridge, I wire the real transport behind the same interface. PLAUD
-does not publish a caller number — the inbox shows "Unknown" unless a number is
-correlated or entered by you.
+Mio's adapter (`lib/recordings/plaudAdapter.js`) is real when the worker is
+configured, and is otherwise **disabled (never mock) in production** via
+`lib/recordings/providerMode.js`. PLAUD does not publish a caller number — the inbox
+shows "Unknown" unless a number is correlated or entered by you.
 
 ## B. Sangoma PBXact
 
@@ -75,7 +70,8 @@ transport behind the same interface.
 
 | Name | Where | Notes |
 | --- | --- | --- |
-| `PLAUD_*` (CLI/bridge) | managed worker | no consumer API key assumed |
+| `PLAUD_WORKER_URL` / `PLAUD_WORKER_SECRET` | Vercel env | point to the Railway worker |
+| Railway `PLAUD_WORKER_SECRET` + volume | Railway | worker auth + token persistence |
 | Sangoma OAuth client id/secret + scopes | Vercel env | read-only CDR + recordings |
 | Sangoma audio export URL/credentials | Vercel env | authenticated offload |
 | `MICROSOFT_CLIENT_ID/SECRET/…` | Vercel env | existing |

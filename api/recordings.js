@@ -6,10 +6,6 @@
 
 import { requireParalegalUser } from '../lib/paralegal/auth.js'
 import { createRecordingStore } from '../lib/recordings/store.js'
-import { createPlaudAdapter } from '../lib/recordings/plaudAdapter.js'
-import { createPlaudCli } from '../lib/recordings/plaudCli.js'
-import { createPlaudWorkerClient } from '../lib/recordings/plaudWorker.js'
-import { createSangomaAdapter } from '../lib/recordings/sangomaAdapter.js'
 import { predictMatterSemantic, createSemanticCompleter } from '../lib/recordings/semanticPrediction.js'
 import { createSyncService } from '../lib/recordings/syncService.js'
 import { createArchiveService } from '../lib/recordings/archive.js'
@@ -18,37 +14,14 @@ import * as graph from '../lib/paralegal/microsoft/graph.js'
 import { RECORDING_SOURCES, RECORDING_STATUS, DEPARTMENTS } from '../lib/recordings/providers.js'
 import { SYNTHETIC_DIRECTORY, SYNTHETIC_CONTACTS } from '../lib/recordings/fixtures.js'
 import { assertDepartmentAccess, assertFirmWide, scopeFromMemberships, canAccessDepartment, isFirmWide, canAccessAccounting } from '../lib/recordings/access.js'
-
-// Build the PLAUD transport. Priority: remote worker (cloud) > local CLI > mock.
-function resolvePlaudTransport(env = process.env) {
-  const workerUrl = String(env.PLAUD_WORKER_URL || '').trim()
-  const workerSecret = String(env.PLAUD_WORKER_SECRET || '').trim()
-  if (workerUrl && workerSecret) return createPlaudWorkerClient({ baseUrl: workerUrl, secret: workerSecret })
-  const cliPath = String(env.PLAUD_CLI_PATH || '').trim()
-  if (String(env.PLAUD_ENABLED || '').trim() === '1' || cliPath) return createPlaudCli({ bin: cliPath || 'plaud' })
-  return null
-}
-
-function resolvePlaudAdapter(env = process.env) {
-  const transport = resolvePlaudTransport(env)
-  return transport ? createPlaudAdapter({ cli: transport }) : createPlaudAdapter() // mock
-}
-
-function plaudConfigured(env = process.env) {
-  return Boolean(resolvePlaudTransport(env))
-}
-
-function resolveAdapters() {
-  return [
-    { provider: RECORDING_SOURCES.PLAUD, adapter: resolvePlaudAdapter() },
-    { provider: RECORDING_SOURCES.SANGOMA, adapter: createSangomaAdapter() },
-  ]
-}
+import { resolveProviders, activeAdapters, isStrictMode, PROVIDER_MODES } from '../lib/recordings/providerMode.js'
 
 function resolveDeps(deps) {
+  const providers = deps?.providers || resolveProviders()
   return {
     store: deps?.store || createRecordingStore(),
-    adapters: deps?.adapters || resolveAdapters(),
+    providers,
+    adapters: deps?.adapters || activeAdapters(providers),
     directory: deps?.directory || SYNTHETIC_DIRECTORY,
     contacts: deps?.contacts || SYNTHETIC_CONTACTS,
     complete: deps?.complete !== undefined ? deps.complete : createSemanticCompleter(),
@@ -116,32 +89,39 @@ export default async function handler(req, res) {
 }
 
 async function status(req, res, deps) {
-  const providers = await Promise.all(deps.adapters.map(async ({ provider, adapter }) => {
+  const providers = await Promise.all(deps.providers.map(async ({ provider, adapter, mode }) => {
+    if (!adapter) return { provider, mode, connected: false, disabled: true, note: 'Disabled — no real connection configured; synthetic recordings are never served in this environment.' }
     try {
       const h = await adapter.health()
-      return { provider, connected: Boolean(h.connected), account: h.account || null, supports: adapter.supports, note: h.note || null }
+      return { provider, mode, connected: Boolean(h.connected), account: h.account || null, supports: adapter.supports, note: h.note || null }
     } catch (e) {
-      return { provider, connected: false, error: e.message }
+      return { provider, mode, connected: false, error: e.message }
     }
   }))
-  const plaudReal = plaudConfigured()
-  return res.status(200).json({ ok: true, providers, plaud: { real: plaudReal }, note: plaudReal ? 'PLAUD uses the CLI bridge.' : 'Mock adapters — no real provider accounts accessed.' })
+  const plaud = deps.providers.find((p) => p.provider === RECORDING_SOURCES.PLAUD)
+  return res.status(200).json({ ok: true, providers, plaud: { mode: plaud?.mode || PROVIDER_MODES.DISABLED }, strict: isStrictMode() })
 }
 
 async function plaudStatus(req, res, deps) {
-  const plaud = deps.adapters.find((a) => a.provider === RECORDING_SOURCES.PLAUD)?.adapter
-  const h = await plaud.health()
-  const real = plaudConfigured()
-  return res.status(200).json({
-    ok: true,
-    real,
-    connected: Boolean(h.connected),
-    account: h.account || null,
-    error: h.error || null,
-    instructions: real
-      ? 'PLAUD uses the cloud worker. Authorize once by running `plaud login` on the worker (see docs/plaud-worker.md). Mio connects via PLAUD_WORKER_URL + PLAUD_WORKER_SECRET.'
-      : 'PLAUD is not enabled (mock). Set PLAUD_WORKER_URL + PLAUD_WORKER_SECRET to connect Mio to the persistent cloud worker.',
-  })
+  const plaud = deps.providers.find((p) => p.provider === RECORDING_SOURCES.PLAUD)
+  const mode = plaud?.mode || PROVIDER_MODES.DISABLED
+  const adapter = plaud?.adapter
+  let connected = false
+  let account = null
+  let error = null
+  if (adapter) {
+    const h = await adapter.health().catch((e) => ({ connected: false, error: e.message }))
+    connected = Boolean(h.connected)
+    account = h.account || null
+    error = h.error || null
+  }
+  const real = mode === PROVIDER_MODES.REAL
+  const instructions = real
+    ? 'PLAUD uses the persistent cloud worker (Railway). Authorize once by running `plaud login` on the worker (see docs/plaud-worker.md). Mio connects via PLAUD_WORKER_URL + PLAUD_WORKER_SECRET.'
+    : mode === PROVIDER_MODES.DISABLED
+      ? 'PLAUD is disabled in this environment (strict/production): no real connection is configured, and synthetic recordings are never served. Set PLAUD_WORKER_URL + PLAUD_WORKER_SECRET to enable.'
+      : 'PLAUD is running in mock mode (non-production only). Set PLAUD_WORKER_URL + PLAUD_WORKER_SECRET to connect Mio to the persistent cloud worker.'
+  return res.status(200).json({ ok: true, real, mode, connected, account, error, instructions })
 }
 
 async function sync(req, res, deps) {
