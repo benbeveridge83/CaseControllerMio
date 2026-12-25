@@ -138,3 +138,15 @@ test('rule tag labels identify historical or unmatched references',async()=>{
  const {ruleTagNames}=await import('../lib/paralegal/caseSearch.js')
  assert.deepEqual(ruleTagNames({rule_tags:[{family:'TRCP',number:'166b',status:'discussion_candidate',referenceQuality:'historical_or_unmatched',subsections:[]}]}),['TRCP 166b (discussion candidate) (historical or unmatched rule)'])
 })
+
+test('exhibit ruling and exhibit type are independent case-only filters',async()=>{
+ const {legalSearchArgs,isCaseFacet,EXHIBIT_TYPES,exhibitDisputeNames}=await import('../lib/paralegal/caseSearch.js')
+ const collections=['origin:divorce','exhibit_issue:exclusion','exhibit_type:payroll','exhibit_type:banking']
+ assert.deepEqual(legalSearchArgs([],{...EMPTY_FILTERS,collections}).p_collections,collections)
+ assert.deepEqual(legalSearchArgs([],{...EMPTY_FILTERS,collections}).p_sources,['case'])
+ assert.equal(EXHIBIT_TYPES.find(t=>t.tag==='payroll').parent,'document')
+ assert.ok(isCaseFacet('exhibit_issue:any'));assert.ok(isCaseFacet('exhibit_type:photo'))
+ assert.throws(()=>legalSearchArgs([],{...EMPTY_FILTERS,collections:['exhibit_type:nonexistent']}))
+ assert.throws(()=>legalSearchArgs([],{...EMPTY_FILTERS,sources:['rule'],collections:['exhibit_type:photo']}))
+ assert.deepEqual(exhibitDisputeNames({exhibit_disputes:{directions:['exclusion'],confidence:'strong_signal',types:[{tag:'payroll',label:'Pay stubs'}]}}),['Exhibit dispute: exclusion — Pay stubs (strong candidate)'])
+})

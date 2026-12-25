@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import {supabase} from '../supabaseClient'
-import {COURTS, TOPICS, CASE_TAGS, FAMILY_ISSUE_GROUPS, ENFORCED_ORDER_TAGS, MARITAL_HISTORY_TAGS, familyFacetNames, ORIGIN_TYPES, TRIAL_ACTION_TYPES, DISCOVERY_DISPUTE_TAGS, RELIEF_NOTICE_TAGS, PROPERTY_CLAIM_GROUPS, RULE_FAMILIES, postureSummary, isCaseFacet, PROCEEDING_TYPES, proceedingName, citationCountLabel, SOURCE_TYPES, EMPTY_FILTERS, legalSearchArgs, legalDocumentHref, readLegalDocumentHash, compactLegalExcerpt} from '../../lib/paralegal/caseSearch.js'
+import {COURTS, TOPICS, CASE_TAGS, FAMILY_ISSUE_GROUPS, ENFORCED_ORDER_TAGS, MARITAL_HISTORY_TAGS, familyFacetNames, ORIGIN_TYPES, TRIAL_ACTION_TYPES, DISCOVERY_DISPUTE_TAGS, RELIEF_NOTICE_TAGS, PROPERTY_CLAIM_GROUPS, RULE_FAMILIES, EXHIBIT_ISSUE_TYPES, EXHIBIT_TYPES, postureSummary, isCaseFacet, PROCEEDING_TYPES, proceedingName, citationCountLabel, SOURCE_TYPES, EMPTY_FILTERS, legalSearchArgs, legalDocumentHref, readLegalDocumentHash, compactLegalExcerpt} from '../../lib/paralegal/caseSearch.js'
 import {createCaseOpinionPdf} from './caseOpinionPdf.js'
 import './caseSearch.css'
 import ResearchLibrary from './ResearchLibrary.jsx'
@@ -154,6 +154,19 @@ function RuleTagFacetGroup({family,prefix,label,rows,filters,toggle,busy}) {
   </fieldset>
 }
 
+function ExhibitFacetGroup({catalog,filters,toggle,busy}) {
+  const counts=new Map((catalog?.exhibitTypes||[]).map(r=>[r.tag,r.count]))
+  const stats=catalog?.exhibitStats||{}
+  const selected=filters.collections
+  const option=(r,depth=0)=><label key={r.tag} style={depth?{paddingLeft:16}:undefined}><input type="checkbox" checked={selected.includes('exhibit_type:'+r.tag)} onChange={()=>toggle('collections','exhibit_type:'+r.tag)}/>{r.label}{counts.has(r.tag)&&<span className="cs-meta"> ({Number(counts.get(r.tag)).toLocaleString()})</span>}</label>
+  return <fieldset disabled={busy}><legend>Exhibit admissibility</legend>
+    <p className="cs-meta">Possible exhibit-admission or exclusion disputes from opinion text; not reviewed holdings. Choose any issue and any exhibit type; combined filters match a common candidate event.</p>
+    {EXHIBIT_ISSUE_TYPES.map(([id,label])=><label key={id}><input type="checkbox" checked={selected.includes('exhibit_issue:'+id)} onChange={()=>toggle('collections','exhibit_issue:'+id)}/>{label}{stats[id==='any'?'total':id]!==undefined&&<span className="cs-meta"> ({Number(stats[id==='any'?'total':id]).toLocaleString()})</span>}</label>)}
+    <p className="cs-meta"><strong>Type of exhibit</strong></p>
+    {EXHIBIT_TYPES.filter(r=>!r.parent).map(r=>{const children=EXHIBIT_TYPES.filter(x=>x.parent===r.tag);return children.length?<details key={r.tag} open={selected.includes('exhibit_type:'+r.tag)||children.some(c=>selected.includes('exhibit_type:'+c.tag))||undefined}><summary>{r.label}{counts.has(r.tag)?' ('+Number(counts.get(r.tag)).toLocaleString()+')':''}</summary>{option(r)}{children.map(c=>option(c,1))}</details>:option(r)})}
+  </fieldset>
+}
+
 export default function CaseSearch() {
   const [mode,setMode]=useState('boolean')
   const [filters,setFilters]=useState(EMPTY_FILTERS)
@@ -231,6 +244,7 @@ export default function CaseSearch() {
       </>}
       {filters.sources.includes('case')&&<fieldset disabled={busy}><legend>Legacy suit keywords</legend><p className="cs-meta">Family filters restrict results to opinions. Match any choice within each category, and all selected categories. Suggested from opinion text; verify in the case.</p>{CASE_TAGS.map(([id,label])=><label key={id}><input type="checkbox" checked={filters.collections.includes('tag:'+id)} onChange={()=>toggle('collections','tag:'+id)}/>{label}</label>)}</fieldset>}
       {filters.sources.includes('case')&&<>
+        <ExhibitFacetGroup catalog={catalog} filters={filters} toggle={toggle} busy={busy}/>
         {RULE_FAMILIES.map(([family,prefix,label])=><RuleTagFacetGroup key={family} family={family} prefix={prefix} label={label} rows={catalog?.ruleTags||[]} filters={filters} toggle={toggle} busy={busy}/>)}
         <fieldset disabled={busy}><legend>Divorce property claims</legend><p className="cs-meta">Automated candidates based on marital-property context and indexed opinion terms. Choose any tags within a group; different groups combine. Verify that the opinion actually addresses the selected claim.</p>{PROPERTY_CLAIM_GROUPS.map(([name,items])=><details key={name} open={items.some(([id])=>filters.collections.includes('property_claim:'+id))||undefined}><summary>{name}</summary>{items.map(([id,label])=><label key={id}><input type="checkbox" checked={filters.collections.includes('property_claim:'+id)} onChange={()=>toggle('collections','property_claim:'+id)}/>{label}</label>)}</details>)}</fieldset>
         <fieldset disabled={busy}><legend>Issue</legend>{FAMILY_ISSUE_GROUPS.map(([name,items])=><details key={name} open={items.some(([id])=>filters.collections.includes('issue:'+id))||undefined}><summary>{name}</summary>{items.map(([id,label])=><label key={id}><input type="checkbox" checked={filters.collections.includes('issue:'+id)} onChange={()=>toggle('collections','issue:'+id)}/>{label}</label>)}</details>)}</fieldset>
