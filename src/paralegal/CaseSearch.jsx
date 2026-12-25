@@ -147,7 +147,7 @@ function RuleTagFacetGroup({family,prefix,label,rows,filters,toggle,busy}) {
       <label><input type="checkbox" checked={filters.collections.includes(prefix+':any')} onChange={()=>toggle('collections',prefix+':any')}/>Any rule in this family</label>
       <label>Find rule <input type="search" placeholder={family==='TRE'?'e.g. 803':'e.g. 193.6'} value={query} onChange={e=>setQuery(e.target.value)}/></label>
       <div style={{maxHeight:280,overflowY:'auto'}}>
-        {filtered.map(r=><label key={r.number} title={Number(r.citationOnly||0)+' citation-only candidates'}><input type="checkbox" checked={filters.collections.includes(prefix+':'+r.number)} onChange={()=>toggle('collections',prefix+':'+r.number)}/>Rule {r.number} <span className="cs-meta">({Number(r.discussion).toLocaleString()})</span></label>)}
+        {filtered.map(r=><label key={r.number} title={Number(r.citationOnly||0)+' citation-only candidates'}><input type="checkbox" checked={filters.collections.includes(prefix+':'+r.number)} onChange={()=>toggle('collections',prefix+':'+r.number)}/>Rule {r.number}{r.indexed===false?' (historical/unmatched)':''} <span className="cs-meta">({Number(r.discussion).toLocaleString()})</span></label>)}
         {!filtered.length&&<p className="cs-meta">No matching discussion tags.</p>}
       </div>
     </details>

@@ -133,3 +133,8 @@ test('Texas evidence and civil procedure rule tags are independent case-only fil
  assert.throws(()=>legalSearchArgs([],{...EMPTY_FILTERS,sources:['rule'],collections:['civil_rule:21a']}))
  assert.deepEqual(ruleTagNames({rule_tags:[{family:'TRE',number:'803',status:'discussion_candidate',subsections:['(6)']},{family:'TRCP',number:'193.6',status:'citation_only',subsections:[]}]}),['TRE 803 (6) (discussion candidate)','TRCP 193.6 (citation only)'])
 })
+
+test('rule tag labels identify historical or unmatched references',async()=>{
+ const {ruleTagNames}=await import('../lib/paralegal/caseSearch.js')
+ assert.deepEqual(ruleTagNames({rule_tags:[{family:'TRCP',number:'166b',status:'discussion_candidate',referenceQuality:'historical_or_unmatched',subsections:[]}]}),['TRCP 166b (discussion candidate) (historical or unmatched rule)'])
+})
