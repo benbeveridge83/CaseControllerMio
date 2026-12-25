@@ -97,3 +97,15 @@ test('original suit and challenged trial action are independent case facets',asy
  assert.match(postureSummary({family_posture:{family_candidate:true,origin_types:[],challenged_actions:['modification'],classification_status:'needs_review'}}),/Not established/)
  assert.equal(postureSummary({family_posture:{family_candidate:false}}),'')
 })
+
+test('discovery disputes and notice of specific relief are distinct case-only categories',async()=>{
+ const {legalSearchArgs,isCaseFacet,discoveryNoticeNames}=await import('../lib/paralegal/caseSearch.js')
+ const collections=['discovery_dispute:interrogatory','relief_notice:deposition','origin:divorce']
+ const args=legalSearchArgs([],{...EMPTY_FILTERS,collections})
+ assert.deepEqual(args.p_sources,['case']); assert.deepEqual(args.p_collections,collections)
+ assert.ok(isCaseFacet('discovery_dispute:interrogatory'));assert.ok(isCaseFacet('relief_notice:discovery'))
+ assert.throws(()=>legalSearchArgs([],{...EMPTY_FILTERS,collections:['relief_notice:invalid']}))
+ assert.throws(()=>legalSearchArgs([],{...EMPTY_FILTERS,sources:['rule'],collections:['discovery_dispute:any']}))
+ assert.deepEqual(discoveryNoticeNames({discovery_notice:{discovery_status:'strong_signal',discovery_methods:['interrogatory'],notice_status:'review_signal',notice_sources:['petition_or_pleading','discovery'],notice_discovery_methods:['deposition']}}),['Discovery dispute: Interrogatory (candidate)','Notice of relief: Petition / other pleading, Discovery (any method) — Deposition (candidate)'])
+ assert.deepEqual(discoveryNoticeNames({discovery_notice:{discovery_status:'no_signal',notice_status:'no_signal'}}),[])
+})
