@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import {supabase} from '../supabaseClient'
-import {COURTS, TOPICS, CASE_TAGS, FAMILY_ISSUE_GROUPS, ENFORCED_ORDER_TAGS, MARITAL_HISTORY_TAGS, familyFacetNames, ORIGIN_TYPES, TRIAL_ACTION_TYPES, postureSummary, isCaseFacet, PROCEEDING_TYPES, proceedingName, citationCountLabel, SOURCE_TYPES, EMPTY_FILTERS, legalSearchArgs, legalDocumentHref, readLegalDocumentHash, compactLegalExcerpt} from '../../lib/paralegal/caseSearch.js'
+import {COURTS, TOPICS, CASE_TAGS, FAMILY_ISSUE_GROUPS, ENFORCED_ORDER_TAGS, MARITAL_HISTORY_TAGS, familyFacetNames, ORIGIN_TYPES, TRIAL_ACTION_TYPES, DISCOVERY_DISPUTE_TAGS, RELIEF_NOTICE_TAGS, postureSummary, isCaseFacet, PROCEEDING_TYPES, proceedingName, citationCountLabel, SOURCE_TYPES, EMPTY_FILTERS, legalSearchArgs, legalDocumentHref, readLegalDocumentHash, compactLegalExcerpt} from '../../lib/paralegal/caseSearch.js'
 import {createCaseOpinionPdf} from './caseOpinionPdf.js'
 import './caseSearch.css'
 import ResearchLibrary from './ResearchLibrary.jsx'
@@ -206,6 +206,10 @@ export default function CaseSearch() {
       {filters.sources.includes('case')&&<>
         <fieldset disabled={busy}><legend>Original Suit</legend><p className="cs-meta">The original trial-court suit, independently of the order challenged. Automated suggestions; verify each opinion.</p>{ORIGIN_TYPES.map(([id,label])=><label key={id}><input type="checkbox" checked={filters.collections.includes('origin:'+id)} onChange={()=>toggle('collections','origin:'+id)}/>{label}</label>)}</fieldset>
         <fieldset disabled={busy}><legend>Challenged Trial-Court Action</legend><p className="cs-meta">Select an action and optionally combine it with the original suit and appellate proceeding.</p>{TRIAL_ACTION_TYPES.map(([id,label])=><label key={id}><input type="checkbox" checked={filters.collections.includes('action:'+id)} onChange={()=>toggle('collections','action:'+id)}/>{label}</label>)}</fieldset>
+      </>}
+      {filters.sources.includes('case')&&<>
+        <fieldset disabled={busy}><legend>Discovery request / response disputes</legend><p className="cs-meta">Automated candidate tags; not adjudicated findings. Select any method within this group.</p>{DISCOVERY_DISPUTE_TAGS.map(([id,label])=><label key={id}><input type="checkbox" checked={filters.collections.includes('discovery_dispute:'+id)} onChange={()=>toggle('collections','discovery_dispute:'+id)}/>{label}</label>)}</fieldset>
+        <fieldset disabled={busy}><legend>Notice of requested relief</legend><p className="cs-meta">Challenges to whether specific relief was identified in pleadings or discovery. Discovery methods below relate to notice, not merely a discovery dispute. Verify each candidate in the opinion.</p>{RELIEF_NOTICE_TAGS.map(([id,label])=><label key={id}><input type="checkbox" checked={filters.collections.includes('relief_notice:'+id)} onChange={()=>toggle('collections','relief_notice:'+id)}/>{label}</label>)}</fieldset>
       </>}
       {filters.sources.includes('case')&&<fieldset disabled={busy}><legend>Legacy suit keywords</legend><p className="cs-meta">Family filters restrict results to opinions. Match any choice within each category, and all selected categories. Suggested from opinion text; verify in the case.</p>{CASE_TAGS.map(([id,label])=><label key={id}><input type="checkbox" checked={filters.collections.includes('tag:'+id)} onChange={()=>toggle('collections','tag:'+id)}/>{label}</label>)}</fieldset>}
       {filters.sources.includes('case')&&<>
