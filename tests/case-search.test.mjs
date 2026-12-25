@@ -109,3 +109,15 @@ test('discovery disputes and notice of specific relief are distinct case-only ca
  assert.deepEqual(discoveryNoticeNames({discovery_notice:{discovery_status:'strong_signal',discovery_methods:['interrogatory'],notice_status:'review_signal',notice_sources:['petition_or_pleading','discovery'],notice_discovery_methods:['deposition']}}),['Discovery dispute: Interrogatory (candidate)','Notice of relief: Petition / other pleading, Discovery (any method) — Deposition (candidate)'])
  assert.deepEqual(discoveryNoticeNames({discovery_notice:{discovery_status:'no_signal',notice_status:'no_signal'}}),[])
 })
+
+test('property claim groups combine with original suit and other case facets',async()=>{
+ const {legalSearchArgs,isCaseFacet,propertyClaimNames,PROPERTY_CLAIM_GROUPS}=await import('../lib/paralegal/caseSearch.js')
+ const collections=['origin:divorce','property_claim:characterization:separate_property','property_claim:reimbursement:capital_improvements','property_claim:assets:real_estate']
+ const args=legalSearchArgs([],{...EMPTY_FILTERS,collections})
+ assert.deepEqual(args.p_sources,['case']);assert.deepEqual(args.p_collections,collections)
+ assert.ok(isCaseFacet(collections[1]))
+ assert.equal(PROPERTY_CLAIM_GROUPS.length,8)
+ assert.throws(()=>legalSearchArgs([],{...EMPTY_FILTERS,collections:['property_claim:invalid']}))
+ assert.throws(()=>legalSearchArgs([],{...EMPTY_FILTERS,sources:['rule'],collections:[collections[1]]}))
+ assert.deepEqual(propertyClaimNames({property_claim_tags:['characterization:separate_property','reimbursement:capital_improvements']}),['Separate property (property candidate)','Capital improvements (property candidate)'])
+})
