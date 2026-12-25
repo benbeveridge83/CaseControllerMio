@@ -121,3 +121,15 @@ test('property claim groups combine with original suit and other case facets',as
  assert.throws(()=>legalSearchArgs([],{...EMPTY_FILTERS,sources:['rule'],collections:[collections[1]]}))
  assert.deepEqual(propertyClaimNames({property_claim_tags:['characterization:separate_property','reimbursement:capital_improvements']}),['Separate property (property candidate)','Capital improvements (property candidate)'])
 })
+
+test('Texas evidence and civil procedure rule tags are independent case-only filters',async()=>{
+ const {legalSearchArgs,isCaseFacet,ruleTagNames,RULE_FAMILIES}=await import('../lib/paralegal/caseSearch.js')
+ const collections=['origin:divorce','evidence_rule:803','evidence_rule:801','civil_rule:193.6','civil_rule:21a']
+ const args=legalSearchArgs([],{...EMPTY_FILTERS,collections})
+ assert.deepEqual(args.p_sources,['case']);assert.deepEqual(args.p_collections,collections)
+ assert.ok(isCaseFacet('civil_rule:193.6'));assert.ok(isCaseFacet('evidence_rule:any'))
+ assert.equal(RULE_FAMILIES.length,2)
+ assert.throws(()=>legalSearchArgs([],{...EMPTY_FILTERS,collections:['evidence_rule:garbage']}))
+ assert.throws(()=>legalSearchArgs([],{...EMPTY_FILTERS,sources:['rule'],collections:['civil_rule:21a']}))
+ assert.deepEqual(ruleTagNames({rule_tags:[{family:'TRE',number:'803',status:'discussion_candidate',subsections:['(6)']},{family:'TRCP',number:'193.6',status:'citation_only',subsections:[]}]}),['TRE 803 (6) (discussion candidate)','TRCP 193.6 (citation only)'])
+})

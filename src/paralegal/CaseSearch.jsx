@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import {supabase} from '../supabaseClient'
-import {COURTS, TOPICS, CASE_TAGS, FAMILY_ISSUE_GROUPS, ENFORCED_ORDER_TAGS, MARITAL_HISTORY_TAGS, familyFacetNames, ORIGIN_TYPES, TRIAL_ACTION_TYPES, DISCOVERY_DISPUTE_TAGS, RELIEF_NOTICE_TAGS, PROPERTY_CLAIM_GROUPS, postureSummary, isCaseFacet, PROCEEDING_TYPES, proceedingName, citationCountLabel, SOURCE_TYPES, EMPTY_FILTERS, legalSearchArgs, legalDocumentHref, readLegalDocumentHash, compactLegalExcerpt} from '../../lib/paralegal/caseSearch.js'
+import {COURTS, TOPICS, CASE_TAGS, FAMILY_ISSUE_GROUPS, ENFORCED_ORDER_TAGS, MARITAL_HISTORY_TAGS, familyFacetNames, ORIGIN_TYPES, TRIAL_ACTION_TYPES, DISCOVERY_DISPUTE_TAGS, RELIEF_NOTICE_TAGS, PROPERTY_CLAIM_GROUPS, RULE_FAMILIES, postureSummary, isCaseFacet, PROCEEDING_TYPES, proceedingName, citationCountLabel, SOURCE_TYPES, EMPTY_FILTERS, legalSearchArgs, legalDocumentHref, readLegalDocumentHash, compactLegalExcerpt} from '../../lib/paralegal/caseSearch.js'
 import {createCaseOpinionPdf} from './caseOpinionPdf.js'
 import './caseSearch.css'
 import ResearchLibrary from './ResearchLibrary.jsx'
@@ -136,6 +136,24 @@ function OpinionReader({opinion,queries,expressions,onClose,onOpen}) {
       <article className="cs-opinion-text" ref={bodyRef}><Highlight value={detail.highlighted}/></article></>}
   </section>
 }
+function RuleTagFacetGroup({family,prefix,label,rows,filters,toggle,busy}) {
+  const [query,setQuery]=useState('')
+  const options=rows.filter(r=>r.family===family&&Number(r.discussion)>0)
+  const filtered=options.filter(r=>String(r.number).includes(query.trim().toLowerCase()))
+  const selected=filters.collections.some(v=>v.startsWith(prefix+':'))
+  return <fieldset disabled={busy}><legend>{label}</legend>
+    <details open={selected||undefined}><summary>Filter by rule number ({options.length})</summary>
+      <p className="cs-meta">Discussion candidates, not verified holdings. Citation-only matches are labeled separately on opinions.</p>
+      <label><input type="checkbox" checked={filters.collections.includes(prefix+':any')} onChange={()=>toggle('collections',prefix+':any')}/>Any rule in this family</label>
+      <label>Find rule <input type="search" placeholder={family==='TRE'?'e.g. 803':'e.g. 193.6'} value={query} onChange={e=>setQuery(e.target.value)}/></label>
+      <div style={{maxHeight:280,overflowY:'auto'}}>
+        {filtered.map(r=><label key={r.number} title={Number(r.citationOnly||0)+' citation-only candidates'}><input type="checkbox" checked={filters.collections.includes(prefix+':'+r.number)} onChange={()=>toggle('collections',prefix+':'+r.number)}/>Rule {r.number} <span className="cs-meta">({Number(r.discussion).toLocaleString()})</span></label>)}
+        {!filtered.length&&<p className="cs-meta">No matching discussion tags.</p>}
+      </div>
+    </details>
+  </fieldset>
+}
+
 export default function CaseSearch() {
   const [mode,setMode]=useState('boolean')
   const [filters,setFilters]=useState(EMPTY_FILTERS)
@@ -213,6 +231,7 @@ export default function CaseSearch() {
       </>}
       {filters.sources.includes('case')&&<fieldset disabled={busy}><legend>Legacy suit keywords</legend><p className="cs-meta">Family filters restrict results to opinions. Match any choice within each category, and all selected categories. Suggested from opinion text; verify in the case.</p>{CASE_TAGS.map(([id,label])=><label key={id}><input type="checkbox" checked={filters.collections.includes('tag:'+id)} onChange={()=>toggle('collections','tag:'+id)}/>{label}</label>)}</fieldset>}
       {filters.sources.includes('case')&&<>
+        {RULE_FAMILIES.map(([family,prefix,label])=><RuleTagFacetGroup key={family} family={family} prefix={prefix} label={label} rows={catalog?.ruleTags||[]} filters={filters} toggle={toggle} busy={busy}/>)}
         <fieldset disabled={busy}><legend>Divorce property claims</legend><p className="cs-meta">Automated candidates based on marital-property context and indexed opinion terms. Choose any tags within a group; different groups combine. Verify that the opinion actually addresses the selected claim.</p>{PROPERTY_CLAIM_GROUPS.map(([name,items])=><details key={name} open={items.some(([id])=>filters.collections.includes('property_claim:'+id))||undefined}><summary>{name}</summary>{items.map(([id,label])=><label key={id}><input type="checkbox" checked={filters.collections.includes('property_claim:'+id)} onChange={()=>toggle('collections','property_claim:'+id)}/>{label}</label>)}</details>)}</fieldset>
         <fieldset disabled={busy}><legend>Issue</legend>{FAMILY_ISSUE_GROUPS.map(([name,items])=><details key={name} open={items.some(([id])=>filters.collections.includes('issue:'+id))||undefined}><summary>{name}</summary>{items.map(([id,label])=><label key={id}><input type="checkbox" checked={filters.collections.includes('issue:'+id)} onChange={()=>toggle('collections','issue:'+id)}/>{label}</label>)}</details>)}</fieldset>
         <fieldset disabled={busy}><legend>Order being enforced</legend>{ENFORCED_ORDER_TAGS.map(([id,label])=><label key={id}><input type="checkbox" checked={filters.collections.includes('order:'+id)} onChange={()=>toggle('collections','order:'+id)}/>{label}</label>)}</fieldset>
