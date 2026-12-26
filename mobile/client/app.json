@@ -1,12 +1,23 @@
 {
   "expo": {
-    "name": "Mio Client Portal",
+    "name": "Mio Client Pilot",
     "slug": "mio-client-portal",
     "version": "0.1.0",
     "orientation": "default",
     "userInterfaceStyle": "light",
-    "android": {"package":"com.beveridgelawfirm.mio.client","allowBackup":false},
-    "ios": {"bundleIdentifier":"com.beveridgelawfirm.mio.client","supportsTablet":true},
+    "android": {
+      "package": "com.beveridgelawfirm.mio.client.pilot",
+      "allowBackup": false,
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ]
+    },
+    "ios": {
+      "bundleIdentifier": "com.beveridgelawfirm.mio.client.pilot",
+      "supportsTablet": true
+    },
     "extra": {}
   }
 }
