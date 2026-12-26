@@ -243,10 +243,11 @@ Deno.serve(async (req) => {
     return jsonBody({ error: "invalid json" }, 400);
   }
 
-  const { media_version_id, opinion_id, docket_no, brief_text, run_id } = body ?? {};
-  if (!media_version_id || !opinion_id || !docket_no || !brief_text) {
+  const { media_version_id, opinion_id, docket_no, brief_text, run_id, dry_run } = body ?? {};
+  const briefText = String(brief_text ?? "").trim();
+  if (!media_version_id || !opinion_id || !docket_no || briefText.length < 50) {
     return jsonBody(
-      { error: "missing required fields (media_version_id, opinion_id, docket_no, brief_text)" },
+      { error: "missing/invalid required fields (media_version_id, opinion_id, docket_no, brief_text >= 50 chars)" },
       400,
     );
   }
@@ -254,7 +255,7 @@ Deno.serve(async (req) => {
   // 2. Identifier validation: brief -> docket -> opinion -> opinion record.
   const { data: briefRow } = await supabase
     .from("mio_tames_appellate_briefs")
-    .select("docket_no")
+    .select("docket_no, page_count")
     .eq("media_version_id", media_version_id)
     .maybeSingle();
   if (!briefRow || briefRow.docket_no !== docket_no) {
@@ -279,37 +280,47 @@ Deno.serve(async (req) => {
   if (!opinion) {
     return jsonBody({ error: "opinion not found" }, 404);
   }
-
-  // 3. Duplicate check: skip if already verified complete.
-  const { data: existing } = await supabase
-    .from("mio_tames_brief_issue_reviews")
-    .select("review_status")
-    .eq("media_version_id", media_version_id)
-    .maybeSingle();
-  if (existing?.review_status === "complete") {
-    return jsonBody({ skipped: true, reason: "already_complete", media_version_id }, 200);
+  if (!String(opinion.body ?? "").trim()) {
+    return jsonBody({ error: "opinion has no body text" }, 422);
   }
 
-  // 4. Concurrency: claim a per-docket lock (clear stale locks first).
-  await supabase
-    .from("mio_tames_brief_lock")
-    .delete()
-    .eq("docket_no", docket_no)
-    .lt("acquired_at", new Date(Date.now() - 30 * 60 * 1000).toISOString());
-  const { data: claimed } = await supabase
-    .from("mio_tames_brief_lock")
-    .upsert(
-      { docket_no, acquired_at: new Date().toISOString() },
-      { onConflict: "docket_no", ignoreDuplicates: true },
-    )
-    .select("docket_no");
-  if (!claimed || claimed.length === 0) {
-    return jsonBody({ error: "docket already being processed", docket_no }, 409);
+  // 3. Duplicate check: skip if already verified complete. Skipped in dry-run so a
+  // benchmark always re-classifies.
+  if (!dry_run) {
+    const { data: existing } = await supabase
+      .from("mio_tames_brief_issue_reviews")
+      .select("review_status")
+      .eq("media_version_id", media_version_id)
+      .maybeSingle();
+    if (existing?.review_status === "complete") {
+      return jsonBody({ skipped: true, reason: "already_complete", media_version_id }, 200);
+    }
   }
 
-  const release = async () => {
-    await supabase.from("mio_tames_brief_lock").delete().eq("docket_no", docket_no);
-  };
+  // 4. Concurrency: claim a per-docket lock (clear stale locks first). Skipped in
+  // dry-run mode since nothing is written.
+  let release: () => Promise<void> = async () => {};
+  if (!dry_run) {
+    await supabase
+      .from("mio_tames_brief_lock")
+      .delete()
+      .eq("docket_no", docket_no)
+      .lt("acquired_at", new Date(Date.now() - 30 * 60 * 1000).toISOString());
+    const { data: claimed } = await supabase
+      .from("mio_tames_brief_lock")
+      .upsert(
+        { docket_no, acquired_at: new Date().toISOString() },
+        { onConflict: "docket_no", ignoreDuplicates: true },
+      )
+      .select("docket_no");
+    if (!claimed || claimed.length === 0) {
+      return jsonBody({ error: "docket already being processed", docket_no }, 409);
+    }
+
+    release = async () => {
+      await supabase.from("mio_tames_brief_lock").delete().eq("docket_no", docket_no);
+    };
+  }
 
   try {
     const opinionText = sliceOpinion(opinion.body ?? "");
@@ -359,6 +370,24 @@ Deno.serve(async (req) => {
       }
     }
 
+    // 6. Page-reference validation: drop out-of-range pages and downgrade
+    // source_references when page references are claimed but none are in range.
+    const briefPageCount = Number(briefRow.page_count) || 0;
+    for (const it of issues) {
+      const claimed = Array.isArray(it.brief_pdf_pages) ? it.brief_pdf_pages.length : 0;
+      it.brief_pdf_pages = (Array.isArray(it.brief_pdf_pages) ? it.brief_pdf_pages : [])
+        .map((n: any) => Number(n))
+        .filter((n: number) => Number.isFinite(n) && n >= 1 && (!briefPageCount || n <= briefPageCount));
+      if (
+        claimed > 0 &&
+        it.brief_pdf_pages.length === 0 &&
+        it.confidence?.source_references?.level === "green"
+      ) {
+        it.confidence.source_references.level = "orange";
+        it.confidence.source_references.explanation = "brief page references are out of range";
+      }
+    }
+
     if (issues.length === 0) {
       throw new Error("no issues classified");
     }
@@ -367,6 +396,22 @@ Deno.serve(async (req) => {
     const outTok = pass1.outTok + pass2.outTok;
     const cost = estCost(inTok, outTok);
     const latency = Date.now() - started;
+
+    // Dry-run: return the classified issues (with validated references) without
+    // writing anything, so a benchmark can score accuracy against ground truth.
+    if (dry_run) {
+      return jsonBody({
+        dry_run: true,
+        model: MODEL,
+        verified: true,
+        input_tokens: inTok,
+        output_tokens: outTok,
+        cost,
+        latency_ms: latency,
+        rulings: issues.length,
+        issues,
+      });
+    }
 
     const reviewNote = JSON.stringify({
       model: MODEL,
