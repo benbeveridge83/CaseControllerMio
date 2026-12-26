@@ -1,0 +1,12 @@
+{
+  "expo": {
+    "name": "Mio Client Portal",
+    "slug": "mio-client-portal",
+    "version": "0.1.0",
+    "orientation": "default",
+    "userInterfaceStyle": "light",
+    "android": {"package":"com.beveridgelawfirm.mio.client","allowBackup":false},
+    "ios": {"bundleIdentifier":"com.beveridgelawfirm.mio.client","supportsTablet":true},
+    "extra": {}
+  }
+}
