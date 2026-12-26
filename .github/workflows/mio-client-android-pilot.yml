@@ -1,0 +1,49 @@
+name: Mio client Android pilot
+on:
+  push:
+    branches: [feature/mio-client-mobile-app]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: mobile/client
+    env:
+      CI: '1'
+      EXPO_NO_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: mobile/client/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npx expo prebuild --platform android --no-install
+      - name: Compile self-contained APK (test signing only)
+        working-directory: mobile/client/android
+        run: ./gradlew --no-daemon :app:assembleRelease
+      - name: Verify APK and record checksum
+        shell: bash
+        run: |
+          mkdir -p output
+          cp android/app/build/outputs/apk/release/app-release.apk output/MioClientPortal-0.1.0.apk
+          SIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"
+          "$SIGNER" verify --verbose --print-certs output/MioClientPortal-0.1.0.apk
+          cd output
+          sha256sum MioClientPortal-0.1.0.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mio-client-android-pilot
+          path: mobile/client/output/
+          if-no-files-found: error
+          retention-days: 14
