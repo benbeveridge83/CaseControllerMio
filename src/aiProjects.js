@@ -96,7 +96,7 @@ class ProjectDesk extends HTMLElement {
     }
     function status(p){
       const done=Object.keys(p.proof).length
-      return (p.question?'Question · ':'')+(p.steps.length?Math.floor(100*done/p.steps.length)+'% · '+done+'/'+p.steps.length:'Needs review')
+      return (p.paused?'Paused · ':p.question?'Question · ':p.priority?'Priority · ':'')+(p.steps.length?Math.floor(100*done/p.steps.length)+'% · '+done+'/'+p.steps.length:'Needs review')
     }
     function render(){
       const nav=q('nav'),a=q('article'),p=projects[index]
@@ -108,7 +108,10 @@ class ProjectDesk extends HTMLElement {
         index=projects.length-1
         save('Project added')
       })
-      projects.forEach((x,i)=>{
+      const order=projects.map((x,i)=>({x,i}))
+      const rank=x=>x.question?0:x.paused?3:x.priority?1:2
+      order.sort((a,b)=>rank(a.x)-rank(b.x))
+      order.forEach(({x,i})=>{
         const b=add(nav,'button',x.name)
         b.setAttribute('aria-current',String(index===i))
         add(b,'small',status(x))
@@ -117,11 +120,22 @@ class ProjectDesk extends HTMLElement {
       add(a,'small','Private cloud board · Refresh by reopening. Keep secrets and client data out. Twilio selected · Delivery unverified.')
       add(a,'h2',p.name)
       add(a,'strong',status(p))
+      if(p.run)add(a,'small','Last check · '+p.run.status+' · '+p.run.at)
       if(p.steps.length){
         const bar=add(a,'progress','')
         bar.max=p.steps.length
         bar.value=Object.keys(p.proof).length
       }
+      const controls=add(a,'section','')
+      add(controls,'button',p.paused?'Resume':'Pause').onclick=()=>{
+        p.paused=!p.paused
+        save(p.paused?'Paused':'Resumed')
+      }
+      add(controls,'button',p.priority?'Normal priority':'Prioritize').onclick=()=>{
+        p.priority=!p.priority
+        save(p.priority?'Prioritized':'Returned to normal priority')
+      }
+      if(p.next)add(a,'aside','Next · '+p.next)
       if(p.question){
         const box=add(a,'aside',p.question)
         form(box,'Record decision',v=>{const question=p.question;p.question='';save(question+' — '+v)},'Answer')
@@ -147,7 +161,7 @@ class ProjectDesk extends HTMLElement {
               if(busy||projects[index]!==p||!file.isConnected)return
               if(r.type!=='cline-local-v1'||typeof r.input!=='string'||!/^[A-F0-9]{20}$/.test(r.input)||r.echo!==r.input||r.reverse!==[...r.input].reverse().join('')||new Date(r.at).toISOString()!==r.at)throw Error()
               p.proof[i]='Local receipt · '+r.at
-              if(r.resumed===true)p.proof[2]='Resumed from echo checkpoint · '+r.at
+              if(r.resumed===true&&p.steps[2]==='Test restart recovery')p.proof[2]='Resumed from echo checkpoint · '+r.at
               save(p.proof[i])
             }catch{add(a,'aside','Invalid pilot receipt. Progress unchanged.')}
           }
