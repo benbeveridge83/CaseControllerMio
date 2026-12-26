@@ -1,3 +1,4 @@
+import {supabase} from './supabaseClient'
 const initial = () => [
   ['Cline bridge', ['Check local echo and reversal','Verify GitHub follow-up','Test restart recovery']],
   ['Private SMS alerts',['Configure Twilio messaging service','Test delivery','Verify reply routing']],
@@ -21,30 +22,62 @@ class ProjectDesk extends HTMLElement {
     </style><button id="open">AI Projects</button><dialog aria-label="AI Projects"><header><strong>AI Projects</strong><span></span><button>Close</button></header><main><nav></nav><article></article></main></dialog>`
     const q=s=>root.querySelector(s)
     const key='projects.v1.'+this.getAttribute('owner')
-    let projects,raw,index=0
-    q('#open').onclick=()=>{
+    const owner_id=this.getAttribute('owner')
+    const table=()=>supabase.from('mio_project_boards')
+    let projects,revision,index=0,busy=false
+    function notice(message){
+      q('nav').replaceChildren()
+      q('article').replaceChildren()
+      q('header span').textContent=message
+    }
+    q('#open').onclick=async()=>{
+      if(busy)return
+      busy=true
       q('dialog').showModal()
+      notice('Loading…')
       try{
-        raw=localStorage.getItem(key)
-        projects=raw?JSON.parse(raw):initial()
+        const {data,error}=await table().select('projects,revision').eq('owner_id',owner_id).maybeSingle()
+        if(error)throw error
+        revision=data?.revision
+        const legacy=!data&&localStorage.getItem(key)
+        projects=data?.projects||initial()
+        index=0
         render()
-      }catch{q('article').textContent='Unable to load local records.'}
+        if(legacy){
+          const button=add(q('nav'),'button','Import previous browser board')
+          button.onclick=()=>{
+            try{
+              const old=JSON.parse(legacy)
+              if(!Array.isArray(old)||!old.length||!old.every(p=>p&&Array.isArray(p.steps)&&Array.isArray(p.history)&&p.proof))throw Error()
+              projects=old
+              index=0
+              save('Imported previous browser board')
+            }catch{button.textContent='Cannot read browser board'}
+          }
+        }
+      }catch{
+        notice('Cloud unavailable')
+        add(q('article'),'p','Close and reopen to retry. No records were replaced.')
+      }finally{busy=false}
     }
     q('header button').onclick=()=>q('dialog').close()
-    function save(event){
+    async function save(event){
+      if(busy)return
+      busy=true
+      notice('Saving…')
       try{
-        if(localStorage.getItem(key)!==raw)throw Error()
-        projects[index].history.unshift(new Date().toLocaleString()+' · '+event)
-        const next=JSON.stringify(projects)
-        localStorage.setItem(key,next)
-        raw=next
+        projects[index].history.unshift(new Date().toISOString()+' · '+event)
+        const patch={projects,revision:crypto.randomUUID()}
+        const write=revision?table().update(patch).eq('owner_id',owner_id).eq('revision',revision):table().insert({...patch,owner_id})
+        const {data,error}=await write.select('revision').single()
+        if(error||data?.revision!==patch.revision)throw Error()
+        revision=data.revision
+        render()
       }catch{
-        index=0
-        q('dialog').close()
-        alert('Changes could not be saved. Check storage or another tab, then reopen AI Projects.')
-        return
-      }
-      render()
+        notice('Save unconfirmed')
+        add(q('article'),'p','The board may have changed elsewhere. Copy this edit before reopening to reload the cloud version.')
+        add(q('article'),'p',projects[index].name+' · '+event)
+      }finally{busy=false}
     }
     function add(parent,tag,value){
       const el=document.createElement(tag)
@@ -81,7 +114,7 @@ class ProjectDesk extends HTMLElement {
         add(b,'small',status(x))
         b.onclick=()=>{index=i;render();a.scrollTop=0}
       })
-      add(a,'small','Saved in this browser only. Keep secrets and client data out. Twilio selected · Delivery unverified.')
+      add(a,'small','Private cloud board · Refresh by reopening. Keep secrets and client data out. Twilio selected · Delivery unverified.')
       add(a,'h2',p.name)
       add(a,'strong',status(p))
       if(p.steps.length){
@@ -101,7 +134,7 @@ class ProjectDesk extends HTMLElement {
           add(row,'button','Reopen').onclick=()=>{delete p.proof[i];save('Reopened · '+step)}
           add(a,'small',p.proof[i])
         }else if(index===0&&i===0){
-          add(a,'small','Run node scripts/cline-bridge-pilot.mjs --local in the bridge checkout. Import the JSON below. Checks content only, not origin.')
+          add(a,'small','Run node scripts/cline-bridge-pilot.mjs --local in the bridge checkout. If interrupted after echo, use --resume in the same directory. Import the JSON below. Checks content only, not origin.')
           const file=add(a,'input','')
           file.type='file'
           file.accept='.json'
@@ -111,9 +144,10 @@ class ProjectDesk extends HTMLElement {
             try{
               if(selected.size>2048)throw Error()
               const r=JSON.parse(await selected.text())
-              if(projects[index]!==p||!file.isConnected)return
+              if(busy||projects[index]!==p||!file.isConnected)return
               if(r.type!=='cline-local-v1'||typeof r.input!=='string'||!/^[A-F0-9]{20}$/.test(r.input)||r.echo!==r.input||r.reverse!==[...r.input].reverse().join('')||new Date(r.at).toISOString()!==r.at)throw Error()
               p.proof[i]='Local receipt · '+r.at
+              if(r.resumed===true)p.proof[2]='Resumed from echo checkpoint · '+r.at
               save(p.proof[i])
             }catch{add(a,'aside','Invalid pilot receipt. Progress unchanged.')}
           }
