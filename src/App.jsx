@@ -1,3 +1,4 @@
+import AIProjects from './AIProjects.jsx'
 import { litigationOrderType, reliefTypeChoices, reliefContextDefaults, initialReliefContext } from './reliefTrackContext.js'
 import { defaultReliefFilterGroups, normalizeReliefFilterGroups, normalizeApplicability, effectiveApplicability, visibleReliefIds } from './reliefApplicability.js'
 import { ReliefApplicabilityFields, ReliefFilterGroupSettings, ReliefInlineRowEditor, ReliefContextSummary } from './ReliefApplicability.jsx'
@@ -1233,6 +1234,7 @@ const appPages = [
   { value: 'inventory', label: 'Inventory' },
   { value: 'matter_timelines', label: 'Matter Timelines' },
   { value: 'tasks', label: 'Tasks' },
+  { value: 'ai_projects', label: 'AI Projects' },
   { value: 'billing', label: 'Billing' },
   { value: 'google_ads', label: 'Marketing' },
   { value: 'lawpay', label: 'LawPay' },
@@ -60615,6 +60617,7 @@ create index if not exists clio_financial_snapshots_clio_matter_idx
           </a>
         )}
 
+        {session?.user?.email?.toLowerCase() === 'ben@beveridgelawfirm.com' && canOpenPage('tasks') && <a href="#ai_projects" onClick={e=>{if(!e.ctrlKey&&!e.metaKey){e.preventDefault();setPage('ai_projects')}}} style={{display:'block',marginBottom:10}}>AI Projects</a>}
         {canOpenPage('tasks') && (
           <a href="#tasks" onClick={(e) => { if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0) return; e.preventDefault(); setPage('tasks') }} style={{ display: 'block', marginBottom: 10 }}>
             Tasks
@@ -61648,6 +61651,7 @@ create index if not exists clio_financial_snapshots_clio_matter_idx
 
         {page === 'matter_timelines' && canOpenPage('matter_timelines') && renderMatterTimelinesPage()}
 
+        {page === 'ai_projects' && session?.user?.email?.toLowerCase() === 'ben@beveridgelawfirm.com' && canOpenPage('tasks') && <AIProjects />}
         {page === 'tasks' && canOpenPage('tasks') && (
           <>
             <h1>Tasks</h1>
