@@ -3,6 +3,7 @@ import { supabase } from '../supabaseClient'
 import { askTexasResearch } from './paralegal-client.js'
 import TexasResearchHistory from './TexasResearchHistory.jsx'
 import TexasResearchResult from './TexasResearchResult.jsx'
+import RulingClassifierPanel from './RulingClassifierPanel.jsx'
 
 export default function TexasResearchPanel({ matters = [] }) {
   const [message, setMessage] = useState('')
@@ -100,5 +101,6 @@ export default function TexasResearchPanel({ matters = [] }) {
         onClick={()=>void linkResult()}>{matterId ? 'Attach this result to matter' : 'Remove matter link'}</button>}
       <TexasResearchResult key={result.historyId || 'unsaved'} result={result} />
     </div>}
+    <RulingClassifierPanel />
   </section>
 }
