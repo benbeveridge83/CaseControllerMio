@@ -98,6 +98,45 @@ class ProjectDesk extends HTMLElement {
       const done=Object.keys(p.proof).length
       return (p.paused?'Paused · ':p.question?'Question · ':p.priority?'Priority · ':'')+(p.steps.length?Math.floor(100*done/p.steps.length)+'% · '+done+'/'+p.steps.length:'Needs review')
     }
+    function receiptInput(a,p,echo,restart){
+      const resumeOnly=!!p.proof[echo]
+      const openedAtRevision=revision
+      add(a,'small',resumeOnly
+        ?'Import a resumed bridge receipt to verify restart recovery. Mio checks the contents only.'
+        :'Import the local echo and reversal receipt. A resumed receipt also verifies restart recovery. Mio checks the contents only.')
+      const file=add(a,'input','')
+      file.type='file'
+      file.accept='.json'
+      file.setAttribute('aria-label',resumeOnly?'Resumed bridge receipt':'Local bridge receipt')
+      file.onchange=async()=>{
+        const selected=file.files[0]
+        if(!selected)return
+        file.value=''
+        const current=()=>!busy&&revision===openedAtRevision&&projects[index]===p&&file.isConnected&&!p.paused&&!p.question
+        try{
+          if(selected.size>2048)throw Error()
+          const r=JSON.parse(await selected.text())
+          if(!current())return
+          if(r.type!=='cline-local-v1'||typeof r.input!=='string'||!/^[A-F0-9]{20}$/.test(r.input)||r.echo!==r.input||r.reverse!==[...r.input].reverse().join('')||new Date(r.at).toISOString()!==r.at)throw Error()
+          if(resumeOnly&&r.resumed!==true){
+            add(a,'aside','Restart recovery requires a resumed receipt. Progress unchanged.')
+            return
+          }
+          const verified=[]
+          if(!p.proof[echo]){
+            p.proof[echo]='Local receipt · '+r.at
+            verified.push(p.steps[echo])
+          }
+          if(r.resumed===true&&!p.proof[restart]){
+            p.proof[restart]='Resumed from echo checkpoint · '+r.at
+            verified.push(p.steps[restart])
+          }
+          if(verified.length)await save(verified.join(' + ')+' · Receipt dated '+r.at)
+        }catch{
+          if(current())add(a,'aside','Invalid pilot receipt. Progress unchanged.')
+        }
+      }
+    }
     function render(){
       const nav=q('nav'),a=q('article'),p=projects[index]
       nav.replaceChildren()
@@ -142,29 +181,19 @@ class ProjectDesk extends HTMLElement {
       }else form(a,'Open question',v=>{p.question=v;save('Asked · '+v)})
       add(a,'h3','Milestones')
       add(a,'small','Equal weight. Record evidence after checking each result.')
+      // Bind imports to unique milestone names even after a board reorder.
+      const uniqueStep=label=>p.steps.indexOf(label)===p.steps.lastIndexOf(label)?p.steps.indexOf(label):-1
+      const echo=uniqueStep('Check local echo and reversal')
+      const restart=uniqueStep('Test restart recovery')
+      const importAt=p.name==='Cline bridge'&&projects.filter(x=>x.name===p.name).length===1
+        &&!p.paused&&!p.question&&echo>=0&&restart>=0 ? (p.proof[echo]?restart:echo) : -1
       p.steps.forEach((step,i)=>{
         const row=add(a,'section',(p.proof[i]?'✓ ':'')+step)
         if(p.proof[i]){
           add(row,'button','Reopen').onclick=()=>{delete p.proof[i];save('Reopened · '+step)}
           add(a,'small',p.proof[i])
-        }else if(index===0&&i===0){
-          add(a,'small','Run node scripts/cline-bridge-pilot.mjs --local in the bridge checkout. If interrupted after echo, use --resume in the same directory. Import the JSON below. Checks content only, not origin.')
-          const file=add(a,'input','')
-          file.type='file'
-          file.accept='.json'
-          file.onchange=async()=>{
-            const selected=file.files[0]
-            if(!selected)return
-            try{
-              if(selected.size>2048)throw Error()
-              const r=JSON.parse(await selected.text())
-              if(busy||projects[index]!==p||!file.isConnected)return
-              if(r.type!=='cline-local-v1'||typeof r.input!=='string'||!/^[A-F0-9]{20}$/.test(r.input)||r.echo!==r.input||r.reverse!==[...r.input].reverse().join('')||new Date(r.at).toISOString()!==r.at)throw Error()
-              p.proof[i]='Local receipt · '+r.at
-              if(r.resumed===true&&p.steps[2]==='Test restart recovery')p.proof[2]='Resumed from echo checkpoint · '+r.at
-              save(p.proof[i])
-            }catch{add(a,'aside','Invalid pilot receipt. Progress unchanged.')}
-          }
+        }else if(i===importAt){
+          receiptInput(a,p,echo,restart)
         }else form(a,'Evidence for '+step,v=>{p.proof[i]=v;save(step+' · '+v)},'Verify')
       })
       form(a,'New milestone',v=>{p.steps.push(v);save('Added · '+v)})

@@ -56,6 +56,71 @@ form.onsubmit({preventDefault(){}})
 await tick()
 assert.equal(d.nodes['header span'].textContent,'Save unconfirmed')
 assert(!data.projects[1].question)
+// A previously verified echo should not prevent importing a restart receipt.
+const bridge=structuredClone(data.projects[0])
+const other=structuredClone(data.projects[1])
+const input='1234567890ABCDEF1234'
+const receipt={type:'cline-local-v1',input,echo:input,reverse:[...input].reverse().join(''),at:new Date().toISOString(),resumed:true}
+const importer=()=>a.all().find(x=>x.type==='file')
+const choose=async r=>{
+ const el=importer()
+ assert.ok(el,'expected a receipt importer')
+ el.files=[{text:async()=>JSON.stringify(r)}]
+ await el.onchange()
+ await tick()
+}
+bridge.proof={0:'Verified echo',1:'Verified follow-up'}
+data.projects=[other,bridge]
+await open()
+assert.equal(importer(),undefined)
+d.nodes.nav.children[2].onclick()
+const saved=structuredClone(data)
+const stale=importer()
+let finishRead
+stale.files=[{text:()=>new Promise(resolve=>{finishRead=resolve})}]
+const pending=stale.onchange()
+d.nodes.nav.children[1].onclick()
+finishRead(JSON.stringify(receipt))
+await pending
+assert.deepEqual(data,saved)
+d.nodes.nav.children[2].onclick()
+await choose({...receipt,resumed:false})
+await choose({...receipt,resumed:'true'})
+await choose({...receipt,reverse:input})
+assert.deepEqual(data,saved)
+await choose(receipt)
+assert.equal(data.projects[1].proof[0],bridge.proof[0])
+assert.equal(data.projects[1].proof[1],bridge.proof[1])
+assert.match(data.projects[1].proof[2],/Resumed/)
+assert.match(data.projects[1].history[0],/Test restart recovery/)
+assert.equal(importer(),undefined)
+assert.deepEqual(data.projects[0],other)
+const verified=structuredClone(data.projects[1])
+delete verified.proof[0]
+data.projects=[verified]
+await open()
+await choose({...receipt,at:'2026-12-01T00:00:00.000Z'})
+assert.equal(data.projects[0].proof[2],verified.proof[2])
+assert.ok(data.projects[0].proof[0])
+
+// The receipt must match by milestone even if the order changes.
+data.projects=[{...bridge,proof:{1:'Echo'},steps:[bridge.steps[2],bridge.steps[0],bridge.steps[1]]}]
+await open()
+await choose(receipt)
+assert.match(data.projects[0].proof[0],/Resumed/)
+assert.equal(data.projects[0].proof[1],'Echo')
+assert.equal(data.projects[0].proof[2],undefined)
+for(const projects of [
+ [{...bridge,name:'Other',proof:{}}],
+ [{...bridge,paused:true}],
+ [{...bridge,question:'Waiting'}],
+ [bridge,structuredClone(bridge)],
+ [{...bridge,steps:[...bridge.steps,'Test restart recovery']}]
+]){
+ data.projects=projects
+ await open()
+ assert.equal(importer(),undefined)
+}
 console.log('Dashboard state checks passed')
 }
 test()
