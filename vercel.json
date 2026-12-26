@@ -226,10 +226,6 @@
     {
       "path": "/api/microsoft/sync",
       "schedule": "0 1 * * *"
-    },
-    {
-      "path": "/api/recordings/sync",
-      "schedule": "*/10 * * * *"
     }
   ]
 }
