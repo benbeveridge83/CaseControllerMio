@@ -1,8 +1,9 @@
 -- tames_brief_issue_worker_v3
--- Make brief eligibility independent of pre-indexed text. A brief with a verified,
--- accessible source_url is eligible even when mio_tames_brief_pages has no rows.
--- The ranking result now exposes source_url, page_count, and the heading-page
--- locators so the worker can retrieve and target the PDF directly.
+-- Eligibility is independent of pre-indexed text: a verified, accessible
+-- source_url is sufficient. Only PRINCIPAL (opening/amended/corrected) appellant
+-- briefs are ranked, and dockets that already have a completed review are
+-- excluded. Matches the corrected live function (create-or-replace, principal
+-- brief filter, completed-docket exclusion).
 
 create or replace function public.mio_rank_eligible_briefs(p_limit int default 100)
 returns table (
@@ -34,15 +35,20 @@ as $sql$
     where b.party = 'Appellant'
       and (b.retrieval_status = 'verified' or b.sha256 is not null)
       and b.source_url is not null and b.source_url <> ''
+      and (b.event ilike '%amended%'
+           or b.event ilike '%corrected%'
+           or b.event ilike 'brief filed%'
+           or b.event ilike 'electronic brief filed%')
       and not exists (
-        select 1 from public.mio_tames_brief_issue_reviews r
-        where r.media_version_id = b.media_version_id and r.review_status = 'complete'
+        select 1
+        from public.mio_tames_appellate_briefs b2
+        join public.mio_tames_brief_issue_reviews r on r.media_version_id = b2.media_version_id
+        where b2.docket_no = b.docket_no and r.review_status = 'complete'
       )
     order by b.docket_no,
       case
         when b.event ilike '%amended%' or b.event ilike '%corrected%' then 0
-        when b.event ilike 'brief filed%' or b.event ilike 'electronic brief filed%' then 1
-        else 2
+        else 1
       end,
       b.filed_on desc nulls last
   ) q
