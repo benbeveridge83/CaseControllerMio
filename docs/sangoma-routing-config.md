@@ -9,12 +9,12 @@ distinguished and access-scoped. Do not send credentials via chat/email/Git.
 Configure an inbound route (IVR / Digital Receptionist) on the PBXact admin
 portal:
 
-1. **Press 1 — Personal Injury**
+1. **Press 1 — Family Law**
+   - Action: preserve the existing telephone and voicemail routing (no change).
+2. **Press 2 — Personal Injury**
    - Action: forward the call to **832-221-1998** (the Personal Injury line).
    - No-answer: after ~3 rings (≈18 seconds), route to the **dedicated Personal
      Injury voicemail box**.
-2. **Press 2 — Family Law**
-   - Action: preserve the existing telephone and voicemail routing (no change).
 
 Mio derives the department from the DID the call arrived on (the `did`/`dst`
 field in CDR), so the PI line **832-221-1998** maps to `personal_injury` and the

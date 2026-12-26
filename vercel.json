@@ -138,98 +138,18 @@
       "destination": "/api/paralegal.js?action=formspree_notification"
     },
     {
-      "source": "/api/recordings/status",
-      "destination": "/api/recordings.js?action=status"
-    },
-    {
-      "source": "/api/recordings/manual-sync",
-      "destination": "/api/recordings.js?action=sync"
-    },
-    {
-      "source": "/api/recordings/list",
-      "destination": "/api/recordings.js?action=list"
-    },
-    {
-      "source": "/api/recordings/get",
-      "destination": "/api/recordings.js?action=get"
-    },
-    {
-      "source": "/api/recordings/predict",
-      "destination": "/api/recordings.js?action=predict"
-    },
-    {
-      "source": "/api/recordings/assign",
-      "destination": "/api/recordings.js?action=assign"
-    },
-    {
-      "source": "/api/recordings/dismiss",
-      "destination": "/api/recordings.js?action=dismiss"
-    },
-    {
-      "source": "/api/recordings/defer",
-      "destination": "/api/recordings.js?action=defer"
-    },
-    {
-      "source": "/api/recordings/archive",
-      "destination": "/api/recordings.js?action=archive"
-    },
-    {
-      "source": "/api/recordings/suggestions",
-      "destination": "/api/recordings.js?action=suggestions"
-    },
-    {
-      "source": "/api/recordings/capture",
-      "destination": "/api/recordings.js?action=capture"
-    },
-    {
-      "source": "/api/recordings/department-summary",
-      "destination": "/api/recordings.js?action=department_summary"
-    },
-    {
-      "source": "/api/recordings/department-list",
-      "destination": "/api/recordings.js?action=department_list"
-    },
-    {
-      "source": "/api/recordings/my-scope",
-      "destination": "/api/recordings.js?action=my_scope"
-    },
-    {
-      "source": "/api/recordings/grant-membership",
-      "destination": "/api/recordings.js?action=grant_membership"
-    },
-    {
-      "source": "/api/recordings/revoke-membership",
-      "destination": "/api/recordings.js?action=revoke_membership"
-    },
-    {
-      "source": "/api/recordings/list-memberships",
-      "destination": "/api/recordings.js?action=list_memberships"
-    },
-    {
-      "source": "/api/recordings/plaud-status",
-      "destination": "/api/recordings.js?action=plaud_status"
-    },
-    {
-      "source": "/api/recordings/matter",
-      "destination": "/api/recordings.js?action=matter"
-    },
-    {
-      "source": "/api/recordings/sync",
-      "destination": "/api/recordings.js?action=cron_sync"
+      "source": "/api/recordings",
+      "destination": "/api/paralegal.js?recordings=1"
     },
     {
       "source": "/api/plaud/callback",
-      "destination": "/api/recordings.js?action=plaud_callback"
+      "destination": "/api/paralegal.js?recordings=1&action=plaud_callback"
     }
   ],
   "crons": [
     {
       "path": "/api/microsoft/sync",
       "schedule": "0 1 * * *"
-    },
-    {
-      "path": "/api/recordings/sync",
-      "schedule": "*/10 * * * *"
     }
   ]
 }

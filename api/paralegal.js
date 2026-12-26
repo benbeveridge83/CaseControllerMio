@@ -36,8 +36,14 @@ import { isSafeTestingMode } from '../lib/paralegal/safeTestingMode.js'
 import { isProductionPilotEnabled, isPilotAttorneyAllowlistConfigured, isProductionSupabase, assertGatewayEnforcement, isPilotDisabledByDb } from '../lib/paralegal/pilotGate.js'
 import { syntheticNeedToSetSnapshot } from '../lib/paralegal/syntheticSnapshot.js'
 import { PUBLIC_SUPABASE_URL, PUBLIC_SUPABASE_KEY, isTestingSupabase } from '../src/mioSupabasePublic.js'
+import { recordingsHandler } from '../lib/recordings/handler.js'
 
 export default async function handler(req, res) {
+  // Recordings is a separate feature dispatched through this consolidated
+  // endpoint (vercel.json rewrites /api/recordings* -> ?recordings=1). It has its
+  // own firm-staff authorization and does not depend on the Paralegal pilot.
+  if (req.query?.recordings === '1') return recordingsHandler(req, res)
+
   // Fail closed: the Paralegal Preview targets the isolated testing database.
   // A non-testing (production) Supabase URL is only allowed when the pilot is
   // explicitly enabled AND zero-data-retention confidentiality is enforced.

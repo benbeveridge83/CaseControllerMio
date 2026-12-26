@@ -41,9 +41,9 @@ is correlated or entered by you.
    - **CDR module + GraphQL** (admin → CDR Module GraphQL APIs).
    - **Call Recording** and **Call Recording Reports**.
 3. Configure the IVR (Digital Receptionist):
-   - Press **1 → Personal Injury**: forward to **832-221-1998**; no-answer after ~3
+   - Press **1 → Family Law**: keep the existing telephone + voicemail routing.
+   - Press **2 → Personal Injury**: forward to **832-221-1998**; no-answer after ~3
      rings (≈18 s) → the dedicated **PI voicemail box**.
-   - Press **2 → Family Law**: keep the existing telephone + voicemail routing.
 4. Create **restricted read-only OAuth credentials** for CDR + recordings (least
    privilege). Do **not** expose the admin port publicly or use FTP/broad admin tokens.
 5. In the GraphQL explorer, verify these CDR fields on a synthetic test call:
