@@ -212,6 +212,14 @@
     {
       "source": "/api/recordings/matter",
       "destination": "/api/recordings.js?action=matter"
+    },
+    {
+      "source": "/api/recordings/sync",
+      "destination": "/api/recordings.js?action=cron_sync"
+    },
+    {
+      "source": "/api/plaud/callback",
+      "destination": "/api/recordings.js?action=plaud_callback"
     }
   ],
   "crons": [

@@ -16,8 +16,10 @@ import { SYNTHETIC_DIRECTORY, SYNTHETIC_CONTACTS } from '../lib/recordings/fixtu
 import { assertDepartmentAccess, assertFirmWide, scopeFromMemberships, canAccessDepartment, isFirmWide, canAccessAccounting } from '../lib/recordings/access.js'
 import { resolveProviders, isStrictMode, PROVIDER_MODES } from '../lib/recordings/providerMode.js'
 import { createPlaudConnection } from '../lib/recordings/plaudConnection.js'
-import { buildAuthorizationUrl, generatePkcePair, registerClient } from '../lib/recordings/plaudMcp.js'
-import { signState } from '../lib/recordings/plaudOauth.js'
+import { plaudConfig } from '../lib/recordings/plaudConfig.js'
+import { buildAuthorizationUrl, generatePkcePair, registerClient, exchangeAuthorizationCode } from '../lib/recordings/plaudMcp.js'
+import { signState, verifyState } from '../lib/recordings/plaudOauth.js'
+import { createPlaudTokenStore } from '../lib/recordings/plaudTokenStore.js'
 
 function resolveDeps(deps) {
   const providers = deps?.providers || resolveProviders()
@@ -35,16 +37,16 @@ function resolveDeps(deps) {
 //   1. live MCP OAuth connection (primary)
 //   2. providerMode transport — Railway worker / local CLI (fallback)
 // In strict mode a provider is real or disabled, never mock (providerMode).
-async function resolveSyncAdapters(deps) {
+async function resolveSyncAdapters({ plaudConnection, providers }) {
   const adapters = []
-  const livePlaud = await deps.plaudConnection.getAdapter().catch(() => null)
+  const livePlaud = await plaudConnection.getAdapter().catch(() => null)
   if (livePlaud) {
     adapters.push({ provider: RECORDING_SOURCES.PLAUD, adapter: livePlaud, mode: PROVIDER_MODES.REAL })
   } else {
-    const plaud = deps.providers.find((p) => p.provider === RECORDING_SOURCES.PLAUD)
+    const plaud = providers.find((p) => p.provider === RECORDING_SOURCES.PLAUD)
     if (plaud?.adapter) adapters.push({ provider: plaud.provider, adapter: plaud.adapter, mode: plaud.mode })
   }
-  const sangoma = deps.providers.find((p) => p.provider === RECORDING_SOURCES.SANGOMA)
+  const sangoma = providers.find((p) => p.provider === RECORDING_SOURCES.SANGOMA)
   if (sangoma?.adapter) adapters.push({ provider: sangoma.provider, adapter: sangoma.adapter, mode: sangoma.mode })
   return adapters
 }
@@ -76,6 +78,13 @@ function filterByScope(scope, rows) {
 export default async function handler(req, res) {
   const action = String(req.query?.action || '')
   if (req.method === 'OPTIONS') return res.status(204).end()
+
+  // Unauthenticated: PLAUD OAuth callback (browser redirect from PLAUD).
+  if (action === 'plaud_callback') return plaudCallback(req, res)
+
+  // Cron: service-role sync gated by CRON_SECRET (no user session).
+  if (action === 'cron_sync') return cronSync(req, res)
+
   try {
     const user = await requireParalegalUser(req)
     const deps = { ...resolveDeps(), user }
@@ -348,4 +357,79 @@ async function plaudTest(req, res, deps) {
     try { transcriptSegments = (await adapter.getTranscript(recent[0].sourceRecordingId)).length } catch (e) { transcriptError = e.message }
   }
   return res.status(200).json({ ok: true, recordingsFound: recent.length, sample, transcriptSegments, transcriptError })
+}
+
+// --- PLAUD OAuth callback (unauthenticated browser redirect) --------------------
+
+async function plaudCallback(req, res) {
+  const { code, state, error: oauthError, error_description } = req.query || {}
+  if (oauthError) {
+    return res.redirect(302, `/?plaud=error&reason=${encodeURIComponent(String(oauthError))}`)
+  }
+  if (!code || !state) {
+    return res.status(400).send('Missing authorization code or state.')
+  }
+  try {
+    const cfg = plaudConfig()
+    const payload = verifyState(String(state), cfg.encKey)
+    if (!payload || !payload.codeVerifier) {
+      return res.status(400).send('Invalid or expired authorization state. Please retry connecting PLAUD.')
+    }
+    const redirectUri = cfg.redirectUri || `${redirectBase(req)}/api/plaud/callback`
+    const clientId = payload.clientId || cfg.clientId
+    const tokenSet = await exchangeAuthorizationCode({
+      tokenUrl: cfg.tokenUrl,
+      clientId,
+      clientSecret: cfg.clientSecret,
+      redirectUri,
+      code: String(code),
+      codeVerifier: payload.codeVerifier,
+    })
+    const store = createPlaudTokenStore({ env: process.env })
+    await store.save({
+      accessToken: tokenSet.access_token,
+      refreshToken: tokenSet.refresh_token || '',
+      expiresAt: tokenSet.expires_in ? new Date(Date.now() + Number(tokenSet.expires_in) * 1000).toISOString() : null,
+      scopes: String(tokenSet.scope || cfg.scopes || '').split(/[\s,]+/).filter(Boolean),
+      accountLabel: payload.accountLabel || null,
+      clientId,
+    })
+    return res.redirect(302, '/?plaud=connected')
+  } catch (err) {
+    return res.redirect(302, `/?plaud=error&reason=${encodeURIComponent(err?.message || 'Connection failed.')}`)
+  }
+}
+
+// --- Scheduled sync (cron, CRON_SECRET-gated) -------------------------------------
+
+function cronAuthorized(req, env = process.env) {
+  const secret = String(env.CRON_SECRET || '').trim()
+  if (!secret) return false
+  const header = String(req.headers?.authorization || '').trim()
+  return header === `Bearer ${secret}`
+}
+
+async function cronSync(req, res) {
+  if (!cronAuthorized(req)) return res.status(401).json({ ok: false, error: 'Unauthorized sync.' })
+  try {
+    const providers = resolveProviders()
+    const adapters = await resolveSyncAdapters({ plaudConnection: createPlaudConnection(), providers })
+    if (isStrictMode()) {
+      const mockish = providers.filter((p) => p.mode === PROVIDER_MODES.MOCK)
+      if (mockish.length) {
+        return res.status(503).json({
+          ok: false,
+          error: 'Sync blocked in strict mode: provider(s) would run in mock mode — ' + mockish.map((p) => p.provider).join(', ') + '. Configure a real connection or disable the sync.',
+        })
+      }
+      if (adapters.length === 0) {
+        return res.status(200).json({ ok: true, note: 'No live providers configured; nothing to synchronize.', summary: [] })
+      }
+    }
+    const service = createSyncService({ store: createRecordingStore(), adapters, directory: SYNTHETIC_DIRECTORY, contacts: SYNTHETIC_CONTACTS })
+    const result = await service.runSync({ after: req.query?.after || null })
+    return res.status(200).json(result)
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({ ok: false, error: error.message || 'Sync failed.' })
+  }
 }
