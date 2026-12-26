@@ -1,3 +1,5 @@
+import {spawnSync} from 'node:child_process'
+import {fileURLToPath} from 'node:url'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {run} from './projectRunner.mjs'
@@ -28,4 +30,50 @@ test('ignores unrecognized commands, ambiguous names and paused projects',()=>{
  a[0].paused=true
  a.push(structuredClone(a[1]),{name:'node some-file',steps:['anything']})
  assert.equal(run(a,assert.fail).changes.length,0)
+})
+
+test('CLI checks the pilot checkout even when launched from another directory',()=>{
+ const board={revision:'same',projects:[{...sample()[0],steps:['Check dashboard syntax']}]}
+ const invoke=input=>{
+   const r=spawnSync(process.execPath,[fileURLToPath(new URL('./projectRunner.mjs',import.meta.url))],{
+     cwd:fileURLToPath(new URL('.',import.meta.url)),input:JSON.stringify(input),
+     encoding:'utf8',timeout:10000
+   })
+   assert.equal(r.status,0,r.stderr||r.stdout)
+   return JSON.parse(r.stdout)
+ }
+ const result=invoke(board)
+ assert.equal(result.changes.length,1)
+ assert.match(result.projects[0].proof[0],/^src\/aiProjects\.js passed/)
+ assert.equal(result.revision,board.revision)
+ assert.deepEqual(invoke(result),{...result,changes:[]})
+})
+
+test('a malformed project cannot trigger a substring match or prevent other checks',()=>{
+ for(const patch of [{steps:'Check dashboard syntax'},{history:null},{proof:[]},{proof:null}]){
+   const [dashboard,other]=sample()
+   const board=[null,{...dashboard,...patch},other]
+   const result=run(board,file=>{
+     assert.equal(file,'scripts/projectSms.test.mjs')
+     return 'passed'
+   })
+   assert.deepEqual(result.projects.slice(0,2),board.slice(0,2))
+   assert.equal(result.changes.length,1)
+ }
+})
+
+test('history distinguishes a successful retry from a repeated timeout',()=>{
+ for(const outcome of ['passed','timeout']){
+   let attempts=0
+   const result=run([sample()[1]],()=>++attempts===1?'timeout':outcome)
+   const p=result.projects[0]
+   assert.equal(attempts,2)
+   assert.match(p.history[0],/timeout.*retry.*(passed|timeout)/)
+   assert.equal(p.run.status,outcome)
+   if(outcome==='timeout'){
+     assert.match(p.question,/timed out twice/)
+     assert.deepEqual(p.proof,{})
+   }else assert.ok(p.proof[0])
+   assert.deepEqual(run(result.projects,assert.fail),{projects:result.projects,changes:[]})
+ }
 })

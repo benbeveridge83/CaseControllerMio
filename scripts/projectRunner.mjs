@@ -10,9 +10,11 @@ const jobs=[
  ['Private SMS alerts','Check preset messages with a simulated provider','scripts/projectSms.test.mjs'],
  ['Mio project dashboard','Check dashboard syntax','src/aiProjects.js']
 ]
+// Resolve both the allowlisted files and their relative fixtures from this checkout.
+const checkout=fileURLToPath(new URL('../',import.meta.url))
 function testFile(file){
  const args=[file.endsWith('.js')?'--check':'--test',file]
- const r=spawnSync(process.execPath,args,{timeout:20000,maxBuffer:256000,
+ const r=spawnSync(process.execPath,args,{cwd:checkout,timeout:20000,maxBuffer:256000,
    env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,TEMP:process.env.TEMP,TMP:process.env.TMP},
    encoding:'utf8'})
  if(r.error?.code==='ETIMEDOUT')return 'timeout'
@@ -23,9 +25,12 @@ export function run(board,execute=testFile,now=Date.now()){
  const projects=structuredClone(board)
  const changes=[]
  const candidates=jobs.flatMap(([name,step,file])=>{
-   const matches=projects.filter(p=>p.name===name)
+   const matches=projects.filter(p=>p?.name===name)
    if(matches.length!==1)return []
-   const p=matches[0],i=p.steps.indexOf(step)
+   const p=matches[0]
+   if(!Array.isArray(p.steps)||!Array.isArray(p.history)||
+      !p.proof||typeof p.proof!=='object'||Array.isArray(p.proof))return []
+   const i=p.steps.indexOf(step)
    if(i<0||p.steps.lastIndexOf(step)!==i||p.paused||p.question||p.proof[i])return []
    return [{p,i,file,step}]
  }).sort((a,b)=>Number(!!b.p.priority)-Number(!!a.p.priority))
@@ -34,12 +39,16 @@ export function run(board,execute=testFile,now=Date.now()){
    if(!remaining||p.question)continue
    let status=execute(file)
    remaining--
-   if(status==='timeout'&&remaining){status=execute(file);remaining--}
+   const retried=status==='timeout'&&remaining>0
+   if(retried){status=execute(file);remaining--}
    const at=new Date(now).toISOString()
    if(status==='passed')p.proof[i]=file+' passed · '+at
-   else p.question='Check failed for '+step+'. Review '+file+' before retrying.'
+   else {
+     const reason=status==='timeout'?(retried?'timed out twice':'timed out'):'failed'
+     p.question=step+' '+reason+'. Review '+file+' before retrying.'
+   }
    p.run={at,status}
-   p.history.unshift(at+' · '+step+' · '+status)
+   p.history.unshift(at+' · '+step+' · '+(retried?'timeout · retry ':'')+status)
    changes.push({name:p.name,step,status})
  }
  return {projects,changes}
