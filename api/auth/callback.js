@@ -4,6 +4,10 @@ import dropboxSignHandler from '../../lib/dropbox-sign.js'
 export const config = { maxDuration: 120 }
 
 export default async function handler(req, res) {
+  if (req.query?.integration === 'project_sms') {
+    const { default: projectSms } = await import('../../lib/projectSms.mjs')
+    return projectSms(req, res)
+  }
   if(req.query?.integration==='client_portal') { const {default:portalHandler}=await import('../../lib/portal/handler.js');return portalHandler(req,res) }
 
   if (req.query?.integration === 'document_signatures') {
