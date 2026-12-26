@@ -1,90 +1,377 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
-// classify-brief: secure server-side Edge Function that retrieves the appellate
-// opinion, classifies each challenged trial-court ruling with OpenAI, writes the
-// results to mio_tames_brief_issues / _reviews, and records token/cost metrics.
-// Auth: verify_jwt is enabled (valid Supabase JWT required). DB writes use the
-// SUPABASE_SERVICE_ROLE_KEY secret. Duplicate reviews are skipped.
+const MODEL = "gpt-4o";
+const IN_PER_M = 2.5;
+const OUT_PER_M = 10.0;
+const OPINION_MAX_CHARS = 50000;
 
-const MODEL = "gpt-4o-mini";
-const INPUT_COST_PER_M = 0.15;
-const OUTPUT_COST_PER_M = 0.60;
-const SYSTEM = [
-  'You classify Texas family-law appellate briefs for a legal-research database.',
-  'The primary unit is one challenged trial-court ruling. Preserve the numbered issues mapping to each ruling.',
-  'For each ruling output: issue_key (snake_case), brief_issue_reference, category, subcategory, challenged_ruling, trial_action (granted/denied/partial/other/unclear), appellate_disposition (affirmed/reversed/modified/partially_reversed/not_reached/waived/dismissed/unclear), disposition_detail, brief_pdf_pages (array of ints), opinion_reference.',
-  'Also for each ruling a confidence object with these nine fields, each having level (green/yellow/orange/red), explanation, source: issue_identification, main_category, subcategory, challenged_ruling, trial_disposition, appellate_disposition, brief_opinion_match, issue_disposition_match, source_references.',
-  'Distinguish the whole-appeal disposition from each individual ruling. Return JSON only with an issues array.'
-].join(' ');
+const LEVELS = new Set(["green", "yellow", "orange", "red", "unassessed"]);
+const TRIAL_ACTIONS = new Set(["granted", "denied", "partial", "other", "unclear"]);
+const DISPOSITIONS = new Set([
+  "affirmed",
+  "reversed",
+  "modified",
+  "partially_reversed",
+  "not_reached",
+  "waived",
+  "dismissed",
+  "unclear",
+]);
+const CONF_FIELDS = [
+  "issue_identification",
+  "main_category",
+  "subcategory",
+  "challenged_ruling",
+  "trial_disposition",
+  "appellate_disposition",
+  "brief_opinion_match",
+  "issue_disposition_match",
+  "source_references",
+];
 
-function cost(i, o) { return (i / 1_000_000) * INPUT_COST_PER_M + (o / 1_000_000) * OUTPUT_COST_PER_M; }
+function estCost(inTok: number, outTok: number): number {
+  return (inTok / 1_000_000) * IN_PER_M + (outTok / 1_000_000) * OUT_PER_M;
+}
+
+// Keep disposition-relevant context (procedural posture + disposition statement
+// at the start, conclusion/holding at the end), truncating only the long middle
+// recitation of facts and string-cites.
+function sliceOpinion(text: string, max = OPINION_MAX_CHARS): string {
+  if (text.length <= max) return text;
+  const head = Math.floor(max * 0.6);
+  const tail = max - head;
+  return (
+    text.slice(0, head) +
+    "\n\n[... middle truncated for length ...]\n\n" +
+    text.slice(text.length - tail)
+  );
+}
+
+function normLevel(v: unknown): string {
+  return typeof v === "string" && LEVELS.has(v) ? v : "yellow";
+}
+
+const CLASSIFY_SYSTEM = `You are a precise legal analyst. You classify every issue an appellant raises in a Texas appellate brief against the corresponding appellate court opinion.
+
+For each issue raised in the brief, determine the trial court action being challenged and the appellate court's disposition of that issue (taken from the OPINION, not the brief's prayer).
+
+Output STRICT JSON only (no markdown fences):
+{
+  "issues": [
+    {
+      "issue_key": "snake_case_key",
+      "brief_issue_reference": "short quote/paraphrase of the issue as stated in the brief",
+      "category": "Support|Property|Procedure|Fees|Custody|Evidence|Other",
+      "subcategory": "short label",
+      "challenged_ruling": "the specific trial-court action being challenged",
+      "trial_action": "granted|denied|partial|other|unclear",
+      "appellate_disposition": "affirmed|reversed|modified|partially_reversed|not_reached|waived|dismissed|unclear",
+      "disposition_detail": "one sentence justifying the disposition, citing the opinion",
+      "opinion_reference": "VERBATIM short quote from the opinion that supports the disposition",
+      "confidence": {
+        "issue_identification": {"level": "green|yellow|orange|red"},
+        "main_category": {"level": "green|yellow|orange|red"},
+        "subcategory": {"level": "green|yellow|orange|red"},
+        "challenged_ruling": {"level": "green|yellow|orange|red"},
+        "trial_disposition": {"level": "green|yellow|orange|red"},
+        "appellate_disposition": {"level": "green|yellow|orange|red"},
+        "brief_opinion_match": {"level": "green|yellow|orange|red"},
+        "issue_disposition_match": {"level": "green|yellow|orange|red"},
+        "source_references": {"level": "green|yellow|orange|red"}
+      }
+    }
+  ]
+}
+
+Rules:
+- Use "green" for a confidence field ONLY when fully supported; otherwise yellow/orange/red.
+- source_references must be "green" ONLY when opinion_reference is a genuine verbatim quote from the opinion AND brief_issue_reference is present; otherwise "orange".
+- If the opinion does not reach an issue, use "not_reached".
+- Never invent an issue absent from the brief; preserve every issue the brief raises.`;
+
+const VERIFY_SYSTEM = `You are a careful legal verification analyst. You are given an appellate opinion and a PROPOSED classification of the appellant's issues. Verify each issue's appellate_disposition against the opinion and correct any that are wrong.
+
+Output STRICT JSON only (no markdown fences):
+{
+  "issues": [
+    {
+      "issue_key": "same key",
+      "brief_issue_reference": "kept or corrected",
+      "category": "kept or corrected",
+      "subcategory": "kept or corrected",
+      "challenged_ruling": "kept or corrected",
+      "trial_action": "granted|denied|partial|other|unclear",
+      "appellate_disposition": "affirmed|reversed|modified|partially_reversed|not_reached|waived|dismissed|unclear",
+      "disposition_detail": "corrected justification with opinion citation",
+      "opinion_reference": "VERBATIM quote from the opinion supporting the final disposition",
+      "confidence": {
+        "issue_identification": {"level": "green|yellow|orange|red"},
+        "main_category": {"level": "green|yellow|orange|red"},
+        "subcategory": {"level": "green|yellow|orange|red"},
+        "challenged_ruling": {"level": "green|yellow|orange|red"},
+        "trial_disposition": {"level": "green|yellow|orange|red"},
+        "appellate_disposition": {"level": "green|yellow|orange|red"},
+        "brief_opinion_match": {"level": "green|yellow|orange|red"},
+        "issue_disposition_match": {"level": "green|yellow|orange|red"},
+        "source_references": {"level": "green|yellow|orange|red"}
+      }
+    }
+  ],
+  "summary": "one sentence on verification"
+}
+
+Rules:
+- Change a disposition ONLY if the opinion clearly contradicts the proposal; otherwise keep it.
+- source_references "green" requires a verbatim opinion_reference quote; otherwise "orange".
+- Do not drop issues; verify each one.`;
+
+function jsonBody(data: unknown, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+async function chat(
+  apiKey: string,
+  system: string,
+  user: string,
+): Promise<{ parsed: any; inTok: number; outTok: number }> {
+  const res = await fetch("https://api.openai.com/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model: MODEL,
+      temperature: 0,
+      response_format: { type: "json_object" },
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: user },
+      ],
+    }),
+  });
+  const j = await res.json();
+  if (!res.ok) {
+    throw new Error(j?.error?.message || `OpenAI ${res.status}`);
+  }
+  const content = j.choices?.[0]?.message?.content ?? "";
+  let parsed: any;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    throw new Error("non-JSON model output");
+  }
+  return {
+    parsed,
+    inTok: j.usage?.prompt_tokens ?? 0,
+    outTok: j.usage?.completion_tokens ?? 0,
+  };
+}
+
+function normalizeIssue(raw: any): any {
+  const it: any = { ...(raw ?? {}) };
+  if (!it.issue_key) it.issue_key = `issue_${Math.random().toString(36).slice(2, 8)}`;
+  if (!TRIAL_ACTIONS.has(it.trial_action)) it.trial_action = "unclear";
+  if (!DISPOSITIONS.has(it.appellate_disposition)) it.appellate_disposition = "unclear";
+
+  const src = it.confidence && typeof it.confidence === "object" ? it.confidence : {};
+  const conf: Record<string, any> = {};
+  for (const k of CONF_FIELDS) {
+    const lvl = src[k]?.level;
+    conf[k] = { level: normLevel(lvl), basis: src[k]?.basis ?? "" };
+  }
+
+  const hasRefs = !!it.brief_issue_reference?.trim() && !!it.opinion_reference?.trim();
+  conf.source_references.level = hasRefs ? conf.source_references.level : "orange";
+  if (!hasRefs && conf.source_references.level === "green") {
+    conf.source_references.level = "orange";
+  }
+  it.confidence = conf;
+  return it;
+}
 
 Deno.serve(async (req) => {
   const started = Date.now();
-  const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'Content-Type': 'application/json' } });
-  let body; try { body = await req.json(); } catch { return json({ error: 'invalid json' }, 400); }
-  const { media_version_id, opinion_id, docket_no, brief_text, brief_pdf_pages, run_id } = body || {};
-  if (!media_version_id || !opinion_id || !docket_no) return json({ error: 'missing identifiers' }, 400);
 
-  const openaiKey = Deno.env.get('OPENAI_API_KEY');
-  if (!openaiKey) return json({ error: 'OPENAI_API_KEY not configured' }, 500);
-  const supabase = createClient(Deno.env.get('SUPABASE_URL') || '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '', { auth: { persistSession: false } });
-
-  // Prevent duplicate review.
-  const { data: existing } = await supabase.from('mio_tames_brief_issue_reviews').select('review_status').eq('media_version_id', media_version_id).maybeSingle();
-  if (existing?.review_status === 'complete') return json({ skipped: true, reason: 'already reviewed' });
-
-  // Retrieve the opinion.
-  const { data: opinion } = await supabase.from('mio_texas_opinions').select('title,court,decided_on,body').eq('id', opinion_id).maybeSingle();
-  const opinionText = opinion?.body || '';
-
-  // Brief text: caller-provided or indexed.
-  let brief = String(brief_text || '');
-  if (!brief.trim()) {
-    const { data: pages } = await supabase.from('mio_tames_brief_pages').select('page_number,body').eq('media_version_id', media_version_id).order('page_number');
-    if (pages?.length) brief = pages.map((p) => `[p.${p.page_number}] ${p.body}`).join('\n');
-  }
-  if (!brief.trim()) return json({ error: 'no brief text' }, 400);
-
-  // Classify via OpenAI.
-  const aiResp = await fetch('https://api.openai.com/v1/chat/completions', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${openaiKey}` },
-    body: JSON.stringify({ model: MODEL, messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: JSON.stringify({ docket_no, brief: brief.slice(0, 50000), opinion: opinionText.slice(0, 50000) }) }], temperature: 0, response_format: { type: 'json_object' } })
-  });
-  const aiData = await aiResp.json();
-  if (!aiResp.ok) return json({ error: aiData?.error?.message || `OpenAI ${aiResp.status}` }, 502);
-  const text = aiData.choices?.[0]?.message?.content || '';
-  const usage = aiData.usage || {};
-  const inputTokens = Number(usage.prompt_tokens) || 0;
-  const outputTokens = Number(usage.completion_tokens) || 0;
-  const estCost = cost(inputTokens, outputTokens);
-
-  let issues = []; try { issues = Array.isArray(JSON.parse(text).issues) ? JSON.parse(text).issues : []; } catch {}
-  let written = 0;
-  for (const issue of issues) {
-    if (!issue?.issue_key || !issue?.category || !issue?.confidence) continue;
-    const row = {
-      media_version_id, opinion_id, docket_no,
-      issue_key: String(issue.issue_key).toLowerCase().replace(/[^a-z0-9_-]/g, '_'),
-      brief_issue_reference: issue.brief_issue_reference || '',
-      category: issue.category, subcategory: issue.subcategory || '',
-      challenged_ruling: issue.challenged_ruling || '',
-      trial_action: issue.trial_action || 'unclear',
-      appellate_disposition: issue.appellate_disposition || 'unclear',
-      disposition_detail: issue.disposition_detail || '',
-      brief_pdf_pages: Array.isArray(issue.brief_pdf_pages) ? issue.brief_pdf_pages.map(Number).filter(Number.isFinite) : (Array.isArray(brief_pdf_pages) ? brief_pdf_pages : []),
-      opinion_reference: issue.opinion_reference || '',
-      confidence: issue.confidence
-    };
-    const { error } = await supabase.from('mio_tames_brief_issues').upsert(row, { onConflict: 'media_version_id,opinion_id,issue_key' });
-    if (!error) written++;
+  // 1. Authorization: shared worker token. A valid JWT alone is NOT sufficient.
+  const provided = req.headers.get("x-worker-token") ?? "";
+  const expected = Deno.env.get("CLASSIFY_WORKER_TOKEN") ?? "";
+  if (!expected || provided !== expected) {
+    return jsonBody({ error: "unauthorized" }, 401);
   }
 
-  await supabase.from('mio_tames_brief_issue_reviews').upsert({ media_version_id, review_status: 'complete', review_note: `${written} ruling(s) classified by ${MODEL}.` }, { onConflict: 'media_version_id' });
-  const latencyMs = Date.now() - started;
-  if (run_id) await supabase.from('mio_tames_brief_run_item').upsert({ run_id, media_version_id, opinion_id, docket_no, status: 'completed', input_tokens: inputTokens, output_tokens: outputTokens, est_cost_usd: estCost, latency_ms: latencyMs }, { onConflict: 'run_id,media_version_id' });
+  const supabase = createClient(
+    Deno.env.get("SUPABASE_URL")!,
+    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    { auth: { persistSession: false } },
+  );
 
-  return json({ model: aiData.model || MODEL, input_tokens: inputTokens, output_tokens: outputTokens, cost: estCost, latency_ms: latencyMs, rulings: written });
+  let body: any;
+  try {
+    body = await req.json();
+  } catch {
+    return jsonBody({ error: "invalid json" }, 400);
+  }
+
+  const { media_version_id, opinion_id, docket_no, brief_text, run_id } = body ?? {};
+  if (!media_version_id || !opinion_id || !docket_no || !brief_text) {
+    return jsonBody(
+      { error: "missing required fields (media_version_id, opinion_id, docket_no, brief_text)" },
+      400,
+    );
+  }
+
+  // 2. Identifier validation: brief -> docket -> opinion -> opinion record.
+  const { data: briefRow } = await supabase
+    .from("mio_tames_appellate_briefs")
+    .select("docket_no")
+    .eq("media_version_id", media_version_id)
+    .maybeSingle();
+  if (!briefRow || briefRow.docket_no !== docket_no) {
+    return jsonBody({ error: "brief/docket mismatch" }, 400);
+  }
+
+  const { data: docketOpinion } = await supabase
+    .from("mio_tames_docket_opinions")
+    .select("opinion_id")
+    .eq("docket_no", docket_no)
+    .eq("opinion_id", opinion_id)
+    .maybeSingle();
+  if (!docketOpinion) {
+    return jsonBody({ error: "docket/opinion mismatch" }, 400);
+  }
+
+  const { data: opinion } = await supabase
+    .from("mio_texas_opinions")
+    .select("id, body, title, court, decided_on, citation")
+    .eq("id", opinion_id)
+    .maybeSingle();
+  if (!opinion) {
+    return jsonBody({ error: "opinion not found" }, 404);
+  }
+
+  // 3. Duplicate check: skip if already verified complete.
+  const { data: existing } = await supabase
+    .from("mio_tames_brief_issue_reviews")
+    .select("review_status")
+    .eq("media_version_id", media_version_id)
+    .maybeSingle();
+  if (existing?.review_status === "complete") {
+    return jsonBody({ skipped: true, reason: "already_complete", media_version_id }, 200);
+  }
+
+  // 4. Concurrency: claim a per-docket lock (clear stale locks first).
+  await supabase
+    .from("mio_tames_brief_lock")
+    .delete()
+    .eq("docket_no", docket_no)
+    .lt("acquired_at", new Date(Date.now() - 30 * 60 * 1000).toISOString());
+  const { data: claimed } = await supabase
+    .from("mio_tames_brief_lock")
+    .upsert(
+      { docket_no, acquired_at: new Date().toISOString() },
+      { onConflict: "docket_no", ignoreDuplicates: true },
+    )
+    .select("docket_no");
+  if (!claimed || claimed.length === 0) {
+    return jsonBody({ error: "docket already being processed", docket_no }, 409);
+  }
+
+  const release = async () => {
+    await supabase.from("mio_tames_brief_lock").delete().eq("docket_no", docket_no);
+  };
+
+  try {
+    const opinionText = sliceOpinion(opinion.body ?? "");
+
+    const classifyUser = [
+      "BRIEF (issues presented + prayer):",
+      String(brief_text).slice(0, 6000),
+      "",
+      "OPINION:",
+      opinionText,
+      "",
+      `Docket: ${docket_no}`,
+      `Opinion: ${opinion.citation ?? opinion.title ?? opinion_id}`,
+    ].join("\n");
+
+    const pass1 = await chat(Deno.env.get("OPENAI_API_KEY")!, CLASSIFY_SYSTEM, classifyUser);
+
+    const verifyUser = [
+      "OPINION:",
+      opinionText,
+      "",
+      "PROPOSED CLASSIFICATION:",
+      JSON.stringify(pass1.parsed?.issues ?? []),
+      "",
+      `Docket: ${docket_no}`,
+    ].join("\n");
+
+    const pass2 = await chat(Deno.env.get("OPENAI_API_KEY")!, VERIFY_SYSTEM, verifyUser);
+
+    const rawIssues: any[] = Array.isArray(pass2.parsed?.issues)
+      ? pass2.parsed.issues
+      : Array.isArray(pass1.parsed?.issues)
+        ? pass1.parsed.issues
+        : [];
+    const issues = rawIssues.map(normalizeIssue);
+
+    if (issues.length === 0) {
+      throw new Error("no issues classified");
+    }
+
+    const inTok = pass1.inTok + pass2.inTok;
+    const outTok = pass1.outTok + pass2.outTok;
+    const cost = estCost(inTok, outTok);
+    const latency = Date.now() - started;
+
+    const reviewNote = JSON.stringify({
+      model: MODEL,
+      verification: pass2.parsed?.summary ?? "",
+      input_tokens: inTok,
+      output_tokens: outTok,
+      est_cost_usd: cost,
+      latency_ms: latency,
+    });
+
+    // 7. Atomic save (advisory lock + inserts + complete mark) via RPC.
+    const { error: saveErr } = await supabase.rpc("mio_brief_save_classification", {
+      p_media_version_id: media_version_id,
+      p_opinion_id: opinion_id,
+      p_docket_no: docket_no,
+      p_run_id: run_id ?? null,
+      p_issues: issues,
+      p_review_status: "complete",
+      p_review_note: reviewNote,
+    });
+    if (saveErr) throw new Error(saveErr.message);
+
+    await release();
+
+    return jsonBody({
+      model: MODEL,
+      verified: true,
+      input_tokens: inTok,
+      output_tokens: outTok,
+      cost,
+      latency_ms: latency,
+      rulings: issues.length,
+      review_status: "complete",
+    });
+  } catch (err) {
+    await release();
+    const msg = err instanceof Error ? err.message : String(err);
+    if (run_id) {
+      await supabase
+        .from("mio_tames_brief_run_item")
+        .update({ status: "failed", error: msg, updated_at: new Date().toISOString() })
+        .eq("run_id", run_id)
+        .eq("media_version_id", media_version_id);
+    }
+    return jsonBody({ error: msg }, 500);
+  }
 });
