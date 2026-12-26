@@ -69,25 +69,30 @@ Output STRICT JSON only (no markdown fences):
       "appellate_disposition": "affirmed|reversed|modified|partially_reversed|not_reached|waived|dismissed|unclear",
       "disposition_detail": "one sentence justifying the disposition, citing the opinion",
       "opinion_reference": "VERBATIM short quote from the opinion that supports the disposition",
+      "brief_pdf_pages": [1, 2, 3],
       "confidence": {
-        "issue_identification": {"level": "green|yellow|orange|red"},
-        "main_category": {"level": "green|yellow|orange|red"},
-        "subcategory": {"level": "green|yellow|orange|red"},
-        "challenged_ruling": {"level": "green|yellow|orange|red"},
-        "trial_disposition": {"level": "green|yellow|orange|red"},
-        "appellate_disposition": {"level": "green|yellow|orange|red"},
-        "brief_opinion_match": {"level": "green|yellow|orange|red"},
-        "issue_disposition_match": {"level": "green|yellow|orange|red"},
-        "source_references": {"level": "green|yellow|orange|red"}
+        "issue_identification": {"level": "green|yellow|orange|red", "source": "brief|opinion|brief+opinion|docket", "explanation": "short reason"},
+        "main_category": {"level": "green|yellow|orange|red", "source": "brief|opinion|brief+opinion|docket", "explanation": "short reason"},
+        "subcategory": {"level": "green|yellow|orange|red", "source": "brief|opinion|brief+opinion|docket", "explanation": "short reason"},
+        "challenged_ruling": {"level": "green|yellow|orange|red", "source": "brief|opinion|brief+opinion|docket", "explanation": "short reason"},
+        "trial_disposition": {"level": "green|yellow|orange|red", "source": "brief|opinion|brief+opinion|docket", "explanation": "short reason"},
+        "appellate_disposition": {"level": "green|yellow|orange|red", "source": "brief|opinion|brief+opinion|docket", "explanation": "short reason"},
+        "brief_opinion_match": {"level": "green|yellow|orange|red", "source": "brief|opinion|brief+opinion|docket", "explanation": "short reason"},
+        "issue_disposition_match": {"level": "green|yellow|orange|red", "source": "brief|opinion|brief+opinion|docket", "explanation": "short reason"},
+        "source_references": {"level": "green|yellow|orange|red", "source": "brief|opinion|brief+opinion|docket", "explanation": "short reason"}
       }
     }
   ]
 }
 
 Rules:
-- Use "green" for a confidence field ONLY when fully supported; otherwise yellow/orange/red.
+- Use "green" for a confidence field ONLY when fully supported by the cited source; otherwise yellow/orange/red. "green" requires both a "source" and a specific "explanation".
 - source_references must be "green" ONLY when opinion_reference is a genuine verbatim quote from the opinion AND brief_issue_reference is present; otherwise "orange".
-- If the opinion does not reach an issue, use "not_reached".
+- Disposition follows the opinion's actual treatment of that SPECIFIC issue, not the whole-appeal disposition:
+  * "affirmed"/"reversed"/"modified"/"partially_reversed" reflect the OUTCOME even when the court reaches it on a ground different from the one argued (an alternative ground is still a disposition, never "not_reached").
+  * Use "not_reached" ONLY when the opinion declines to decide the issue (e.g. "we need not address", "we need not decide", "we do not reach", "we need not and do not address"), or when the opinion disposes of the appeal on another dispositive issue without ever reaching this one.
+  * A catch-all such as "we affirm the judgment in all other respects" means the issues not separately reversed or modified are "affirmed" — do NOT mark those "not_reached".
+- brief_pdf_pages: list the [p.N] page numbers in the brief where this issue is raised (empty array if the brief text has no page markers).
 - Never invent an issue absent from the brief; preserve every issue the brief raises.`;
 
 const VERIFY_SYSTEM = `You are a careful legal verification analyst. You are given an appellate opinion and a PROPOSED classification of the appellant's issues. Verify each issue's appellate_disposition against the opinion and correct any that are wrong.
@@ -105,16 +110,17 @@ Output STRICT JSON only (no markdown fences):
       "appellate_disposition": "affirmed|reversed|modified|partially_reversed|not_reached|waived|dismissed|unclear",
       "disposition_detail": "corrected justification with opinion citation",
       "opinion_reference": "VERBATIM quote from the opinion supporting the final disposition",
+      "brief_pdf_pages": [1, 2, 3],
       "confidence": {
-        "issue_identification": {"level": "green|yellow|orange|red"},
-        "main_category": {"level": "green|yellow|orange|red"},
-        "subcategory": {"level": "green|yellow|orange|red"},
-        "challenged_ruling": {"level": "green|yellow|orange|red"},
-        "trial_disposition": {"level": "green|yellow|orange|red"},
-        "appellate_disposition": {"level": "green|yellow|orange|red"},
-        "brief_opinion_match": {"level": "green|yellow|orange|red"},
-        "issue_disposition_match": {"level": "green|yellow|orange|red"},
-        "source_references": {"level": "green|yellow|orange|red"}
+        "issue_identification": {"level": "green|yellow|orange|red", "source": "brief|opinion|brief+opinion|docket", "explanation": "short reason"},
+        "main_category": {"level": "green|yellow|orange|red", "source": "brief|opinion|brief+opinion|docket", "explanation": "short reason"},
+        "subcategory": {"level": "green|yellow|orange|red", "source": "brief|opinion|brief+opinion|docket", "explanation": "short reason"},
+        "challenged_ruling": {"level": "green|yellow|orange|red", "source": "brief|opinion|brief+opinion|docket", "explanation": "short reason"},
+        "trial_disposition": {"level": "green|yellow|orange|red", "source": "brief|opinion|brief+opinion|docket", "explanation": "short reason"},
+        "appellate_disposition": {"level": "green|yellow|orange|red", "source": "brief|opinion|brief+opinion|docket", "explanation": "short reason"},
+        "brief_opinion_match": {"level": "green|yellow|orange|red", "source": "brief|opinion|brief+opinion|docket", "explanation": "short reason"},
+        "issue_disposition_match": {"level": "green|yellow|orange|red", "source": "brief|opinion|brief+opinion|docket", "explanation": "short reason"},
+        "source_references": {"level": "green|yellow|orange|red", "source": "brief|opinion|brief+opinion|docket", "explanation": "short reason"}
       }
     }
   ],
@@ -123,7 +129,9 @@ Output STRICT JSON only (no markdown fences):
 
 Rules:
 - Change a disposition ONLY if the opinion clearly contradicts the proposal; otherwise keep it.
-- source_references "green" requires a verbatim opinion_reference quote; otherwise "orange".
+- source_references "green" requires a verbatim opinion_reference quote; otherwise "orange". "green" requires both "source" and "explanation".
+- Apply the same disposition rules as classification: use "not_reached" ONLY when the opinion declines to decide the issue; treat "we affirm the judgment in all other respects" as affirming the unmentioned issues; an alternative ground is still an outcome disposition (never "not_reached").
+- brief_pdf_pages: keep the proposed page numbers if valid, else the [p.N] pages where the issue is raised (empty array if none).
 - Do not drop issues; verify each one.`;
 
 function jsonBody(data: unknown, status = 200) {
@@ -177,12 +185,20 @@ function normalizeIssue(raw: any): any {
   if (!it.issue_key) it.issue_key = `issue_${Math.random().toString(36).slice(2, 8)}`;
   if (!TRIAL_ACTIONS.has(it.trial_action)) it.trial_action = "unclear";
   if (!DISPOSITIONS.has(it.appellate_disposition)) it.appellate_disposition = "unclear";
+  if (!Array.isArray(it.brief_pdf_pages)) it.brief_pdf_pages = [];
+  it.brief_pdf_pages = it.brief_pdf_pages
+    .map((n: any) => Number(n))
+    .filter((n: number) => Number.isFinite(n) && n > 0);
 
   const src = it.confidence && typeof it.confidence === "object" ? it.confidence : {};
   const conf: Record<string, any> = {};
   for (const k of CONF_FIELDS) {
     const lvl = src[k]?.level;
-    conf[k] = { level: normLevel(lvl), basis: src[k]?.basis ?? "" };
+    conf[k] = {
+      level: normLevel(lvl),
+      source: typeof src[k]?.source === "string" ? src[k].source : "",
+      explanation: typeof src[k]?.explanation === "string" ? src[k].explanation : "",
+    };
   }
 
   const hasRefs = !!it.brief_issue_reference?.trim() && !!it.opinion_reference?.trim();
@@ -190,6 +206,16 @@ function normalizeIssue(raw: any): any {
   if (!hasRefs && conf.source_references.level === "green") {
     conf.source_references.level = "orange";
   }
+
+  // A "green" field must be justified by a source AND an explanation; otherwise
+  // downgrade to yellow so high confidence is never asserted without support.
+  for (const k of CONF_FIELDS) {
+    const e = conf[k];
+    if (e.level === "green" && (!String(e.source ?? "").trim() || !String(e.explanation ?? "").trim())) {
+      e.level = "yellow";
+    }
+  }
+
   it.confidence = conf;
   return it;
 }
@@ -319,6 +345,19 @@ Deno.serve(async (req) => {
         ? pass1.parsed.issues
         : [];
     const issues = rawIssues.map(normalizeIssue);
+
+    // 5. Verbatim-quote validation: never let source_references claim "green" unless
+    // opinion_reference is an actual verbatim substring of the opinion body.
+    const opinionBodyNorm = (opinion.body ?? "").replace(/\s+/g, " ");
+    for (const it of issues) {
+      const refNorm = String(it.opinion_reference ?? "").replace(/\s+/g, " ").trim();
+      const verbatim = refNorm.length >= 20 && opinionBodyNorm.includes(refNorm);
+      if (!verbatim && it.confidence?.source_references?.level === "green") {
+        it.confidence.source_references.level = "orange";
+        it.confidence.source_references.explanation =
+          "opinion_reference is not a verbatim quote of the opinion";
+      }
+    }
 
     if (issues.length === 0) {
       throw new Error("no issues classified");
