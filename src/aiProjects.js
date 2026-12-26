@@ -1,8 +1,8 @@
 const initial = () => [
   ['Cline bridge', ['Check local echo and reversal','Verify GitHub follow-up','Test restart recovery']],
-  ['Private SMS alerts',['Choose provider and destination','Test delivery','Verify reply routing']],
+  ['Private SMS alerts',['Configure Twilio messaging service','Test delivery','Verify reply routing']],
   ...['Texas appellate research','Court filing inventory','Tyler e-filing','Recording imports','Mobile tools','SEO monitoring','E-signature updates','Trust accounting'].map(name=>[name,[]])
-].map(([name,steps],i)=>({name,steps,proof:{},history:[],question:i===1?'Which SMS service should handle alerts? Enter the provider only.':''}))
+].map(([name,steps])=>({name,steps,proof:{},history:[],question:''}))
 
 class ProjectDesk extends HTMLElement {
   connectedCallback(){
@@ -81,7 +81,7 @@ class ProjectDesk extends HTMLElement {
         add(b,'small',status(x))
         b.onclick=()=>{index=i;render();a.scrollTop=0}
       })
-      add(a,'small','Saved in this browser only. Keep secrets and client data out. SMS disconnected.')
+      add(a,'small','Saved in this browser only. Keep secrets and client data out. Twilio selected · Delivery unverified.')
       add(a,'h2',p.name)
       add(a,'strong',status(p))
       if(p.steps.length){
