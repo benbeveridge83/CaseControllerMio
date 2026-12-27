@@ -4,6 +4,10 @@ import DepartmentAccess from './DepartmentAccess.jsx'
 import './recordings.css'
 
 export default function RecordingsSettings({ onBack }) {
+  const [sangoma, setSangoma] = useState(null)
+  const [sangomaDate, setSangomaDate] = useState('')
+  const [sangomaResult, setSangomaResult] = useState(null)
+  const [sangomaBusy, setSangomaBusy] = useState(false)
   const [status, setStatus] = useState(null)
   const [plaud, setPlaud] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -15,6 +19,7 @@ export default function RecordingsSettings({ onBack }) {
   const load = async () => {
     setBusy(true); setError('')
     try {
+      setSangoma(await recordingsClient.sangomaPreviewStatus())
       setStatus(await recordingsClient.status())
       setPlaud(await recordingsClient.plaudStatus())
     }
@@ -38,6 +43,12 @@ export default function RecordingsSettings({ onBack }) {
     setPlaudBusy(true); setError(''); setPlaudResult(null)
     try { setPlaudResult(await recordingsClient.plaudTest()) }
     catch (e) { setError(e.message) } finally { setPlaudBusy(false) }
+  }
+
+  const testSangoma = async () => {
+    setSangomaBusy(true); setSangomaResult(null); setError('')
+    try { setSangomaResult(await recordingsClient.sangomaPreview(sangomaDate)) }
+    catch (e) { setError(e.message) } finally { setSangomaBusy(false) }
   }
 
   const test = async () => {
@@ -84,6 +95,27 @@ export default function RecordingsSettings({ onBack }) {
           </div>
         ))}
         {(!status || (status.providers || []).length === 0) && <div className="mio-rec-empty">Loading provider status…</div>}
+      </div>
+
+      <div className="mio-rec-card">
+        <div className="mio-rec-title">Sangoma — call-log connection</div>
+        <div className="mio-rec-meta">
+          <span>Call logs: {sangoma?.callLogs === 'ready_to_test' ? 'Ready to test' : 'Not connected'}</span>
+          <span>Recording playback: Not connected</span>
+          <span>Voicemail import: Not connected</span>
+        </div>
+        <div className="mio-rec-hint">Preview-only administrator diagnostic. Press 1 routes to Family Law; press 2 routes to Personal Injury. Actual routing evidence determines department; ambiguous calls remain unclassified. No recordings or call logs are saved by this test.</div>
+        <div className="mio-rec-meta">
+          <label>Test call date <input type="date" value={sangomaDate} onChange={e => setSangomaDate(e.target.value)} /></label>
+          <button className="mio-rec-btn" disabled={!sangomaDate || sangomaBusy || sangoma?.callLogs !== 'ready_to_test'} onClick={testSangoma}>Test Sangoma call logs</button>
+        </div>
+        {sangomaResult && <div className="mio-rec-hint">
+          {sangomaResult.calls} calls · Family Law {sangomaResult.stats.family_law} · Personal Injury {sangomaResult.stats.personal_injury} · Unclassified {sangomaResult.stats.unclassified}
+          {' · Voicemail reached '}{sangomaResult.stats.voicemailReached}{' · No answer '}{sangomaResult.stats.noAnswer}
+          {' · Recording references '}{sangomaResult.stats.recordingReferenced}
+          <p>{sangomaResult.note}</p>
+          {sangomaResult.unverifiedDateCalls > 0 && <p>{sangomaResult.unverifiedDateCalls} calls have unverified dates.</p>}
+        </div>}
       </div>
 
       <div className="mio-rec-card" style={{ background: '#f0fdfa', border: '1px solid #99f6e4' }}>
