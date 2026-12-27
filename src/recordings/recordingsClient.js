@@ -27,6 +27,8 @@ async function request(action, { method = 'GET', body, params } = {}) {
 
 export const recordingsClient = {
   status: () => request('status'),
+  sangomaPreviewStatus: () => request('sangoma_preview_status'),
+  sangomaPreview: (date) => request('sangoma_preview', { method: 'POST', body: { date } }),
   sync: (after) => request('sync', { params: { after } }),
   list: (params) => request('list', { params }),
   get: (id) => request('get', { params: { id } }),
