@@ -23,7 +23,7 @@ create table if not exists public.mio_department_memberships (
   primary key (user_id, department)
 );
 alter table public.mio_department_memberships enable row level security;
-revoke all on public.mio_department_memberships from public, anon;
+revoke all on public.mio_department_memberships from public, anon, authenticated;
 grant all on public.mio_department_memberships to service_role;
 
 -- The departments the current user is restricted to (empty array = unrestricted).
@@ -77,3 +77,4 @@ create policy "mio_recording_task_suggestions staff select" on public.mio_record
   using (public.is_firm_staff() and public.can_access_department(
     (select department from public.mio_recordings r where r.id = recording_id)
   ));
+
