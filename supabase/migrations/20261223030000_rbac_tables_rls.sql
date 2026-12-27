@@ -16,10 +16,10 @@ alter table public.positions enable row level security;
 alter table public.app_pages enable row level security;
 alter table public.position_permissions enable row level security;
 
-revoke all on public.organizations from public, anon;
-revoke all on public.positions from public, anon;
-revoke all on public.app_pages from public, anon;
-revoke all on public.position_permissions from public, anon;
+revoke all on public.organizations from public, anon, authenticated;
+revoke all on public.positions from public, anon, authenticated;
+revoke all on public.app_pages from public, anon, authenticated;
+revoke all on public.position_permissions from public, anon, authenticated;
 
 grant select on public.organizations to authenticated;
 grant select on public.positions to authenticated;
@@ -41,3 +41,4 @@ create policy "app_pages staff select" on public.app_pages for select to authent
 
 drop policy if exists "position_permissions staff select" on public.position_permissions;
 create policy "position_permissions staff select" on public.position_permissions for select to authenticated using (public.is_firm_staff());
+
