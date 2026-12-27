@@ -1,0 +1,17 @@
+// One-off isolated, read-only diagnostic. Never print raw provider output.
+import { readSangomaPreview } from '../lib/recordings/sangomaPreview.js'
+import { isIsolatedRecordingsPreview } from '../lib/recordings/previewIsolation.js'
+const env = process.env
+const report = result => console.log('SANGOMA_PREVIEW_DIAGNOSTIC ' + JSON.stringify(result))
+if (env.VERCEL_GIT_COMMIT_REF !== 'feature/sangoma-live-cdr' ||
+    !isIsolatedRecordingsPreview(env) || env.SANGOMA_PREVIEW_ENABLED !== '1') {
+  report({ok:false,code:'ISOLATION_OR_BRANCH_GUARD'})
+} else {
+  try {
+    const result = await readSangomaPreview({scope:['*'], date:process.argv[2], env})
+    report({ok:true,date:result.date,calls:result.calls,unverifiedDateCalls:result.unverifiedDateCalls,stats:result.stats})
+  } catch (error) {
+    const code = typeof error?.code === 'string' && /^SANGOMA_[A-Z_]+$/.test(error.code) ? error.code : 'UNEXPECTED_ERROR'
+    report({ok:false,code})
+  }
+}
