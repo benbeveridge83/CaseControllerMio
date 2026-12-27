@@ -11,11 +11,14 @@ export default function MioEfilingStageConnect({ accessToken = '', firmStaff = f
   const [result, setResult] = useState(null)
   const [error, setError] = useState('')
 
+  const [status, setStatus] = useState('')
+
   if (!firmStaff) return null
 
-  async function runTest() {
-    if (!password) { setError('Enter your Stage password.'); return }
+  async function runTest(checkOnly = false) {
+    if (!checkOnly && !password) { setError('Enter your Stage password.'); return }
     setBusy(true)
+    setStatus('')
     setError('')
     setResult(null)
     try {
@@ -25,19 +28,32 @@ export default function MioEfilingStageConnect({ accessToken = '', firmStaff = f
           'Content-Type': 'application/json',
           ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
         },
-        body: JSON.stringify({ password }),
+        body: JSON.stringify(checkOnly ? { checkOnly: true } : { password }),
       })
       const data = await response.json().catch(() => ({}))
-      if (!response.ok) {
+      if (response.status === 503 && data?.diagnostic) {
+        const { cert, key, email } = data.diagnostic
+        const issues = []
+        if (!cert?.length) issues.push('Signing certificate missing or empty')
+        else if (!cert.hasHeader || !cert.hasFooter) issues.push('Signing certificate PEM markers incomplete')
+        if (!key?.length) issues.push('Signing private key missing or empty')
+        else if (!key.hasHeader) issues.push('Signing private key PEM marker missing')
+        if (!email?.length) issues.push('Stage email missing or empty')
+        setError(issues.join('. ') || 'Stage configuration incomplete.')
+      } else if (!response.ok) {
         setError(data?.error || `Request failed (HTTP ${response.status}).`)
       } else {
-        setResult(data)
+        if (checkOnly) {
+          setStatus(data?.configured === true ? 'Basic configuration checks passed. Tyler authentication has not been tested.' : 'Configuration check inconclusive.')
+        } else {
+          setResult(data)
+        }
       }
     } catch (cause) {
       setError(cause?.message || 'Stage connection test failed.')
     } finally {
       setBusy(false)
-      setPassword('')
+      if (!checkOnly) setPassword('')
     }
   }
 
@@ -49,6 +65,9 @@ export default function MioEfilingStageConnect({ accessToken = '', firmStaff = f
         password is used once and never stored.
       </p>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <button type="button" onClick={() => runTest(true)} disabled={busy || disabled}>
+          Check Stage configuration (no password)
+        </button>
         <input
           type="password"
           value={password}
@@ -57,11 +76,12 @@ export default function MioEfilingStageConnect({ accessToken = '', firmStaff = f
           autoComplete="off"
           aria-label="Stage password"
         />
-        <button type="button" onClick={runTest} disabled={busy || disabled || !password}>
-          {busy ? 'Connecting…' : 'Run Stage connection test'}
+        <button type="button" onClick={() => runTest()} disabled={busy || disabled || !password}>
+          {busy ? 'Checking…' : 'Run Stage connection test'}
         </button>
       </div>
 
+      {status && <div role="status">{status}</div>}
       {error && <div className="mio-efiling-error" role="alert">{error}</div>}
 
       {result?.ok && (
