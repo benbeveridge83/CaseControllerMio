@@ -35,6 +35,7 @@ async function test(){
 const {isReadableProject}=await import('../src/projectRecord.mjs')
 eval(require('fs').readFileSync('src/aiProjects.js','utf8').split('\n').filter(line=>!line.startsWith('import ')).join('\n'))
 const d=new Desk()
+d.querySelector('#open').textContent='AI Projects'
 d.connectedCallback()
 const open=()=>d.nodes['#open'].onclick()
 await tick();await open()
@@ -308,6 +309,63 @@ assert.deepEqual(run(scheduled.projects,assert.fail).changes,[])
 await submitName('New project','Fresh')
 assert.equal(data.projects.at(-1).name,'Fresh')
 assert.equal(selected(),'Fresh')
+
+// Closing the dialog while a write is pending must not hide a failed edit.
+// A fresh read would otherwise replace the only copy of the user's decision.
+const launcher=d.nodes['#open'], dialog=d.nodes.dialog
+const close=()=>d.nodes['header button'].onclick()
+const normalLabel=launcher.textContent
+const from=global.supabase.from
+let release
+global.supabase.from=()=>{
+ const query=from()
+ const finish=query.single.bind(query)
+ query.single=()=>new Promise(resolve=>{release=()=>resolve(finish())})
+ return query
+}
+for(const reopenEarly of [false,true]){
+ data={revision:'base',projects:[waiting]}
+ close()
+ await open()
+ const start=writes.length
+ await answer('Answer and pause','Keep my draft')
+ assert.equal(d.nodes['header span'].textContent,'Saving…')
+ close()
+ data={revision:'changed',projects:[{...waiting,question:'New question'}]}
+ const remote=structuredClone(data)
+ if(reopenEarly){
+   await open()
+   assert.equal(dialog.open,true,'show the pending save without starting a read')
+   assert.equal(d.nodes['header span'].textContent,'Saving…')
+ }
+ release()
+ await tick()
+ if(!reopenEarly){
+   assert.match(launcher.textContent,/Save unconfirmed/)
+   await open()
+ }
+ assert.equal(dialog.open,true)
+ assert.equal(d.nodes['header span'].textContent,'Save unconfirmed')
+ assert.ok(a.all().some(x=>x.textContent.includes('Keep my draft')))
+ assert.equal(launcher.textContent,normalLabel)
+ close()
+ await open()
+ assert.ok(a.all().some(x=>x.textContent.includes('New question')))
+ assert.ok(!a.all().some(x=>x.textContent.includes('Keep my draft')))
+ assert.deepEqual(data,remote)
+ assert.equal(writes.length,start+1)
+}
+// A successful background save should reopen normally with fresh cloud data.
+await answer('Answer and continue','Proceed')
+close()
+release()
+await tick()
+assert.equal(launcher.textContent,normalLabel)
+assert.match(data.projects[0].history[0],/Proceed/)
+data.projects=[bridge]
+await open()
+assert.equal(selected(),bridge.name)
+global.supabase.from=from
 console.log('Dashboard state checks passed')
 }
 test()

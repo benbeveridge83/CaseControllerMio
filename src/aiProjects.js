@@ -26,16 +26,24 @@ class ProjectDesk extends HTMLElement {
     const key='projects.v1.'+this.getAttribute('owner')
     const owner_id=this.getAttribute('owner')
     const table=()=>supabase.from('mio_project_boards')
-    let projects,revision,index=0,busy=false
+    const launcher=q('#open'),dialog=q('dialog')
+    const title=launcher.textContent
+    let projects,revision,index=0,busy=false,unseenFailure=false
     function notice(message){
       q('nav').replaceChildren()
       q('article').replaceChildren()
       q('header span').textContent=message
     }
-    q('#open').onclick=async()=>{
+    launcher.onclick=async()=>{
+      if(!dialog.open)dialog.showModal()
+      // Rejoin a pending request. Never start a second read over an unsaved edit.
       if(busy)return
+      if(unseenFailure){
+        unseenFailure=false
+        launcher.textContent=title
+        return
+      }
       busy=true
-      q('dialog').showModal()
       notice('Loading…')
       try{
         const {data,error}=await table().select('projects,revision').eq('owner_id',owner_id).maybeSingle()
@@ -76,6 +84,11 @@ class ProjectDesk extends HTMLElement {
         render()
       }catch{
         notice('Save unconfirmed')
+        // Keep the attempted edit in the dialog only, without persisting or retrying it.
+        if(!dialog.open){
+          unseenFailure=true
+          launcher.textContent=title+' · Save unconfirmed'
+        }
         add(q('article'),'p','The board may have changed elsewhere. Copy this edit before reopening to reload the cloud version.')
         add(q('article'),'p',projects[index].name+' · '+event)
       }finally{busy=false}
