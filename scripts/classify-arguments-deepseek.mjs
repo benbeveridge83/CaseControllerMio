@@ -51,13 +51,27 @@ function costUsd(inputTokens, outputTokens) {
 
 function normWs(s) { return String(s ?? '').replace(/\s+/g, ' ').trim() }
 
+// Vercel OIDC token reader: the AI Gateway can authenticate via a Vercel OIDC
+// token (delivered in the x-vercel-oidc-token header inside Vercel functions, with
+// a VERCEL_OIDC_TOKEN env fallback) instead of a static AI_GATEWAY_API_KEY.
+const REQUEST_CONTEXT_SYMBOL = Symbol.for('@vercel/request-context')
+function readVercelOidcToken(envObj = env) {
+  try {
+    const ctx = globalThis[REQUEST_CONTEXT_SYMBOL]?.get?.()
+    const header = ctx?.headers?.['x-vercel-oidc-token']
+    if (header) return String(header).trim()
+  } catch { /* fall through to env fallback */ }
+  return String(envObj.VERCEL_OIDC_TOKEN || '').trim()
+}
+
 async function requestModel({ system, user, maxTokens = 8000, fetchImpl = fetch }) {
   const directKey = String(env.DEEPSEEK_API_KEY || '').trim()
-  const gatewayKey = String(env.AI_GATEWAY_API_KEY || '').trim()
-  if (!directKey && !gatewayKey) throw Object.assign(new Error('Set DEEPSEEK_API_KEY or AI_GATEWAY_API_KEY.'), { code: 'MODEL_NOT_CONFIGURED' })
-  const useGateway = !directKey && !!gatewayKey
+  let gatewayToken = String(env.AI_GATEWAY_API_KEY || '').trim()
+  if (!gatewayToken) gatewayToken = readVercelOidcToken(env)
+  if (!directKey && !gatewayToken) throw Object.assign(new Error('Set DEEPSEEK_API_KEY, AI_GATEWAY_API_KEY, or VERCEL_OIDC_TOKEN.'), { code: 'MODEL_NOT_CONFIGURED' })
+  const useGateway = !directKey && !!gatewayToken
   const endpoint = useGateway ? 'https://ai-gateway.vercel.sh/v1/chat/completions' : 'https://api.deepseek.com/chat/completions'
-  const headers = { 'content-type': 'application/json', Authorization: `Bearer ${useGateway ? gatewayKey : directKey}` }
+  const headers = { 'content-type': 'application/json', Authorization: `Bearer ${useGateway ? gatewayToken : directKey}` }
   const body = { model: useGateway ? GATEWAY_MODEL : MODEL, messages: [{ role: 'system', content: system }, { role: 'user', content: user }], max_tokens: maxTokens, temperature: 0, response_format: { type: 'json_object' } }
   const response = await fetchImpl(endpoint, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(180_000) })
   const data = await response.json().catch(() => ({}))
@@ -150,10 +164,16 @@ async function loadQueue(db, limit) {
   return rows.filter((b) => !doneSet.has(b.media_version_id))
 }
 
+const INTENDED_SUPABASE_HOST = 'vnnkxqpyndidnjbrbywz.supabase.co'
+
 async function main() {
   const url = env.SUPABASE_URL
   const key = env.SUPABASE_SERVICE_ROLE_KEY
   if (!url || !key) throw new Error('Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.')
+  const host = new URL(url).hostname
+  if (host !== INTENDED_SUPABASE_HOST) {
+    throw new Error(`SUPABASE_URL host "${host}" does not match intended database "${INTENDED_SUPABASE_HOST}".`)
+  }
   const db = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } })
 
   const queue = await loadQueue(db, LIMIT)
