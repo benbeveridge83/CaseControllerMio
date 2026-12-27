@@ -258,6 +258,56 @@ await answer('Answer and pause','Check again')
 assert.deepEqual(data,newer)
 assert.equal(d.nodes['header span'].textContent,'Save unconfirmed')
 assert.ok(a.all().some(x=>x.textContent.includes('Check again')))
+
+// An unused proof key must never certify a newly appended check.
+const syntax='Check dashboard syntax'
+const empty={...dashboard,steps:[],proof:{}}
+async function submitName(label,value){
+ const f=[...a.all(),...d.nodes.nav.all()].find(x=>x.children[0]?.placeholder===label)
+ assert.ok(f,label)
+ f.children[0].value=value
+ f.onsubmit({preventDefault(){}})
+ await tick()
+ return f
+}
+for(const evidence of ['from an old step',null,false,{},' ']){
+ data.projects=[{...empty,proof:{0:evidence}},bridge]
+ const original=structuredClone(data)
+ const count=writes.length
+ await open()
+ const f=await submitName('New milestone',syntax)
+ assert.equal(writes.length,count,'unmatched evidence must prevent the save')
+ assert.deepEqual(data,original)
+ assert.equal(f.children[0].value,syntax)
+ assert.ok(a.all().some(x=>x.textContent.includes('unmatched evidence')))
+ assert.deepEqual(run(data.projects,assert.fail).changes,[])
+}
+// Exact duplicate names disable runner matching and receipt assignment.
+data.projects=[{...empty,steps:[syntax],proof:{5:'preserve'}},bridge,{...bridge,name:'Hidden',history:null}]
+await open()
+const beforeAdd=structuredClone(data)
+const countBeforeAdd=writes.length
+for(const name of [bridge.name,empty.name,'Hidden']){
+ await submitName('New project','  '+name+'  ')
+ assert.ok(d.nodes.nav.all().some(x=>x.textContent.includes('project name is already in use')))
+}
+await submitName('New milestone',' '+syntax+' ')
+assert.ok(a.all().some(x=>x.textContent.includes('milestone name is already in use')))
+assert.equal(writes.length,countBeforeAdd)
+assert.deepEqual(data,beforeAdd)
+const scheduling='Check project scheduling and recovery'
+await submitName('New milestone',scheduling)
+assert.equal(writes.length,countBeforeAdd+1)
+assert.equal(writes.at(-1).revision,beforeAdd.revision)
+assert.deepEqual(data.projects[0].steps,[syntax,scheduling])
+assert.deepEqual(data.projects[0].proof,{5:'preserve'})
+assert.deepEqual(data.projects.slice(1),beforeAdd.projects.slice(1))
+const scheduled=run(data.projects,()=> 'passed')
+assert.deepEqual(scheduled.changes.map(c=>c.step),[scheduling,syntax])
+assert.deepEqual(run(scheduled.projects,assert.fail).changes,[])
+await submitName('New project','Fresh')
+assert.equal(data.projects.at(-1).name,'Fresh')
+assert.equal(selected(),'Fresh')
 console.log('Dashboard state checks passed')
 }
 test()

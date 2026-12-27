@@ -19,7 +19,7 @@ class ProjectDesk extends HTMLElement {
     main{display:grid;grid-template-columns:32% 1fr;height:calc(100% - 74px)}nav,article{padding:18px;overflow:auto;overflow-wrap:anywhere}nav{background:#eef4f6}nav button{display:block;width:100%;text-align:left;margin:6px 0}
     [aria-current=true]{border-color:#147b71;background:#daf4ed}small{display:block;font-weight:400;color:#466578}
     input{min-width:0;flex:1}form,section{margin:12px 0}progress{accent-color:#147b71;width:100%}h2{margin:0}h3{margin-bottom:4px}section{justify-content:space-between}aside{background:#fff5dc;padding:12px;border-radius:8px}
-    aside form{flex-wrap:wrap}aside form input{flex-basis:100%}aside form button+button{background:white;color:#125853;border-color:#125853}
+    aside form,.naming{flex-wrap:wrap}aside form input,.naming [role=alert]{flex-basis:100%}aside form button+button{background:white;color:#125853;border-color:#125853}
     @media(max-width:640px){main{display:block}nav{max-height:160px}dialog{height:90vh}form{flex-wrap:wrap}}
     </style><button id="open">AI Projects</button><dialog aria-label="AI Projects"><header><strong>AI Projects</strong><span></span><button>Close</button></header><main><nav></nav><article></article></main></dialog>`
     const q=s=>root.querySelector(s)
@@ -96,6 +96,19 @@ class ProjectDesk extends HTMLElement {
       f.onsubmit=e=>{e.preventDefault();if(input.value.trim())action(input.value.trim(),e.submitter)}
       return f
     }
+    function nameForm(parent,label,validate,append){
+      let warning
+      const f=form(parent,label,value=>{
+        const problem=validate(value)
+        if(!problem)return append(value)
+        if(!warning){
+          warning=add(f,'small','')
+          warning.setAttribute('role','alert')
+        }
+        warning.textContent=problem
+      })
+      f.className='naming'
+    }
     function hasEvidence(p,i){
       return typeof p.proof[i]==='string'&&p.proof[i].trim().length>0
     }
@@ -168,7 +181,9 @@ class ProjectDesk extends HTMLElement {
       a.replaceChildren()
       q('header span').textContent=projects.length+' projects · '+order.filter(({x})=>x.question).length+' questions'
         +(unavailable?' · '+unavailable+' unavailable':'')
-      form(nav,'New project',name=>{
+      // The runner and receipt importer require unique names, even among hidden records.
+      nameForm(nav,'New project',name=>projects.some(x=>x?.name===name)
+        ?'This project name is already in use. Choose another name.':'',name=>{
         projects.push({name,steps:[],history:[],proof:{}})
         index=projects.length-1
         save('Project added')
@@ -238,7 +253,11 @@ class ProjectDesk extends HTMLElement {
           receiptInput(a,p,echo,restart)
         }else form(a,'Evidence for '+step,v=>{p.proof[i]=v;save(step+' · '+v)},'Verify')
       })
-      form(a,'New milestone',v=>{p.steps.push(v);save('Added · '+v)})
+      nameForm(a,'New milestone',v=>{
+        if(p.steps.includes(v))return 'This milestone name is already in use. Choose another name.'
+        // Proof is indexed by position. Never attach an old value to a new step.
+        if(Object.hasOwn(p.proof,p.steps.length))return 'Cannot add a milestone. Review unmatched evidence at position '+(p.steps.length+1)+' first.'
+      },v=>{p.steps.push(v);save('Added · '+v)})
       add(a,'h3','Activity')
       form(a,'Work note',v=>save(v))
       p.history.forEach(v=>add(a,'p',v))
