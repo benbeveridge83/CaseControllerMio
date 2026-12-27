@@ -32,9 +32,9 @@ async function sources(q:any){
  const bytes=new Uint8Array(await resp.arrayBuffer());const retrieved_sha256=await hash(bytes);if(!q.expected_sha256||retrieved_sha256!==String(q.expected_sha256).toLowerCase())throw Error("PDF checksum mismatch");
  const pdfjs=await import("npm:pdfjs-dist@4.10.38/legacy/build/pdf.mjs");const doc=await pdfjs.getDocument({data:bytes,useSystemFonts:false,isEvalSupported:false,verbosity:0}).promise;const actual_page_count=doc.numPages;const pages=new Map<number,string>();let blank=0;
  try{if(actual_page_count!==q.expected_page_count)throw Error("PDF page count mismatch");for(let n=1;n<=actual_page_count;n++){const p=await doc.getPage(n);const t=await p.getTextContent();const text=norm(t.items.map((x:any)=>x.str??"").join(" "));if(text.length<20)blank++;pages.set(n,text);p.cleanup();}}finally{await doc.destroy();}
- const brief=[...pages].map(([n,t])=>"[p."+n+"]\n"+t).join("\n");
+ let brief=[...pages].map(([n,t])=>"[p."+n+"]\n"+t).join("\n");
  const {data:op,error}=await db.from("mio_texas_opinions").select("body").eq("id",q.opinion_id).maybeSingle();if(error||!op?.body)throw Error("opinion missing");
- const opinion=String(op.body);if(brief.length<100)throw Error("PDF requires OCR (scanned; no embedded text)");
+ const opinion=String(op.body);if(brief.length<100){const ocrUrl=Deno.env.get("OCR_SERVICE_URL")??"";if(ocrUrl){try{const ocr=await fetch(ocrUrl,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({source_url:q.source_url}),signal:AbortSignal.timeout(180000)});if(ocr.ok){const j=await ocr.json();const txt=String(j.text??"");if(txt.length>=100)brief="[p.1]\n"+txt;}}catch{}}if(brief.length<100)throw Error("PDF requires OCR (scanned; no embedded text and OCR unavailable)");}
  if(brief.length>MAX_SOURCE_CHARS||opinion.length>MAX_SOURCE_CHARS)throw Error("source exceeds "+MAX_SOURCE_CHARS+" chars; chunking required, not truncated");
  return {brief,opinion,pages,blank,metrics:{retrieved_sha256,actual_page_count,brief_chars:brief.length,opinion_chars:opinion.length,opinion_sha256:await hash(enc.encode(opinion))}};
 }
@@ -54,7 +54,7 @@ async function processOne(q:any){
  const src=await sources(q);Object.assign(metrics,src.metrics);
  const prior=q.prior_rulings.map((i:any)=>({issue_key:String(i.issue_key),challenged_ruling:i.challenged_ruling,trial_action:i.trial_action,appellate_disposition:i.appellate_disposition}));
  const input="PRIOR RULINGS (reference only):\n"+JSON.stringify(prior)+"\nBRIEF:\n"+src.brief+"\nOPINION:\n"+src.opinion;
- const draft=await model(PROMPT,input,metrics);const verified=await model(PROMPT+"\n"+VERIFY,input+"\nDRAFT:\n"+JSON.stringify(draft),metrics);
+ let verified; if(enc.encode(PROMPT).length+enc.encode(input).length<=255000){const draft=await model(PROMPT,input,metrics);verified=await model(PROMPT+"\n"+VERIFY,input+"\nDRAFT:\n"+JSON.stringify(draft),metrics);} else{const pl=[...src.pages.entries()].sort((a,b)=>a[0]-b[0]);const chunks=[];let cur=[];let curLen=0;for(const [n,t] of pl){const seg="[p."+n+"]\n"+t;if(curLen+seg.length>80000&&cur.length){chunks.push(cur.join("\n"));cur=[];curLen=0;}cur.push(seg);curLen+=seg.length;}if(cur.length)chunks.push(cur.join("\n"));const mergedArgs=[];let mergedNote="";for(const c of chunks){const d=await model(PROMPT,input.replace(src.brief,c),metrics);mergedArgs.push(...(d.arguments??[]));mergedNote+=(d.coverage_note??"")+"; ";}verified={arguments:mergedArgs,coverage_note:"chunked ("+chunks.length+" parts): "+mergedNote};}
  const keys=verified.arguments.map((a:any)=>String(a.argument_key??""));const excluded=new Set((verified.excluded_keys??[]).map(String));if(keys.some((k:string)=>!k)||new Set(keys).size!==keys.length||draft.arguments.some((a:any)=>!keys.includes(String(a.argument_key))&&!excluded.has(String(a.argument_key))))throw Error("silent loss or duplicate argument keys");
  const priorKeys=new Set(prior.map((i:any)=>i.issue_key));const opNorm=norm(src.opinion);
  args=verified.arguments.map((a:any)=>{
