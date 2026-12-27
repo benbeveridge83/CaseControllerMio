@@ -19,6 +19,7 @@ class ProjectDesk extends HTMLElement {
     main{display:grid;grid-template-columns:32% 1fr;height:calc(100% - 74px)}nav,article{padding:18px;overflow:auto;overflow-wrap:anywhere}nav{background:#eef4f6}nav button{display:block;width:100%;text-align:left;margin:6px 0}
     [aria-current=true]{border-color:#147b71;background:#daf4ed}small{display:block;font-weight:400;color:#466578}
     input{min-width:0;flex:1}form,section{margin:12px 0}progress{accent-color:#147b71;width:100%}h2{margin:0}h3{margin-bottom:4px}section{justify-content:space-between}aside{background:#fff5dc;padding:12px;border-radius:8px}
+    aside form{flex-wrap:wrap}aside form input{flex-basis:100%}aside form button+button{background:white;color:#125853;border-color:#125853}
     @media(max-width:640px){main{display:block}nav{max-height:160px}dialog{height:90vh}form{flex-wrap:wrap}}
     </style><button id="open">AI Projects</button><dialog aria-label="AI Projects"><header><strong>AI Projects</strong><span></span><button>Close</button></header><main><nav></nav><article></article></main></dialog>`
     const q=s=>root.querySelector(s)
@@ -92,7 +93,8 @@ class ProjectDesk extends HTMLElement {
       input.maxLength=500
       input.required=true
       add(f,'button',caption)
-      f.onsubmit=e=>{e.preventDefault();if(input.value.trim())action(input.value.trim())}
+      f.onsubmit=e=>{e.preventDefault();if(input.value.trim())action(input.value.trim(),e.submitter)}
+      return f
     }
     function hasEvidence(p,i){
       return typeof p.proof[i]==='string'&&p.proof[i].trim().length>0
@@ -198,8 +200,17 @@ class ProjectDesk extends HTMLElement {
       }
       if(p.next)add(a,'aside','Next · '+p.next)
       if(p.question){
-        const box=add(a,'aside',p.question)
-        form(box,'Record decision',v=>{const question=p.question;p.question='';save(question+' — '+v)},'Answer')
+        const question=p.question
+        const box=add(a,'aside',question)
+        add(box,'small',p.paused?'Answering keeps this project paused.':'Continuing allows pending checks to run on the next cycle.')
+        const decision=form(box,'Record decision',(v,submitter)=>{
+          // Save both changes together so a runner never sees an interim release.
+          const hold=submitter?.value==='pause'
+          if(hold)p.paused=true
+          p.question=''
+          save((hold?'Paused · ':'')+question+' — '+v)
+        },p.paused?'Answer':'Answer and continue')
+        if(!p.paused)add(decision,'button','Answer and pause').value='pause'
       }else form(a,'Open question',v=>{p.question=v;save('Asked · '+v)})
       add(a,'h3','Milestones')
       add(a,'small','Equal weight. Record evidence after checking each result.')

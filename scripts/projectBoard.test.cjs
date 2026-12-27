@@ -16,12 +16,19 @@ global.HTMLElement=Element
 global.document={createElement:()=>new Element()}
 global.customElements={define:(k,c)=>global.Desk=c}
 let data
+const writes=[]
 global.localStorage={getItem:()=>data,setItem:(k,v)=>data=v}
 global.supabase={from:()=>({
- eq(k,v){if(k==='revision')this.rev=v;return this},select(){return this},
- maybeSingle(){return {data:structuredClone(data)}},
+ eq(k,v){if(k==='revision')this.rev=v;if(k==='owner_id')this.owner=v;return this},select(){return this},
+ maybeSingle(){assert.equal(this.owner,'owner');return {data:structuredClone(data)}},
  insert(p){this.p=p;return this},update(p){this.p=p;return this},
- single(){if(data?.revision!==this.rev)return {error:true};data=structuredClone(this.p);return {data}}
+ single(){
+   assert.equal(this.owner??this.p.owner_id,'owner')
+   writes.push({revision:this.rev,patch:structuredClone(this.p)})
+   if(data?.revision!==this.rev)return {error:true}
+   data=structuredClone(this.p)
+   return {data}
+ }
 })}
 const tick=()=>new Promise(r=>setImmediate(r))
 async function test(){
@@ -200,6 +207,57 @@ for(const invalid of [[null],[],{}]){
  assert.equal(importer(),undefined)
  assert.deepEqual(data,original)
 }
+// A decision and hold must be one guarded save. The runner must see the hold
+// even though the question has been answered.
+const {run}=await import('./projectRunner.mjs')
+const waiting={...dashboard,steps:['Check dashboard syntax'],proof:{},question:'Retry now?'}
+const decisionForm=()=>a.all().find(x=>x.children[0]?.placeholder==='Record decision')
+async function answer(caption,value){
+ const f=decisionForm()
+ const submitter=f.children.find(x=>x.textContent===caption)
+ assert.ok(submitter,caption)
+ f.children[0].value=value
+ f.onsubmit({preventDefault(){},submitter})
+ await tick()
+}
+data.projects=[bridge,waiting]
+await open()
+const unanswered=structuredClone(data)
+const writeCount=writes.length
+await answer('Answer and pause','   ')
+assert.equal(writes.length,writeCount)
+assert.deepEqual(data,unanswered)
+await answer('Answer and pause','  Wait for review  ')
+assert.deepEqual(writes.slice(writeCount),[{revision:unanswered.revision,patch:data}])
+assert.notEqual(data.revision,unanswered.revision)
+assert.deepEqual(data.projects[0],bridge)
+const held=data.projects[1]
+assert.equal(held.question,'')
+assert.equal(held.paused,true)
+assert.equal(held.history.length,1)
+assert.match(held.history[0],/Paused.*Retry now\? — Wait for review$/)
+assert.deepEqual(run(data.projects,assert.fail).changes,[])
+await open()
+d.nodes.nav.children[2].onclick()
+a.all().find(x=>x.textContent==='Resume').onclick()
+await tick()
+assert.equal(run(data.projects,()=> 'passed').changes.length,1)
+for(const paused of [false,true]){
+ data.projects=[{...waiting,paused}]
+ await open()
+ await answer(paused?'Answer':'Answer and continue','Reviewed')
+ assert.equal(data.projects[0].paused,paused)
+ assert.equal(data.projects[0].question,'')
+ assert.equal(run(data.projects,()=> 'passed').changes.length,paused?0:1)
+}
+data.projects=[waiting]
+await open()
+data={revision:'newer',projects:[{...waiting,question:'Updated question'}]}
+const newer=structuredClone(data)
+await answer('Answer and pause','Check again')
+assert.deepEqual(data,newer)
+assert.equal(d.nodes['header span'].textContent,'Save unconfirmed')
+assert.ok(a.all().some(x=>x.textContent.includes('Check again')))
 console.log('Dashboard state checks passed')
 }
 test()
