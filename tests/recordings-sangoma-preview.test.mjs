@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { sangomaPreviewStatus, readSangomaPreview } from '../lib/recordings/sangomaPreview.js'
-const env={VERCEL_ENV:'preview',SANGOMA_PREVIEW_ENABLED:'1',SANGOMA_TOKEN_URL:'https://pbx.example.test/admin/api/api/token',SANGOMA_GRAPHQL_URL:'https://pbx.example.test/admin/api/api/gql',SANGOMA_CLIENT_ID:'test',SANGOMA_CLIENT_SECRET:'secret',SANGOMA_ROUTE_CONFIG:JSON.stringify({sharedDid:'5125550100',ringGroups:{601:'family_law',602:'personal_injury'},mailboxes:{202:'personal_injury'}})}
+const env={VERCEL_ENV:'preview',RECORDINGS_PRODUCTION_SUPABASE_URL:'https://zyxwvutsrqponmlkjihg.supabase.co',RECORDINGS_STAGING_SUPABASE_URL:'https://abcdefghijklmnopqrst.supabase.co',SUPABASE_URL:'https://abcdefghijklmnopqrst.supabase.co',VITE_SUPABASE_URL:'https://abcdefghijklmnopqrst.supabase.co',SANGOMA_PREVIEW_ENABLED:'1',SANGOMA_TOKEN_URL:'https://pbx.example.test/admin/api/api/token',SANGOMA_GRAPHQL_URL:'https://pbx.example.test/admin/api/api/gql',SANGOMA_CLIENT_ID:'test',SANGOMA_CLIENT_SECRET:'secret',SANGOMA_ROUTE_CONFIG:JSON.stringify({sharedDid:'5125550100',ringGroups:{601:'family_law',602:'personal_injury'},mailboxes:{202:'personal_injury'}})}
 const date='2026-12-01'
 const row=(sequence,fields)=>({uniqueid:'secret-call-id',linkedid:'secret-call-id',sequence,calldate:date+' 11:00:00',...fields})
 test('preview only, configured only, no secret in status',async()=>{
