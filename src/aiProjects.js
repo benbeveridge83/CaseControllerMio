@@ -41,8 +41,7 @@ class ProjectDesk extends HTMLElement {
         revision=data?.revision
         const legacy=!data&&localStorage.getItem(key)
         projects=data?.projects||initial()
-        index=0
-        render()
+        render(true)
         if(legacy){
           const button=add(q('nav'),'button','Import previous browser board')
           button.onclick=()=>{
@@ -50,7 +49,7 @@ class ProjectDesk extends HTMLElement {
               const old=JSON.parse(legacy)
               if(!Array.isArray(old)||!old.length||!old.every(p=>p&&Array.isArray(p.steps)&&Array.isArray(p.history)&&p.proof))throw Error()
               projects=old
-              index=0
+              index=orderedProjects()[0].i
               save('Imported previous browser board')
             }catch{button.textContent='Cannot read browser board'}
           }
@@ -94,8 +93,11 @@ class ProjectDesk extends HTMLElement {
       add(f,'button',caption)
       f.onsubmit=e=>{e.preventDefault();if(input.value.trim())action(input.value.trim())}
     }
+    function completed(p){
+      return p.steps.filter((_,i)=>p.proof[i]).length
+    }
     function status(p){
-      const done=Object.keys(p.proof).length
+      const done=completed(p)
       return (p.paused?'Paused · ':p.question?'Question · ':p.priority?'Priority · ':'')+(p.steps.length?Math.floor(100*done/p.steps.length)+'% · '+done+'/'+p.steps.length:'Needs review')
     }
     function receiptInput(a,p,echo,restart){
@@ -112,7 +114,7 @@ class ProjectDesk extends HTMLElement {
         const selected=file.files[0]
         if(!selected)return
         file.value=''
-        const current=()=>!busy&&revision===openedAtRevision&&projects[index]===p&&file.isConnected&&!p.paused&&!p.question
+        const current=()=>q('dialog').open&&!busy&&revision===openedAtRevision&&projects[index]===p&&file.isConnected&&!p.paused&&!p.question
         try{
           if(selected.size>2048)throw Error()
           const r=JSON.parse(await selected.text())
@@ -137,7 +139,14 @@ class ProjectDesk extends HTMLElement {
         }
       }
     }
-    function render(){
+    function orderedProjects(){
+      const rank=x=>x.question?0:x.paused?3:x.priority?1:2
+      return projects.map((x,i)=>({x,i})).sort((a,b)=>rank(a.x)-rank(b.x))
+    }
+    function render(opening=false){
+      const order=orderedProjects()
+      // Follow the queue on open, but keep the user's selection after an edit.
+      if(opening)index=order[0].i
       const nav=q('nav'),a=q('article'),p=projects[index]
       nav.replaceChildren()
       a.replaceChildren()
@@ -147,9 +156,6 @@ class ProjectDesk extends HTMLElement {
         index=projects.length-1
         save('Project added')
       })
-      const order=projects.map((x,i)=>({x,i}))
-      const rank=x=>x.question?0:x.paused?3:x.priority?1:2
-      order.sort((a,b)=>rank(a.x)-rank(b.x))
       order.forEach(({x,i})=>{
         const b=add(nav,'button',x.name)
         b.setAttribute('aria-current',String(index===i))
@@ -163,7 +169,7 @@ class ProjectDesk extends HTMLElement {
       if(p.steps.length){
         const bar=add(a,'progress','')
         bar.max=p.steps.length
-        bar.value=Object.keys(p.proof).length
+        bar.value=completed(p)
       }
       const controls=add(a,'section','')
       add(controls,'button',p.paused?'Resume':'Pause').onclick=()=>{

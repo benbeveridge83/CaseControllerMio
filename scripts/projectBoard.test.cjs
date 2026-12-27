@@ -8,8 +8,8 @@ class Element {
  attachShadow(){return this}
  nodes={}
  querySelector(k){return this.nodes[k]??=new Element()}
- showModal(){}
- close(){}
+ showModal(){this.open=true}
+ close(){this.open=false}
  all(){return [this,...this.children.flatMap(x=>x.all())]}
 }
 global.HTMLElement=Element
@@ -121,6 +121,38 @@ for(const projects of [
  await open()
  assert.equal(importer(),undefined)
 }
+// Opening follows the same ranking as the navigation, without reordering storage.
+const dashboard={name:'Mio project dashboard',priority:true,steps:['First','Second'],
+ proof:{0:'checked',1:'',99:'orphan'},history:[]}
+const selected=()=>a.children[1].textContent
+data.projects=[bridge,dashboard]
+const before=structuredClone(data)
+await open()
+assert.equal(selected(),dashboard.name)
+assert.ok(a.all().some(x=>x.textContent.endsWith('50% · 1/2')))
+assert.equal(a.all().find(x=>x.max===2).value,1)
+assert.deepEqual(data,before)
+d.nodes.nav.children[2].onclick()
+assert.equal(selected(),bridge.name)
+const late=importer()
+late.files=[{text:()=>new Promise(resolve=>{finishRead=resolve})}]
+const reading=late.onchange()
+d.nodes['header button'].onclick()
+finishRead(JSON.stringify(receipt))
+await reading
+assert.deepEqual(data,before)
+data.projects=[dashboard,{...bridge,question:'Waiting'}]
+await open()
+assert.equal(selected(),bridge.name)
+assert.equal(importer(),undefined)
+data.projects=[{...dashboard,paused:true},bridge]
+await open()
+assert.equal(selected(),bridge.name)
+a.all().find(x=>x.textContent==='Pause').onclick()
+await tick()
+assert.equal(selected(),bridge.name)
+assert.equal(data.projects[1].paused,true)
+assert.deepEqual(data.projects[0],{...dashboard,paused:true})
 console.log('Dashboard state checks passed')
 }
 test()
