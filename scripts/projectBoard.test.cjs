@@ -23,9 +23,10 @@ global.supabase={from:()=>({
  insert(p){this.p=p;return this},update(p){this.p=p;return this},
  single(){if(data?.revision!==this.rev)return {error:true};data=structuredClone(this.p);return {data}}
 })}
-eval(require('fs').readFileSync('src/aiProjects.js','utf8').split('\n').slice(1).join('\n'))
 const tick=()=>new Promise(r=>setImmediate(r))
 async function test(){
+const {isReadableProject}=await import('../src/projectRecord.mjs')
+eval(require('fs').readFileSync('src/aiProjects.js','utf8').split('\n').filter(line=>!line.startsWith('import ')).join('\n'))
 const d=new Desk()
 d.connectedCallback()
 const open=()=>d.nodes['#open'].onclick()
@@ -170,6 +171,35 @@ for(const value of ['  ',true,{},[],null,0]){
 data.projects=[{...bridge,proof:{2:{}}}]
 await open()
 assert.equal(importer(),undefined)
+// A broken record must not hide the queue or shift the index of a valid edit.
+for(const broken of [null,{...bridge,proof:null},{...bridge,history:{}},
+ {...bridge,steps:[{}]},{...bridge,proof:[]},{...bridge,question:true},
+ {...bridge,priority:'false'},{...bridge,history:[{toString:null}]}]){
+ data.projects=[structuredClone(broken),dashboard,bridge]
+ const original=structuredClone(data)
+ await open()
+ assert.match(d.nodes['header span'].textContent,/1 unavailable/)
+ assert.equal(selected(),dashboard.name)
+ assert.deepEqual(data,original)
+ d.nodes.nav.children[2].onclick()
+ assert.equal(selected(),bridge.name)
+ // Even a broken duplicate must prevent receipt assignment.
+ assert.equal(!!importer(),broken?.name!==bridge.name)
+ a.all().find(x=>x.textContent==='Pause').onclick()
+ await tick()
+ assert.deepEqual(data.projects.slice(0,2),original.projects.slice(0,2))
+ assert.equal(data.projects[2].paused,true)
+ assert.match(data.projects[2].history[0],/Paused/)
+}
+for(const invalid of [[null],[],{}]){
+ data.projects=invalid
+ const original=structuredClone(data)
+ await open()
+ assert.equal(d.nodes['header span'].textContent,'Board needs review')
+ assert.equal(d.nodes.nav.children.length,0)
+ assert.equal(importer(),undefined)
+ assert.deepEqual(data,original)
+}
 console.log('Dashboard state checks passed')
 }
 test()

@@ -1,4 +1,5 @@
 import {supabase} from './supabaseClient'
+import {isReadableProject} from './projectRecord.mjs'
 const initial = () => [
   ['Cline bridge', ['Check local echo and reversal','Verify GitHub follow-up','Test restart recovery']],
   ['Private SMS alerts',['Configure Twilio messaging service','Test delivery','Verify reply routing']],
@@ -40,14 +41,14 @@ class ProjectDesk extends HTMLElement {
         if(error)throw error
         revision=data?.revision
         const legacy=!data&&localStorage.getItem(key)
-        projects=data?.projects||initial()
+        projects=data?data.projects:initial()
         render(true)
         if(legacy){
           const button=add(q('nav'),'button','Import previous browser board')
           button.onclick=()=>{
             try{
               const old=JSON.parse(legacy)
-              if(!Array.isArray(old)||!old.length||!old.every(p=>p&&Array.isArray(p.steps)&&Array.isArray(p.history)&&p.proof))throw Error()
+              if(!Array.isArray(old)||!old.length||!old.every(isReadableProject))throw Error()
               projects=old
               index=orderedProjects()[0].i
               save('Imported previous browser board')
@@ -147,16 +148,24 @@ class ProjectDesk extends HTMLElement {
     }
     function orderedProjects(){
       const rank=x=>x.question?0:x.paused?3:x.priority?1:2
-      return projects.map((x,i)=>({x,i})).sort((a,b)=>rank(a.x)-rank(b.x))
+      // Filter after capturing the storage index so edits stay on the right project.
+      return projects.map((x,i)=>({x,i})).filter(({x})=>isReadableProject(x)).sort((a,b)=>rank(a.x)-rank(b.x))
     }
     function render(opening=false){
-      const order=orderedProjects()
+      const order=Array.isArray(projects)?orderedProjects():[]
+      if(!order.length){
+        notice('Board needs review')
+        add(q('article'),'p','No readable projects. The saved board is unchanged.')
+        return
+      }
+      const unavailable=projects.length-order.length
       // Follow the queue on open, but keep the user's selection after an edit.
       if(opening)index=order[0].i
       const nav=q('nav'),a=q('article'),p=projects[index]
       nav.replaceChildren()
       a.replaceChildren()
-      q('header span').textContent=projects.length+' projects · '+projects.filter(x=>x.question).length+' questions'
+      q('header span').textContent=projects.length+' projects · '+order.filter(({x})=>x.question).length+' questions'
+        +(unavailable?' · '+unavailable+' unavailable':'')
       form(nav,'New project',name=>{
         projects.push({name,steps:[],history:[],proof:{}})
         index=projects.length-1
@@ -171,6 +180,7 @@ class ProjectDesk extends HTMLElement {
       add(a,'small','Private cloud board · Refresh by reopening. Keep secrets and client data out. Twilio selected · Delivery unverified.')
       add(a,'h2',p.name)
       add(a,'strong',status(p))
+      if(unavailable)add(a,'aside','Some projects have invalid saved data. They are hidden and will be preserved when you save.')
       if(p.run)add(a,'small','Last check · '+p.run.status+' · '+p.run.at)
       if(p.steps.length){
         const bar=add(a,'progress','')
@@ -197,7 +207,7 @@ class ProjectDesk extends HTMLElement {
       const uniqueStep=label=>p.steps.indexOf(label)===p.steps.lastIndexOf(label)?p.steps.indexOf(label):-1
       const echo=uniqueStep('Check local echo and reversal')
       const restart=uniqueStep('Test restart recovery')
-      const importAt=p.name==='Cline bridge'&&projects.filter(x=>x.name===p.name).length===1
+      const importAt=p.name==='Cline bridge'&&projects.filter(x=>x?.name===p.name).length===1
         &&!p.paused&&!p.question&&echo>=0&&restart>=0
         &&!invalidEvidence(p,echo)&&!invalidEvidence(p,restart) ? (p.proof[echo]?restart:echo) : -1
       p.steps.forEach((step,i)=>{

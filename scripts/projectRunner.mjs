@@ -2,6 +2,7 @@ import {spawnSync} from 'node:child_process'
 import {readFileSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
 import {resolve} from 'node:path'
+import {isReadableProject} from '../src/projectRecord.mjs'
 
 // Each allowed job is bound to one specific milestone. No board text becomes code.
 const jobs=[
@@ -28,8 +29,7 @@ export function run(board,execute=testFile,now=Date.now()){
    const matches=projects.filter(p=>p?.name===name)
    if(matches.length!==1)return []
    const p=matches[0]
-   if(!Array.isArray(p.steps)||!Array.isArray(p.history)||
-      !p.proof||typeof p.proof!=='object'||Array.isArray(p.proof))return []
+   if(!isReadableProject(p))return []
    const i=p.steps.indexOf(step)
    if(i<0||p.steps.lastIndexOf(step)!==i||p.paused||p.question)return []
    if(typeof p.proof[i]==='string'&&p.proof[i].trim())return []

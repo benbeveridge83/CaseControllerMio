@@ -98,3 +98,14 @@ test('invalid evidence blocks the job once without replacing the original value'
    }
  }
 })
+
+test('projects unavailable in the dashboard cannot run or receive proof',()=>{
+ const [dashboard]=sample()
+ for(const patch of [
+   {steps:[...dashboard.steps,{}]}, {history:[null]}, {priority:'false'},
+   {question:false}, {run:{status:'passed'}}, {next:[]}
+ ]){
+   const projects=[{...dashboard,...patch}]
+   assert.deepEqual(run(projects,assert.fail),{projects,changes:[]})
+ }
+})
