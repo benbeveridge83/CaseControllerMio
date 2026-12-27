@@ -112,6 +112,36 @@ test('fails closed when signing secrets are not configured', async () => {
   assert.equal(res._status, 503)
 })
 
+test('reports a presence-only diagnostic on 503 without leaking secrets', async () => {
+  const { res } = await run({ env: env({ TYLER_EFM_STAGE_SIGNING_PRIVATE_KEY: '', TYLER_EFM_STAGE_USER_EMAIL: '' }) })
+  assert.equal(res._status, 503)
+  const d = res._body.diagnostic
+  assert.ok(d)
+  // The private key env var IS present in the object but empty.
+  assert.equal(d.key.envVarPresent, true)
+  assert.equal(d.key.length, 0)
+  assert.equal(d.key.hasHeader, false)
+  // The cert is fully configured.
+  assert.equal(d.cert.hasHeader, true)
+  assert.equal(d.cert.hasFooter, true)
+  assert.ok(d.cert.length > 0)
+  // Email is empty.
+  assert.equal(d.email.length, 0)
+  // No secret content in the serialized body.
+  const serialized = JSON.stringify(res._body)
+  assert.ok(!serialized.includes('BEGIN PRIVATE KEY'))
+  assert.ok(!serialized.includes('BEGIN CERTIFICATE'))
+})
+
+test('diagnostic reports a missing env var as not present', async () => {
+  const e = env()
+  delete e.TYLER_EFM_STAGE_SIGNING_CERT
+  const { res } = await run({ env: e })
+  assert.equal(res._status, 503)
+  assert.equal(res._body.diagnostic.cert.envVarPresent, false)
+  assert.equal(res._body.diagnostic.cert.length, 0)
+})
+
 test('rejects non-POST methods', async () => {
   const { res } = await run({ req: { method: 'GET' } })
   assert.equal(res._status, 405)
