@@ -190,3 +190,33 @@ test('rate limiting runs before the config diagnostic', async () => {
   assert.equal(res._body.diagnostic, undefined)
 })
 
+
+test('configuration check verifies a matching pair without calling Tyler', async () => {
+  const verify = mockHttp()
+  const calls = []
+  const http = async (url, options) => {
+    calls.push(url)
+    return verify(url, options)
+  }
+  const handler = createTylerStageAuthHandler({ http, env: env() })
+  const res = makeRes()
+  await handler({ ...makeReq(), body: { checkOnly: true } }, res)
+  assert.deepEqual(calls, ['https://example.supabase.co/auth/v1/user'])
+  assert.equal(res._status, 200)
+  assert.deepEqual(res._body, { ok: true, configured: true })
+})
+
+test('configuration check rejects malformed or mismatched keys without echoing inputs', async () => {
+  for (const [overrides, expected] of [
+    [{ TYLER_EFM_STAGE_SIGNING_CERT: 'BEGIN CERTIFICATE example' }, /certificate could not be parsed/],
+    [{ TYLER_EFM_STAGE_SIGNING_PRIVATE_KEY: 'PRIVATE KEY example' }, /private key could not be parsed/],
+    [{ TYLER_EFM_STAGE_SIGNING_PRIVATE_KEY: makeSyntheticIdentity().privateKeyPem }, /do not match/],
+  ]) {
+    const handler = createTylerStageAuthHandler({ http: mockHttp(), env: env(overrides) })
+    const res = makeRes()
+    await handler({ ...makeReq(), body: { checkOnly: true } }, res)
+    assert.equal(res._status, 503)
+    assert.match(res._body.error, expected)
+    assert.doesNotMatch(JSON.stringify(res._body), /BEGIN|PRIVATE KEY|example/)
+  }
+})
