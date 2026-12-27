@@ -142,6 +142,18 @@ test('diagnostic reports a missing env var as not present', async () => {
   assert.equal(res._body.diagnostic.cert.length, 0)
 })
 
+test('unauthenticated callers cannot access the diagnostic', async () => {
+  const { res } = await run({ env: env({ TYLER_EFM_STAGE_SIGNING_PRIVATE_KEY: '' }), req: { token: '' } })
+  assert.equal(res._status, 401)
+  assert.equal(res._body.diagnostic, undefined)
+})
+
+test('non-administrator callers cannot access the diagnostic', async () => {
+  const { res } = await run({ env: env({ TYLER_EFM_STAGE_SIGNING_PRIVATE_KEY: '' }), http: mockHttp({ email: 'outsider@example.com' }) })
+  assert.equal(res._status, 403)
+  assert.equal(res._body.diagnostic, undefined)
+})
+
 test('rejects non-POST methods', async () => {
   const { res } = await run({ req: { method: 'GET' } })
   assert.equal(res._status, 405)
