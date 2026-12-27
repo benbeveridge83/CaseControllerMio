@@ -132,6 +132,17 @@ create table if not exists public.mio_recording_task_suggestions (
 );
 
 
+create table if not exists public.mio_recording_dismissals (
+  id uuid primary key default gen_random_uuid(),
+  org_id text not null default 'beveridgelawfirm',
+  provider text not null,
+  account_key text not null,
+  source_recording_id text not null,
+  dismissed_at timestamptz not null default now(),
+  reason text,
+  unique (org_id, provider, account_key, source_recording_id)
+);
+
 -- ----------------------------------------------------------------------------
 -- Row-level security + grants.
 -- ----------------------------------------------------------------------------
@@ -147,7 +158,7 @@ begin
   ]
   loop
     execute format('alter table public.%I enable row level security', t);
-    execute format('revoke all on public.%I from public, anon', t);
+    execute format('revoke all on public.%I from public, anon, authenticated', t);
   end loop;
 end $$;
 
@@ -179,20 +190,10 @@ grant all on public.mio_recording_audit_events to service_role;
 grant all on public.mio_recording_task_suggestions to service_role;
 grant all on public.mio_recording_dismissals to service_role;
 
-create table if not exists public.mio_recording_dismissals (
-  id uuid primary key default gen_random_uuid(),
-  org_id text not null default 'beveridgelawfirm',
-  provider text not null,
-  account_key text not null,
-  source_recording_id text not null,
-  dismissed_at timestamptz not null default now(),
-  reason text,
-  unique (org_id, provider, account_key, source_recording_id)
-);
-
 create index if not exists mio_recordings_matter_idx on public.mio_recordings (matter_id);
 create index if not exists mio_recordings_status_idx on public.mio_recordings (status, started_at desc);
 create index if not exists mio_recordings_dedupe_idx on public.mio_recordings (dedupe_key);
 create index if not exists mio_recording_segments_rec_idx on public.mio_recording_segments (recording_id, start_sec);
 create index if not exists mio_recording_candidates_rec_idx on public.mio_recording_candidates (recording_id);
 create index if not exists mio_recording_audit_rec_idx on public.mio_recording_audit_events (recording_id, created_at desc);
+
