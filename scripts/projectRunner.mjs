@@ -31,17 +31,26 @@ export function run(board,execute=testFile,now=Date.now()){
    if(!Array.isArray(p.steps)||!Array.isArray(p.history)||
       !p.proof||typeof p.proof!=='object'||Array.isArray(p.proof))return []
    const i=p.steps.indexOf(step)
-   if(i<0||p.steps.lastIndexOf(step)!==i||p.paused||p.question||p.proof[i])return []
+   if(i<0||p.steps.lastIndexOf(step)!==i||p.paused||p.question)return []
+   if(typeof p.proof[i]==='string'&&p.proof[i].trim())return []
    return [{p,i,file,step}]
  }).sort((a,b)=>Number(!!b.p.priority)-Number(!!a.p.priority))
  let remaining=5
  for(const {p,i,file,step} of candidates){
    if(!remaining||p.question)continue
+   const at=new Date(now).toISOString()
+   // A stored value needs explicit review before a check can replace it.
+   if(Object.hasOwn(p.proof,i)){
+     p.question=step+' has invalid evidence. Clear it in Milestones and record a decision before retrying.'
+     p.run={at,status:'blocked'}
+     p.history.unshift(at+' · '+step+' · blocked · invalid evidence')
+     changes.push({name:p.name,step,status:'blocked'})
+     continue
+   }
    let status=execute(file)
    remaining--
    const retried=status==='timeout'&&remaining>0
    if(retried){status=execute(file);remaining--}
-   const at=new Date(now).toISOString()
    if(status==='passed')p.proof[i]=file+' passed · '+at
    else {
      const reason=status==='timeout'?(retried?'timed out twice':'timed out'):'failed'

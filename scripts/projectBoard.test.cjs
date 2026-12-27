@@ -153,6 +153,23 @@ await tick()
 assert.equal(selected(),bridge.name)
 assert.equal(data.projects[1].paused,true)
 assert.deepEqual(data.projects[0],{...dashboard,paused:true})
+// Malformed evidence cannot grant progress or be overwritten by an import.
+for(const value of ['  ',true,{},[],null,0]){
+ data.projects=[{...bridge,proof:{0:value,1:'checked'}}]
+ const original=structuredClone(data)
+ await open()
+ assert.equal(a.all().find(x=>x.max===3).value,1)
+ assert.ok(a.all().some(x=>x.textContent==='Invalid evidence · '+bridge.steps[0]))
+ assert.equal(importer(),undefined)
+ assert.deepEqual(data,original)
+ a.all().find(x=>x.textContent==='Clear invalid evidence').onclick()
+ await tick()
+ assert.deepEqual(data.projects[0].proof,{1:'checked'})
+ assert.ok(importer())
+}
+data.projects=[{...bridge,proof:{2:{}}}]
+await open()
+assert.equal(importer(),undefined)
 console.log('Dashboard state checks passed')
 }
 test()

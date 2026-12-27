@@ -93,8 +93,14 @@ class ProjectDesk extends HTMLElement {
       add(f,'button',caption)
       f.onsubmit=e=>{e.preventDefault();if(input.value.trim())action(input.value.trim())}
     }
+    function hasEvidence(p,i){
+      return typeof p.proof[i]==='string'&&p.proof[i].trim().length>0
+    }
+    function invalidEvidence(p,i){
+      return Object.hasOwn(p.proof,i)&&!hasEvidence(p,i)
+    }
     function completed(p){
-      return p.steps.filter((_,i)=>p.proof[i]).length
+      return p.steps.filter((_,i)=>hasEvidence(p,i)).length
     }
     function status(p){
       const done=completed(p)
@@ -192,8 +198,17 @@ class ProjectDesk extends HTMLElement {
       const echo=uniqueStep('Check local echo and reversal')
       const restart=uniqueStep('Test restart recovery')
       const importAt=p.name==='Cline bridge'&&projects.filter(x=>x.name===p.name).length===1
-        &&!p.paused&&!p.question&&echo>=0&&restart>=0 ? (p.proof[echo]?restart:echo) : -1
+        &&!p.paused&&!p.question&&echo>=0&&restart>=0
+        &&!invalidEvidence(p,echo)&&!invalidEvidence(p,restart) ? (p.proof[echo]?restart:echo) : -1
       p.steps.forEach((step,i)=>{
+        if(invalidEvidence(p,i)){
+          const warning=add(a,'aside','Invalid evidence · '+step)
+          add(warning,'button','Clear invalid evidence').onclick=()=>{
+            delete p.proof[i]
+            save('Cleared invalid evidence · '+step)
+          }
+          return
+        }
         const row=add(a,'section',(p.proof[i]?'✓ ':'')+step)
         if(p.proof[i]){
           add(row,'button','Reopen').onclick=()=>{delete p.proof[i];save('Reopened · '+step)}

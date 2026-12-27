@@ -77,3 +77,24 @@ test('history distinguishes a successful retry from a repeated timeout',()=>{
    assert.deepEqual(run(result.projects,assert.fail),{projects:result.projects,changes:[]})
  }
 })
+
+test('invalid evidence blocks the job once without replacing the original value',()=>{
+ for(const value of ['  ',true,{},[],null,0]){
+   const [dashboard,other]=sample()
+   dashboard.proof={0:'already checked',1:value}
+   const result=run([dashboard,other],file=>{
+     assert.equal(file,'scripts/projectSms.test.mjs')
+     return 'passed'
+   })
+   const blocked=result.projects[0]
+   assert.deepEqual(blocked.proof,dashboard.proof)
+   assert.match(blocked.question,/Check decisions, revisions and receipts.*invalid evidence/)
+   assert.equal(blocked.run.status,'blocked')
+   assert.match(blocked.history[0],/invalid evidence/)
+   assert.equal(result.projects[1].run.status,'passed')
+   assert.deepEqual(run(result.projects,assert.fail),{projects:result.projects,changes:[]})
+   for(const hold of [{paused:true},{question:'waiting'}]){
+     assert.equal(run([{...dashboard,...hold}],assert.fail).changes.length,0)
+   }
+ }
+})
