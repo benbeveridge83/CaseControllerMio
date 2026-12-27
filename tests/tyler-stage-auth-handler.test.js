@@ -177,3 +177,16 @@ test('rate limits repeated attempts per user', async () => {
   assert.equal(res._status, 429)
 })
 
+test('Origin validation runs before the config diagnostic', async () => {
+  const { res } = await run({ env: env({ TYLER_EFM_STAGE_SIGNING_PRIVATE_KEY: '' }), req: { origin: 'https://evil.example.com' } })
+  assert.equal(res._status, 403) // CSRF, not the 503 diagnostic
+  assert.equal(res._body.diagnostic, undefined)
+})
+
+test('rate limiting runs before the config diagnostic', async () => {
+  const limiter = { allow: () => ({ allowed: false, retryAfterMs: 60000 }) }
+  const { res } = await run({ env: env({ TYLER_EFM_STAGE_SIGNING_PRIVATE_KEY: '' }), rateLimiter: limiter })
+  assert.equal(res._status, 429) // rate limit, not the 503 diagnostic
+  assert.equal(res._body.diagnostic, undefined)
+})
+
