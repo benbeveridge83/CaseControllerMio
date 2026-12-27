@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build && node scripts/sangoma-preview-diagnostic.mjs 2026-12-26",
+    "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",
     "efile-agent": "node mio-local-efile-helper.cjs"
