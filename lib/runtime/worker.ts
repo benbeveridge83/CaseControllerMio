@@ -20,10 +20,11 @@
 
 import { makeBridge } from '../bridge/run.ts';
 import { INTENDED_SUPABASE_HOST } from '../bridge/config.ts';
-import { DEFAULT_RETRY_POLICY, shouldRetry, backoffDelayMs, type RetryPolicy } from '../bridge/retry.ts';
+import { DEFAULT_RETRY_POLICY, backoffDelayMs, type RetryPolicy } from '../bridge/retry.ts';
 import type { Bridge, BridgeDeps } from '../bridge/adapters.ts';
 import type { BridgeJobInput, BridgeJobResult, CancellationSignal } from '../bridge/types.ts';
 import { makeMemoryStore, type JobStore } from './store.ts';
+import { priceForModel, type RuntimeModelAdapter, type ModelPricing } from './adapters.ts';
 
 export interface WorkerOptions {
   /** The only project host the worker is authorized to route jobs to. */
@@ -64,7 +65,7 @@ export type WorkerOutcome =
       message: string;
     };
 
-const noopSleep = async () => {};
+const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 function defaultFingerprint(input: BridgeJobInput): string {
   return JSON.stringify([
@@ -74,21 +75,90 @@ function defaultFingerprint(input: BridgeJobInput): string {
   ]);
 }
 
+// Thrown by the reservation wrapper when a request is rejected BEFORE dispatch.
+class ReservationRejectedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ReservationRejectedError';
+  }
+}
+
+// A fail-closed terminal result with no model call and zero recorded usage.
+function failClosedResult(jobId: string, model: string, code: string, message: string): BridgeJobResult {
+  const ts = new Date(0).toISOString();
+  return {
+    jobId, status: 'failed', arguments: [], coverageNote: '',
+    receipt: {
+      jobId, model, status: 'failed', inputTokens: 0, outputTokens: 0, estCostUsd: 0, costStatus: 'zero',
+      elapsedMs: 0, chunks: 0, ocrPages: 0, totalArguments: 0, quoteValidCount: 0, startedAt: ts, finishedAt: ts,
+    },
+    error: { jobId, code, message, retryable: false },
+  };
+}
+
+// Conservative per-request buffer for message framing/role markers not counted by
+// the input strings themselves (chat-message structure, JSON, separators).
+const MESSAGE_OVERHEAD_TOKENS = 64;
+
+// UTF-8 byte length is a guaranteed upper bound on byte-level BPE token count
+// (every token encodes at least one byte), so it safely covers Unicode, emoji and
+// surrogate pairs — unlike UTF-16 `length`, which can under-count CJK/emoji.
+function utf8ByteLength(s: string): number {
+  return new TextEncoder().encode(s).length;
+}
+
+// Conservative token bound for a complete request (system + user + framing).
+// Exported for the cost-bound regression tests.
+export function estimateRequestTokens(system: string, input: string): number {
+  return utf8ByteLength(system) + utf8ByteLength(input) + MESSAGE_OVERHEAD_TOKENS;
+}
+
 export function makeWorker(opts: WorkerOptions) {
   const policy = opts.retryPolicy ?? DEFAULT_RETRY_POLICY;
   const maxCumulativeCostUsd = opts.maxCumulativeCostUsd ?? Number.POSITIVE_INFINITY;
-  const sleep = opts.sleep ?? noopSleep;
+  const sleep = opts.sleep ?? defaultSleep;
   const bridgeFactory = opts.bridgeFactory ?? makeBridge;
   const fingerprint = opts.fingerprint ?? defaultFingerprint;
   const store = opts.store ?? makeMemoryStore();
 
-  // Wrap the model adapter to record dispatch — the point of no return past which
-  // a crash must never be auto-released (the request may have executed and billed).
-  function trackDispatch(deps: BridgeDeps, jobId: string, token: string): void {
+  // Wrap the model adapter to reserve cost and record dispatch — the point of no
+  // return past which a crash must never be auto-released (the request may have
+  // executed and billed). A request whose maximum cost cannot fit the remaining
+  // budget is rejected BEFORE the underlying adapter is called.
+  function trackDispatch(
+    deps: BridgeDeps,
+    jobId: string,
+    token: string,
+    ctx: { reserved: number; rejected: boolean; attemptBudget: number; pricing: ModelPricing; maxOutputTokens: number },
+  ): void {
     const original = deps.model.chat.bind(deps.model);
     deps.model.chat = async (system, inputText, sig) => {
+      // Conservative maximum cost: input bytes (a guaranteed upper bound on tokens)
+      // plus message overhead at the input rate, and the full enforceable output
+      // ceiling at the output rate.
+      const inputTokens = estimateRequestTokens(system, inputText);
+      const maxCost = (inputTokens * ctx.pricing.inputPerM + ctx.maxOutputTokens * ctx.pricing.outputPerM) / 1e6;
+      if (maxCost > ctx.attemptBudget - ctx.reserved) {
+        ctx.rejected = true;
+        throw new ReservationRejectedError(
+          `request maximum cost $${maxCost.toFixed(8)} exceeds the remaining budget $${(ctx.attemptBudget - ctx.reserved).toFixed(8)}`,
+        );
+      }
+      if (!(await store.reserveCost(jobId, token, maxCost))) throw new Error('ownership lost');
       if (!(await store.markDispatched(jobId, token))) throw new Error('ownership lost');
-      return original(system, inputText, sig);
+      ctx.reserved += maxCost;
+      let r;
+      try {
+        r = await original(system, inputText, sig);
+      } catch (e) {
+        // The reservation stays (conservative): the request may have been billed.
+        throw e;
+      }
+      const actual = (r.inputTokens * ctx.pricing.inputPerM + r.outputTokens * ctx.pricing.outputPerM) / 1e6;
+      const over = Math.max(0, maxCost - actual);
+      if (over > 0) await store.releaseReservation(jobId, token, over);
+      ctx.reserved -= over;
+      return r;
     };
   }
 
@@ -103,6 +173,8 @@ export function makeWorker(opts: WorkerOptions) {
     stage: 'model_done' | 'persisted',
     result: BridgeJobResult,
     token: string,
+    attempts: number,
+    cumulativeCostUsd: number,
   ): Promise<WorkerOutcome> {
     try {
       if (stage === 'model_done') {
@@ -110,10 +182,10 @@ export function makeWorker(opts: WorkerOptions) {
         if (!(await store.markPersisted(jobId, token))) throw new Error('ownership lost');
       }
       if (!(await store.complete(jobId, token, result))) throw new Error('ownership lost');
-      return { ok: true, jobId, result, attempts: 0, replayed: false, resumed: true, cumulativeCostUsd: 0, costKnown: true, paused: false, budgetExhausted: false };
+      return { ok: true, jobId, result, attempts, replayed: false, resumed: true, cumulativeCostUsd, costKnown: true, paused: false, budgetExhausted: false };
     } catch (e) {
       await store.pause(jobId, token, result);
-      return { ok: true, jobId, result, attempts: 0, replayed: false, resumed: false, cumulativeCostUsd: 0, costKnown: false, paused: true, budgetExhausted: false, pauseReason: 'resume failed; requires reconciliation' };
+      return { ok: true, jobId, result, attempts, replayed: false, resumed: false, cumulativeCostUsd, costKnown: false, paused: true, budgetExhausted: false, pauseReason: 'resume failed; requires reconciliation' };
     }
   }
 
@@ -138,10 +210,10 @@ export function makeWorker(opts: WorkerOptions) {
     }
 
     if (claim.status === 'replay') {
-      return { ok: true, jobId: input.jobId, result: claim.result, attempts: 0, replayed: true, resumed: false, cumulativeCostUsd: 0, costKnown: true, paused: false, budgetExhausted: false };
+      return { ok: true, jobId: input.jobId, result: claim.result, attempts: claim.attempts ?? 0, replayed: true, resumed: false, cumulativeCostUsd: claim.cumulativeCostUsd ?? 0, costKnown: true, paused: false, budgetExhausted: false };
     }
     if (claim.status === 'paused') {
-      return { ok: true, jobId: input.jobId, result: claim.result, attempts: 0, replayed: false, resumed: false, cumulativeCostUsd: 0, costKnown: false, paused: true, budgetExhausted: false, pauseReason: 'execution or incurred cost cannot be determined' };
+      return { ok: true, jobId: input.jobId, result: claim.result, attempts: claim.attempts ?? 0, replayed: false, resumed: false, cumulativeCostUsd: claim.cumulativeCostUsd ?? 0, costKnown: false, paused: true, budgetExhausted: false, pauseReason: 'execution or incurred cost cannot be determined' };
     }
     if (claim.status === 'conflict') {
       return { ok: false, jobId: input.jobId, reason: 'conflict', message: 'jobId reused with a different input' };
@@ -150,13 +222,12 @@ export function makeWorker(opts: WorkerOptions) {
       return { ok: false, jobId: input.jobId, reason: 'busy', message: 'job already in progress' };
     }
     if (claim.status === 'resume') {
-      return resumeFromCheckpoint(input.jobId, claim.stage, claim.result, claim.token);
+      return resumeFromCheckpoint(input.jobId, claim.stage, claim.result, claim.token, claim.attempts ?? 0, claim.cumulativeCostUsd ?? 0);
     }
 
     const token = claim.token;
-    let attempts = 0;
-    let retriesDone = 0;
-    let cumulativeCostUsd = 0;
+    let attempts = claim.attempts ?? 0;
+    let cumulativeCostUsd = claim.cumulativeCostUsd ?? 0;
     let lastResult: BridgeJobResult | null = null;
 
     try {
@@ -173,43 +244,79 @@ export function makeWorker(opts: WorkerOptions) {
           return { ok: true, jobId: input.jobId, result, attempts, replayed: false, resumed: false, cumulativeCostUsd, costKnown: true, paused: false, budgetExhausted: true };
         }
 
+        // Enforce the total-attempt limit BEFORE dispatching (preserves retry limits across resubmissions).
+        if (attempts >= policy.maxAttempts) {
+          const result = (lastResult ?? claim.result) as BridgeJobResult | undefined;
+          if (result) await store.fail(input.jobId, token, result);
+          return { ok: true, jobId: input.jobId, result, attempts, replayed: false, resumed: false, cumulativeCostUsd, costKnown: true, paused: false, budgetExhausted: false };
+        }
+
         const deps = makeDeps();
         if (deps.config.intendedSupabaseHost !== opts.authorizedSupabaseHost) {
           await store.release(input.jobId, token);
           return { ok: false, jobId: input.jobId, reason: 'identity', message: `config host "${deps.config.intendedSupabaseHost}" does not match authorized "${opts.authorizedSupabaseHost}"` };
         }
 
-        trackDispatch(deps, input.jobId, token);
-        const result = await bridgeFactory(deps).run(input, signal);
+        // Pre-dispatch guard: the maximum request cost must be boundable, else fail
+        // closed before any model call.
+        const pricing = priceForModel(deps.config.model);
+        if (!pricing || !Number.isFinite(pricing.inputPerM) || !Number.isFinite(pricing.outputPerM) || pricing.inputPerM < 0 || pricing.outputPerM < 0) {
+          const result = failClosedResult(input.jobId, input.model, 'UNKNOWN_MODEL_PRICING', `model "${deps.config.model}" has invalid pricing; cannot bound the maximum request cost`);
+          await store.complete(input.jobId, token, result);
+          return { ok: true, jobId: input.jobId, result, attempts, replayed: false, resumed: false, cumulativeCostUsd, costKnown: true, paused: false, budgetExhausted: false };
+        }
+        const maxOutputTokens = (deps.model as Partial<RuntimeModelAdapter>).maxOutputTokens ?? deps.config.maxOutputTokens;
+        if (!Number.isFinite(maxOutputTokens) || maxOutputTokens <= 0) {
+          const result = failClosedResult(input.jobId, input.model, 'UNKNOWN_MODEL_PRICING', 'output-token ceiling is not bounded; cannot reserve a maximum request cost');
+          await store.complete(input.jobId, token, result);
+          return { ok: true, jobId: input.jobId, result, attempts, replayed: false, resumed: false, cumulativeCostUsd, costKnown: true, paused: false, budgetExhausted: false };
+        }
+
+        // Use the lower of the original job budget and the remaining cumulative budget.
+        const attemptBudget = Math.min(input.budget.maxCostUsd, Math.max(0, maxCumulativeCostUsd - cumulativeCostUsd));
+        const ctx = { reserved: 0, rejected: false, attemptBudget, pricing, maxOutputTokens };
+        trackDispatch(deps, input.jobId, token, ctx);
+        const budgetInput = { ...input, budget: { ...input.budget, maxCostUsd: attemptBudget } };
+        const result = await bridgeFactory(deps).run(budgetInput, signal);
         attempts++;
         lastResult = result;
-        if (!(await store.checkpoint(input.jobId, token, result))) throw new Error('ownership lost');
+
+        // A request was rejected before dispatch because its maximum cost would not
+        // fit. The bridge aborted mid-attempt; the completed calls' cost is in the
+        // receipt, and the rejected request was never dispatched (zero extra calls).
+        if (ctx.rejected) {
+          cumulativeCostUsd += result.receipt.estCostUsd;
+          const usage = { attempts, cumulativeCostUsd, retriesDone: attempts - 1 };
+          await store.recordUsage(input.jobId, token, usage); // clears the reservation
+          const rejectionResult = { ...result, error: { jobId: input.jobId, code: 'BUDGET_EXCEEDED' as const, message: 'remaining budget cannot cover the maximum cost of the next request', retryable: false } };
+          await store.fail(input.jobId, token, rejectionResult);
+          return { ok: true, jobId: input.jobId, result: rejectionResult, attempts, replayed: false, resumed: false, cumulativeCostUsd, costKnown: true, paused: false, budgetExhausted: true };
+        }
 
         if (result.receipt.costStatus === 'unknown') {
           await store.pause(input.jobId, token, result);
           return { ok: true, jobId: input.jobId, result, attempts, replayed: false, resumed: false, cumulativeCostUsd, costKnown: false, paused: true, budgetExhausted: false, pauseReason: 'execution or incurred cost cannot be determined' };
         }
         cumulativeCostUsd += result.receipt.estCostUsd;
+        const usage = { attempts, cumulativeCostUsd, retriesDone: attempts - 1 };
 
         if (!result.error) {
+          // Successful result: atomically checkpoint result + usage before persisting.
+          if (!(await store.checkpoint(input.jobId, token, result, usage))) throw new Error('ownership lost');
           await persistAndComplete(input.jobId, token, result);
           return { ok: true, jobId: input.jobId, result, attempts, replayed: false, resumed: false, cumulativeCostUsd, costKnown: true, paused: false, budgetExhausted: false };
         }
 
         // Permanent (non-retryable) failure: terminal; replay returns it without re-running.
         if (!result.error.retryable) {
+          await store.recordUsage(input.jobId, token, usage);
           await store.complete(input.jobId, token, result);
           return { ok: true, jobId: input.jobId, result, attempts, replayed: false, resumed: false, cumulativeCostUsd, costKnown: true, paused: false, budgetExhausted: false };
         }
 
-        // Retryable but in-run retry budget exhausted: allow a future re-execution.
-        if (!shouldRetry(true, retriesDone, policy)) {
-          await store.fail(input.jobId, token, result);
-          return { ok: true, jobId: input.jobId, result, attempts, replayed: false, resumed: false, cumulativeCostUsd, costKnown: true, paused: false, budgetExhausted: false };
-        }
-
-        await sleep(backoffDelayMs(policy, retriesDone + 1));
-        retriesDone++;
+        // Retryable failure: record usage only (no successful checkpoint to resume).
+        await store.recordUsage(input.jobId, token, usage);
+        await sleep(backoffDelayMs(policy, attempts));
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
