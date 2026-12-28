@@ -22,6 +22,10 @@
       "destination": "/api/auth/callback?integration=tyler_stage_auth"
     },
     {
+      "source": "/api/tyler-history",
+      "destination": "/api/auth/callback?integration=tyler_history"
+    },
+    {
       "source": "/api/discovery-objections",
       "destination": "/api/auth/callback?integration=discovery_objections"
     },
