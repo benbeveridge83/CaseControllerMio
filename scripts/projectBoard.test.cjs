@@ -31,7 +31,7 @@ global.supabase={from:()=>({
  }
 })}
 const tick=()=>new Promise(r=>setImmediate(r))
-async function test(){
+require('node:test')('dashboard state checks',async()=>{
 const {isReadableProject,projectJobs,checkHold}=await import('../src/projectRecord.mjs')
 eval(require('fs').readFileSync('src/aiProjects.js','utf8').split('\n').filter(line=>!line.startsWith('import ')).join('\n'))
 const d=new Desk()
@@ -411,6 +411,4 @@ for(const [steps,invalid,eligible,held] of [
  assert.equal(writes.length,count)
  assert.deepEqual(data,original)
 }
-console.log('Dashboard state checks passed')
-}
-test()
+})

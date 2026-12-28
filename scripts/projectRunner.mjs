@@ -50,7 +50,7 @@ export function run(board,execute=testFile,now=Date.now()){
    else {
      let reason='failed'
      if(status==='timeout')reason=retried?'timed out twice':'timed out'
-     if(status==='incomplete')reason='is incomplete. Check for skipped or TODO tests and a full test summary'
+     if(status==='incomplete')reason='is incomplete. Check that tests ran to completion without skips or TODOs'
      p.question=step+' '+reason+'. Review '+file+' before retrying.'
    }
    p.run={at,status}

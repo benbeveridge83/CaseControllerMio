@@ -113,7 +113,7 @@ test('projects unavailable in the dashboard cannot run or receive proof',()=>{
  }
 })
 
-test('CLI withholds proof for skipped or TODO tests until reviewed and rerun',t=>{
+test('CLI withholds proof for empty, skipped or TODO tests until reviewed and rerun',t=>{
  const cwd=mkdtempSync(join(tmpdir(),'project-check-'))
  t.after(()=>rmSync(cwd,{recursive:true,force:true}))
  mkdirSync(join(cwd,'scripts'))
@@ -131,8 +131,9 @@ test('CLI withholds proof for skipped or TODO tests until reviewed and rerun',t=
    assert.equal(r.status,status,r.stderr||r.stdout)
    return JSON.parse(r.stdout)
  }
- for(const mode of ['skip','todo','describe.skip']){
-   writeFileSync(file,first+"test."+mode+"('second',()=>{})")
+ const partial=['skip','todo','describe.skip'].map(mode=>first+"test."+mode+"('second',()=>{})")
+ for(const source of ['', "console.log('passed')", "process.exit(0)", ...partial]){
+   writeFileSync(file,source)
    const board={revision:'unchanged',projects:[sample()[0]]}
    const held=invoke(board,1)
    const p=held.projects[0]
