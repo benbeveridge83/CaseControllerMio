@@ -389,6 +389,28 @@ for(const [patch,extra,expected] of [
  assert.equal(writes.length,count)
  assert.deepEqual(data,original)
 }
+// A bad receipt blocks subsequent jobs in runner order, even after a UI reorder.
+const decisions='Check decisions, revisions and receipts'
+for(const [steps,invalid,eligible,held] of [
+ [[syntax,scheduling,decisions],2,[],2],
+ [[syntax,scheduling,decisions],1,[decisions],1],
+ [[syntax,scheduling,decisions],0,[decisions,scheduling],0],
+ [[decisions,decisions,syntax],0,[syntax],0],
+ [['Manual',syntax],0,[syntax],0]
+]){
+ data.projects=[{...empty,steps,proof:{[invalid]:false}}]
+ const original=structuredClone(data)
+ const count=writes.length
+ await open()
+ const labels=a.all().map(el=>el.textContent)
+ const calls=[]
+ run(data.projects,file=>{calls.push(file);return 'passed'})
+ assert.deepEqual(calls,eligible.map(step=>projectJobs.find(job=>job[1]===step)[2]))
+ assert.equal(labels.filter(label=>label==='Eligible for automatic check').length,calls.length)
+ assert.equal(labels.filter(label=>label==='Automatic check on hold · Invalid evidence for '+steps[invalid]).length,held)
+ assert.equal(writes.length,count)
+ assert.deepEqual(data,original)
+}
 console.log('Dashboard state checks passed')
 }
 test()

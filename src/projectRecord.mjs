@@ -22,5 +22,14 @@ export function checkHold(projects,p,step){
   if(p.steps.indexOf(step)!==p.steps.lastIndexOf(step))return 'Duplicate milestone'
   if(p.paused)return 'Paused'
   if(p.question)return 'Decision needed'
+  // The runner raises a question at the first invalid job and stops this
+  // project. Follow job order, which can differ from the displayed order.
+  for(const [name,label] of projectJobs){
+    if(name!==p.name)continue
+    if(label===step)break
+    const i=p.steps.indexOf(label)
+    if(i<0||i!==p.steps.lastIndexOf(label)||!Object.hasOwn(p.proof,i))continue
+    if(typeof p.proof[i]!=='string'||!p.proof[i].trim())return 'Invalid evidence for '+label
+  }
   return ''
 }
