@@ -74,9 +74,11 @@ class ProjectDesk extends HTMLElement {
       if(busy)return
       busy=true
       notice('Saving…')
+      let attemptedRevision
       try{
         projects[index].history.unshift(new Date().toISOString()+' · '+event)
         const patch={projects,revision:crypto.randomUUID()}
+        attemptedRevision=patch.revision
         const write=revision?table().update(patch).eq('owner_id',owner_id).eq('revision',revision):table().insert({...patch,owner_id})
         const {data,error}=await write.select('revision').single()
         if(error||data?.revision!==patch.revision)throw Error()
@@ -85,13 +87,48 @@ class ProjectDesk extends HTMLElement {
       }catch{
         notice('Save unconfirmed')
         // Keep the attempted edit in the dialog only, without persisting or retrying it.
-        if(!dialog.open){
-          unseenFailure=true
-          launcher.textContent=title+' · Save unconfirmed'
-        }
+        flagClosedDraft()
         add(q('article'),'p','The board may have changed elsewhere. Copy this edit before reopening to reload the cloud version.')
         add(q('article'),'p',projects[index].name+' · '+event)
+        if(attemptedRevision)offerConfirmation(attemptedRevision)
       }finally{busy=false}
+    }
+    function flagClosedDraft(){
+      if(dialog.open)return
+      unseenFailure=true
+      launcher.textContent=title+' · Save unconfirmed'
+    }
+    // The write may have committed before the connection dropped. Check only
+    // its owner and revision. Never retry an edit or replace a newer board.
+    function offerConfirmation(attemptedRevision){
+      const button=add(q('article'),'button','Check save status')
+      const feedback=add(q('article'),'small','Checks the saved revision without sending your edit again.')
+      feedback.setAttribute('role','status')
+      button.onclick=async()=>{
+        if(busy||!dialog.open||!button.isConnected)return
+        busy=true
+        button.disabled=true
+        feedback.textContent='Checking save status…'
+        try{
+          const {data,error}=await table().select('revision').eq('owner_id',owner_id)
+            .eq('revision',attemptedRevision).maybeSingle()
+          if(error)throw error
+          if(data?.revision!==attemptedRevision){
+            feedback.textContent='The current revision does not match this edit. Copy it before reloading.'
+            flagClosedDraft()
+            return
+          }
+          revision=attemptedRevision
+          render()
+          q('header span').textContent='Save confirmed · '+q('header span').textContent
+        }catch{
+          feedback.textContent='Could not check the saved revision. Try again or copy your edit before reloading.'
+          flagClosedDraft()
+        }finally{
+          button.disabled=false
+          busy=false
+        }
+      }
     }
     function add(parent,tag,value){
       const el=document.createElement(tag)

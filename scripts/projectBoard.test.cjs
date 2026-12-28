@@ -394,6 +394,69 @@ data.projects=[bridge]
 await open()
 assert.equal(selected(),bridge.name)
 global.supabase.from=from
+// A write can commit even when its response is lost. Check the exact revision
+// without replaying the edit, and use it for the next guarded save.
+{
+ const verify=()=>a.all().find(x=>x.textContent==='Check save status')
+ const draft=()=>a.all().some(x=>x.textContent.includes('Review before retry'))
+ let checks=0,finishCheck
+ global.supabase.from=()=>{
+   const query=from()
+   const commit=query.single.bind(query)
+   const read=query.maybeSingle.bind(query)
+   query.single=async()=>{commit();throw Error('lost response')}
+   query.select=fields=>{query.fields=fields;return query}
+   query.maybeSingle=()=>{
+     if(query.fields!=='revision')return read()
+     checks++
+     assert.equal(query.owner,'owner')
+     assert.equal(query.rev,writes.at(-1).patch.revision)
+     return new Promise(resolve=>{finishCheck=resolve})
+   }
+   return query
+ }
+ data={revision:'before',projects:[bridge,waiting]}
+ await open()
+ const start=writes.length
+ await answer('Answer and pause','Review before retry')
+ const committed=structuredClone(data)
+ assert.equal(checks,0)
+ assert.ok(verify(),'missing read-only confirmation option')
+ assert.ok(draft())
+ for(const result of [{data:null},{data:{revision:'different'}},{data:{revision:data.revision},error:true}]){
+   const button=verify()
+   const before=checks
+   const pending=button.onclick()
+   await button.onclick()
+   assert.equal(checks,before+1)
+   close()
+   finishCheck(result)
+   await pending
+   assert.match(launcher.textContent,/Save unconfirmed/)
+   await open()
+   assert.ok(draft())
+   assert.ok(verify())
+   assert.equal(writes.length,start+1)
+   assert.deepEqual(data,committed)
+ }
+ const checking=verify().onclick()
+ close()
+ await open()
+ assert.ok(draft())
+ finishCheck({data:{revision:committed.revision}})
+ await checking
+ assert.equal(verify(),undefined)
+ assert.ok(a.all().some(x=>x.textContent==='Resume'))
+ assert.equal(selected(),waiting.name)
+ assert.deepEqual(data,committed)
+ assert.equal(writes.length,start+1)
+ global.supabase.from=from
+ a.all().find(x=>x.textContent==='Resume').onclick()
+ await tick()
+ assert.equal(writes.at(-1).revision,committed.revision)
+ assert.equal(data.projects[1].history.length,2)
+ assert.deepEqual(data.projects[0],bridge)
+}
 // Show the same eligibility the runner uses, without changing the board.
 const ready={...empty,steps:[syntax,'Check signed-in dashboard']}
 for(const [patch,extra,expected] of [
