@@ -62,12 +62,31 @@ test('getPaymentAccountList sends MTOM + UserNameHeader and parses the response'
   assert.equal(calls[0].options.headers.SOAPAction, 'urn:tyler:efm:services/IEfmFirmService/GetPaymentAccountList')
 })
 
-test('authenticateUser parses the PasswordHash and surfaces errors', () => {
+test('authenticateUser parses the PasswordHash and sanitizes errors', () => {
   const ok = parseAuthenticateUserResponse(AUTH_RESPONSE)
   assert.equal(ok.passwordHash, 'PWHASH-GUID-1')
   assert.equal(ok.email, 'ben@example.com')
   const fail = `<AuthenticateResponse><Error><ErrorCode>5</ErrorCode><ErrorText>bad password</ErrorText></Error></AuthenticateResponse>`
-  assert.throws(() => parseAuthenticateUserResponse(fail), /bad password/)
+  let caught = null
+  try { parseAuthenticateUserResponse(fail) } catch (err) { caught = err }
+  assert.ok(caught)
+  assert.equal(caught.message, 'Tyler Stage authentication failed.')
+  assert.equal(caught.category, 'authentication')
+  assert.ok(!String(caught.message).includes('bad password'))
+})
+
+test('parseAuthenticateUserResponse rejects malformed XML', () => {
+  assert.throws(() => parseAuthenticateUserResponse('<AuthenticateResponse>'), /invalid xml/i)
+})
+
+test('parseAuthenticateUserResponse rejects DOCTYPE/ENTITY declarations', () => {
+  const xxe = '<!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><AuthenticateResponse>&xxe;</AuthenticateResponse>'
+  assert.throws(() => parseAuthenticateUserResponse(xxe), /invalid authenticateuser response/i)
+})
+
+test('parseAuthenticateUserResponse rejects oversized responses', () => {
+  const big = '<AuthenticateResponse>' + 'x'.repeat(8 * 1024 * 1024 + 1) + '</AuthenticateResponse>'
+  assert.throws(() => parseAuthenticateUserResponse(big), /invalid authenticateuser response/i)
 })
 
 test('authenticateUser posts a WCF-signed request and returns the hash', async () => {
