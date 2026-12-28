@@ -145,11 +145,14 @@ class ProjectDesk extends HTMLElement {
       file.type='file'
       file.accept='.json'
       file.setAttribute('aria-label',resumeOnly?'Resumed bridge receipt':'Local bridge receipt')
+      let selection=0
       file.onchange=async()=>{
         const selected=file.files[0]
         if(!selected)return
+        // Only the latest selection may record evidence or display an error.
+        const request=++selection
         file.value=''
-        const current=()=>q('dialog').open&&!busy&&revision===openedAtRevision&&projects[index]===p&&file.isConnected&&!p.paused&&!p.question
+        const current=()=>request===selection&&q('dialog').open&&!busy&&revision===openedAtRevision&&projects[index]===p&&file.isConnected&&!p.paused&&!p.question
         try{
           if(selected.size>2048)throw Error()
           const r=JSON.parse(await selected.text())

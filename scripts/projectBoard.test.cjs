@@ -93,7 +93,35 @@ finishRead(JSON.stringify(receipt))
 await pending
 assert.deepEqual(data,saved)
 d.nodes.nav.children[2].onclick()
-await choose({...receipt,resumed:false})
+// A newer selection supersedes the pending read even when the new file
+// is invalid. Neither stale successes nor stale errors should affect the UI.
+{
+ const pick=importer()
+ const deferred=()=>{
+  let finish
+  pick.files=[{text:()=>new Promise(resolve=>{finish=resolve})}]
+  const done=pick.onchange()
+  return async value=>{finish(value);await done}
+ }
+ const before=writes.length
+ const older=deferred()
+ const newer=deferred()
+ await older(JSON.stringify(receipt))
+ assert.equal(writes.length,before,'superseded receipt wrote proof')
+ await newer('{}')
+ assert.deepEqual(data,saved)
+ const failures=()=>a.all().filter(x=>x.textContent.startsWith('Invalid pilot receipt')).length
+ const initialErrors=failures()
+ const staleError=deferred()
+ await choose({...receipt,resumed:false})
+ await staleError('broken')
+ assert.equal(failures(),initialErrors)
+ const staleSuccess=deferred()
+ await choose({})
+ await staleSuccess(JSON.stringify(receipt))
+ assert.equal(writes.length,before)
+ assert.equal(failures(),initialErrors+1)
+}
 await choose({...receipt,resumed:'true'})
 await choose({...receipt,reverse:input})
 assert.deepEqual(data,saved)
