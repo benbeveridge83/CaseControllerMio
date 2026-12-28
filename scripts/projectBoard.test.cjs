@@ -32,7 +32,7 @@ global.supabase={from:()=>({
 })}
 const tick=()=>new Promise(r=>setImmediate(r))
 async function test(){
-const {isReadableProject}=await import('../src/projectRecord.mjs')
+const {isReadableProject,projectJobs,checkHold}=await import('../src/projectRecord.mjs')
 eval(require('fs').readFileSync('src/aiProjects.js','utf8').split('\n').filter(line=>!line.startsWith('import ')).join('\n'))
 const d=new Desk()
 d.querySelector('#open').textContent='AI Projects'
@@ -366,6 +366,29 @@ data.projects=[bridge]
 await open()
 assert.equal(selected(),bridge.name)
 global.supabase.from=from
+// Show the same eligibility the runner uses, without changing the board.
+const ready={...empty,steps:[syntax,'Check signed-in dashboard']}
+for(const [patch,extra,expected] of [
+ [{},[],'Eligible for automatic check'],
+ [{paused:true},[],'Automatic check on hold · Paused'],
+ [{question:'Review?'},[],'Automatic check on hold · Decision needed'],
+ [{steps:[syntax,syntax]},[],'Automatic check on hold · Duplicate milestone'],
+ [{},[{...ready,history:null}],'Automatic check on hold · Duplicate project'],
+ [{proof:{0:'verified'}}], // Verified checks no longer need scheduling hints.
+]){
+ data.projects=[{...ready,...patch},...(extra??[])]
+ const original=structuredClone(data)
+ const count=writes.length
+ await open()
+ const labels=a.all().map(el=>el.textContent)
+ if(expected)assert.ok(labels.includes(expected),expected)
+ else assert.ok(!labels.some(label=>/^(Eligible|Automatic check)/.test(label)))
+ if(!patch.steps)assert.ok(labels.includes('No automatic check'))
+ const eligible=labels.filter(label=>label==='Eligible for automatic check').length
+ assert.equal(run(data.projects,()=> 'passed').changes.length,eligible)
+ assert.equal(writes.length,count)
+ assert.deepEqual(data,original)
+}
 console.log('Dashboard state checks passed')
 }
 test()

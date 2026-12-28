@@ -1,5 +1,5 @@
 import {supabase} from './supabaseClient'
-import {isReadableProject} from './projectRecord.mjs'
+import {isReadableProject,projectJobs,checkHold} from './projectRecord.mjs'
 const initial = () => [
   ['Cline bridge', ['Check local echo and reversal','Verify GitHub follow-up','Test restart recovery']],
   ['Private SMS alerts',['Configure Twilio messaging service','Test delivery','Verify reply routing']],
@@ -264,7 +264,14 @@ class ProjectDesk extends HTMLElement {
           add(a,'small',p.proof[i])
         }else if(i===importAt){
           receiptInput(a,p,echo,restart)
-        }else form(a,'Evidence for '+step,v=>{p.proof[i]=v;save(step+' · '+v)},'Verify')
+        }else{
+          const automatic=projectJobs.some(([name,label])=>name===p.name&&label===step)
+          if(automatic){
+            const hold=checkHold(projects,p,step)
+            add(a,'small',hold?'Automatic check on hold · '+hold:'Eligible for automatic check')
+          }else add(a,'small','No automatic check')
+          form(a,'Evidence for '+step,v=>{p.proof[i]=v;save(step+' · '+v)},'Verify')
+        }
       })
       nameForm(a,'New milestone',v=>{
         if(p.steps.includes(v))return 'This milestone name is already in use. Choose another name.'
