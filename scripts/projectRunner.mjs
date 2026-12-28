@@ -7,12 +7,16 @@ import {isReadableProject,projectJobs,checkHold} from '../src/projectRecord.mjs'
 // Resolve both the allowlisted files and their relative fixtures from this checkout.
 const checkout=fileURLToPath(new URL('../',import.meta.url))
 function testFile(file){
- const args=[file.endsWith('.js')?'--check':'--test',file]
+ const syntax=file.endsWith('.js')
+ const args=syntax?['--check',file]:['--test','--test-reporter=./scripts/projectTestReporter.mjs',file]
  const r=spawnSync(process.execPath,args,{cwd:checkout,timeout:20000,maxBuffer:256000,
    env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,TEMP:process.env.TEMP,TMP:process.env.TMP},
    encoding:'utf8'})
  if(r.error?.code==='ETIMEDOUT')return 'timeout'
- return r.status===0 && (args[0]==='--check'||/pass [1-9]/.test(r.stdout))?'passed':'failed'
+ if(r.error||r.status!==0)return 'failed'
+ if(syntax)return 'passed'
+ // A successful process exit alone allows skipped and TODO tests.
+ return r.stdout==='passed'?'passed':'incomplete'
 }
 
 export function run(board,execute=testFile,now=Date.now()){
@@ -44,7 +48,9 @@ export function run(board,execute=testFile,now=Date.now()){
    if(retried){status=execute(file);remaining--}
    if(status==='passed')p.proof[i]=file+' passed · '+at
    else {
-     const reason=status==='timeout'?(retried?'timed out twice':'timed out'):'failed'
+     let reason='failed'
+     if(status==='timeout')reason=retried?'timed out twice':'timed out'
+     if(status==='incomplete')reason='is incomplete. Check for skipped or TODO tests and a full test summary'
      p.question=step+' '+reason+'. Review '+file+' before retrying.'
    }
    p.run={at,status}

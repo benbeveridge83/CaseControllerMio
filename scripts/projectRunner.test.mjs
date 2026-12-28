@@ -1,4 +1,7 @@
 import {spawnSync} from 'node:child_process'
+import {copyFileSync,mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
@@ -107,5 +110,42 @@ test('projects unavailable in the dashboard cannot run or receive proof',()=>{
  ]){
    const projects=[{...dashboard,...patch}]
    assert.deepEqual(run(projects,assert.fail),{projects,changes:[]})
+ }
+})
+
+test('CLI withholds proof for skipped or TODO tests until reviewed and rerun',t=>{
+ const cwd=mkdtempSync(join(tmpdir(),'project-check-'))
+ t.after(()=>rmSync(cwd,{recursive:true,force:true}))
+ mkdirSync(join(cwd,'scripts'))
+ mkdirSync(join(cwd,'src'))
+ writeFileSync(join(cwd,'src/aiProjects.js'),'const example = true')
+ copyFileSync(new URL('./projectRunner.mjs',import.meta.url),join(cwd,'scripts/projectRunner.mjs'))
+ copyFileSync(new URL('./projectTestReporter.mjs',import.meta.url),join(cwd,'scripts/projectTestReporter.mjs'))
+ copyFileSync(new URL('../src/projectRecord.mjs',import.meta.url),join(cwd,'src/projectRecord.mjs'))
+ const file=join(cwd,'scripts/projectBoard.test.cjs')
+ const first="const test=require('node:test');test('first',()=>{});"
+ function invoke(input,status){
+   const r=spawnSync(process.execPath,['scripts/projectRunner.mjs'],{
+     cwd,input:JSON.stringify(input),encoding:'utf8',timeout:10000
+   })
+   assert.equal(r.status,status,r.stderr||r.stdout)
+   return JSON.parse(r.stdout)
+ }
+ for(const mode of ['skip','todo','describe.skip']){
+   writeFileSync(file,first+"test."+mode+"('second',()=>{})")
+   const board={revision:'unchanged',projects:[sample()[0]]}
+   const held=invoke(board,1)
+   const p=held.projects[0]
+   assert.deepEqual(held.changes,[{name:p.name,step:p.steps[1],status:'incomplete'}])
+   assert.equal(p.run.status,'incomplete')
+   assert.match(p.history[0],/incomplete/)
+   assert.match(p.question,/incomplete.*projectBoard\.test\.cjs/)
+   assert.deepEqual(p.proof,{})
+   writeFileSync(file,first+"test('second',()=>{})")
+   assert.deepEqual(invoke(held,0),{...held,changes:[]})
+   p.question=''
+   const done=invoke(held,0)
+   assert.deepEqual(done.changes.map(c=>c.status),['passed','passed'])
+   assert.deepEqual(invoke(done,0),{...done,changes:[]})
  }
 })
