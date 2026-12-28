@@ -262,4 +262,89 @@ function crashBridge({ dispatch, crash }) {
   assert.strictEqual(claim2.status, 'replay', 'orphaned tmp ignored; completed record intact');
 }
 
+// --- Incomplete record fails closed ---
+{
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mio-persist-'));
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(path.join(dir, 'j1.json'), JSON.stringify({ fingerprint: 'fp', status: 'in_progress', stage: 'claimed' }), 'utf8');
+  const store = makePersistentJobStore({ directory: dir, now: () => 0 });
+  const claim = await store.claim('j1', 'fp');
+  assert.strictEqual(claim.status, 'corrupt', 'incomplete record rejected (missing token/claimedAt)');
+}
+
+// --- Path traversal job id rejected ---
+{
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mio-persist-'));
+  const store = makePersistentJobStore({ directory: dir, now: () => 0 });
+  let threw = false;
+  try { await store.claim('../evil', 'fp'); } catch (e) { threw = true; }
+  assert.strictEqual(threw, true, 'path traversal job id rejected');
+}
+
+// --- Windows reserved filename rejected ---
+{
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mio-persist-'));
+  const store = makePersistentJobStore({ directory: dir, now: () => 0 });
+  let threw = false;
+  try { await store.claim('CON', 'fp'); } catch (e) { threw = true; }
+  assert.strictEqual(threw, true, 'Windows reserved filename rejected');
+}
+
+// --- Crash after reservation but before dispatch: phantom reservation released on takeover ---
+{
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mio-persist-'));
+  const c = clock();
+  const fp = 'fp-1';
+  const store = makePersistentJobStore({ directory: dir, leaseMs: 1000, now: c.now });
+  const claim = await store.claim('j1', fp);
+  await store.reserveCost('j1', claim.token, 0.05); // reservation durably recorded, no dispatch
+  c.advance(2000);
+  const store2 = makePersistentJobStore({ directory: dir, leaseMs: 1000, now: c.now });
+  const claim2 = await store2.claim('j1', fp);
+  assert.strictEqual(claim2.status, 'claimed', 'reserved-but-never-dispatched claim is safe to re-run');
+  const rec = await store2.get('j1');
+  assert.strictEqual(rec.reservedCostUsd ?? 0, 0, 'phantom reservation released on takeover');
+}
+
+// --- Crash after dispatch but before reconciliation: reservation preserved on pause ---
+{
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mio-persist-'));
+  const c = clock();
+  const fp = 'fp-1';
+  const store = makePersistentJobStore({ directory: dir, leaseMs: 1000, now: c.now });
+  const claim = await store.claim('j1', fp);
+  await store.reserveCost('j1', claim.token, 0.05);
+  await store.markDispatched('j1', claim.token);
+  c.advance(2000);
+  const store2 = makePersistentJobStore({ directory: dir, leaseMs: 1000, now: c.now });
+  const claim2 = await store2.claim('j1', fp);
+  assert.strictEqual(claim2.status, 'paused', 'dispatched-but-unreconciled reservation pauses');
+  const rec = await store2.get('j1');
+  assert.ok(Math.abs((rec.reservedCostUsd ?? 0) - 0.05) < 1e-12, 'outstanding reservation preserved on pause');
+}
+
+// --- Reconciling an attempt clears the outstanding reservation (no double count) ---
+{
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mio-persist-'));
+  const store = makePersistentJobStore({ directory: dir, now: () => 0 });
+  const claim = await store.claim('j1', 'fp-1');
+  await store.reserveCost('j1', claim.token, 0.05);
+  await store.recordUsage('j1', claim.token, { attempts: 1, cumulativeCostUsd: 0.01, retriesDone: 0 });
+  const rec = await store.get('j1');
+  assert.strictEqual(rec.reservedCostUsd ?? 0, 0, 'recordUsage clears the outstanding reservation');
+  assert.strictEqual(rec.cumulativeCostUsd, 0.01, 'receipt cost recorded once, not twice');
+}
+
+// --- checkpoint (successful attempt) also clears the outstanding reservation ---
+{
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mio-persist-'));
+  const store = makePersistentJobStore({ directory: dir, now: () => 0 });
+  const claim = await store.claim('j1', 'fp-1');
+  await store.reserveCost('j1', claim.token, 0.05);
+  await store.checkpoint('j1', claim.token, okResult(), { attempts: 1, cumulativeCostUsd: 0.01, retriesDone: 0 });
+  const rec = await store.get('j1');
+  assert.strictEqual(rec.reservedCostUsd ?? 0, 0, 'checkpoint clears the reservation');
+  assert.strictEqual(rec.cumulativeCostUsd, 0.01, 'receipt cost recorded once');
+}
+
 console.log('All persistence tests passed.');

@@ -46,7 +46,11 @@ export interface FileLock {
 export function makeFileLock(opts: FileLockOptions): FileLock {
   const lockTtlMs = opts.lockTtlMs ?? 5000;
   const now = opts.now ?? Date.now;
-  const lockFileFor = (key: string) => path.join(opts.directory, key + '.lock');
+  const lockFileFor = (key: string) => {
+    if (!/^[a-zA-Z0-9._-]{1,256}$/.test(key)) throw new Error('invalid lock key: ' + key);
+    if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(key)) throw new Error('invalid lock key (Windows reserved): ' + key);
+    return path.join(opts.directory, key + '.lock');
+  };
 
   async function readLock(lockFile: string): Promise<{ token: string; at: number } | null> {
     try {

@@ -25,14 +25,29 @@ export function makePersistentJobStore(opts: PersistentStoreOptions): JobStore {
   let seq = 0;
   const newToken = () => 't' + (++seq) + '-' + Math.random().toString(36).slice(2, 10);
 
-  const fileFor = (jobId: string) => path.join(opts.directory, jobId + '.json');
+  const fileFor = (jobId: string) => {
+    if (!/^[a-zA-Z0-9._-]{1,256}$/.test(jobId)) throw new Error('invalid job id: ' + jobId);
+    if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(jobId)) throw new Error('invalid job id (Windows reserved): ' + jobId);
+    return path.join(opts.directory, jobId + '.json');
+  };
 
   function isValidRecord(r: unknown): r is JobRecord {
     if (!r || typeof r !== 'object') return false;
-    const rec = r as JobRecord;
+    const rec = r as any;
     if (typeof rec.fingerprint !== 'string') return false;
-    if (!['in_progress', 'completed', 'failed', 'paused'].includes(rec.status)) return false;
-    if (rec.stage !== undefined && !['claimed', 'dispatched', 'model_done', 'persisted'].includes(rec.stage)) return false;
+    if (rec.reservedCostUsd !== undefined && (typeof rec.reservedCostUsd !== 'number' || !Number.isFinite(rec.reservedCostUsd) || rec.reservedCostUsd < 0)) return false;
+    if (rec.status === 'in_progress') {
+      if (!['claimed', 'dispatched', 'model_done', 'persisted'].includes(rec.stage)) return false;
+      if (typeof rec.token !== 'string' || rec.token.length === 0) return false;
+      if (typeof rec.claimedAt !== 'number') return false;
+      if ((rec.stage === 'model_done' || rec.stage === 'persisted') && !rec.result) return false;
+      return true;
+    }
+    if (!['completed', 'failed', 'paused'].includes(rec.status)) return false;
+    if (rec.stage !== undefined) return false;
+    if (rec.token !== undefined) return false;
+    if (rec.claimedAt !== undefined) return false;
+    if (rec.status === 'completed' && !rec.result) return false;
     return true;
   }
 
@@ -91,29 +106,30 @@ export function makePersistentJobStore(opts: PersistentStoreOptions): JobStore {
               rec.token = token;
               rec.claimedAt = now();
               await write(jobId, rec);
-              return { status: 'resume', stage: rec.stage, result: rec.result as BridgeJobResult, token };
+              return { status: 'resume', stage: rec.stage, result: rec.result as BridgeJobResult, token, attempts: rec.attempts, cumulativeCostUsd: rec.cumulativeCostUsd };
             }
             return { status: 'busy' };
           }
           if (expired) {
             if (rec.stage === 'dispatched') {
               // A model was dispatched but never answered -> ambiguous, pause (no re-run).
-              await write(jobId, { fingerprint: rec.fingerprint, status: 'paused' });
+              // Preserve durable accounting and any outstanding reservation.
+              await write(jobId, { fingerprint: rec.fingerprint, status: 'paused', attempts: rec.attempts, cumulativeCostUsd: rec.cumulativeCostUsd, retriesDone: rec.retriesDone, reservedCostUsd: rec.reservedCostUsd });
               return { status: 'paused' };
             }
-            // 'claimed' (no billable work) -> safe takeover and re-run.
+            // 'claimed' (no billable work, even if a phantom reservation exists) -> safe takeover and re-run.
             const token = newToken();
             await write(jobId, { fingerprint, status: 'in_progress', stage: 'claimed', token, claimedAt: now() });
             return { status: 'claimed', token };
           }
           return { status: 'busy' };
         }
-        if (rec.status === 'completed' && rec.result) return { status: 'replay', result: rec.result };
-        if (rec.status === 'paused') return { status: 'paused', result: rec.result };
+        if (rec.status === 'completed' && rec.result) return { status: 'replay', result: rec.result, attempts: rec.attempts, cumulativeCostUsd: rec.cumulativeCostUsd };
+        if (rec.status === 'paused') return { status: 'paused', result: rec.result, attempts: rec.attempts, cumulativeCostUsd: rec.cumulativeCostUsd, reservedCostUsd: rec.reservedCostUsd };
         if (rec.status === 'failed') {
           const token = newToken();
-          await write(jobId, { fingerprint, status: 'in_progress', stage: 'claimed', token, claimedAt: now() });
-          return { status: 'claimed', token };
+          await write(jobId, { fingerprint, status: 'in_progress', stage: 'claimed', token, claimedAt: now(), attempts: rec.attempts, cumulativeCostUsd: rec.cumulativeCostUsd, retriesDone: rec.retriesDone });
+          return { status: 'claimed', token, attempts: rec.attempts ?? 0, cumulativeCostUsd: rec.cumulativeCostUsd ?? 0, retriesDone: rec.retriesDone ?? 0, result: rec.result };
         }
         return { status: 'conflict' };
       });
@@ -125,16 +141,21 @@ export function makePersistentJobStore(opts: PersistentStoreOptions): JobStore {
       return lock.withLock(jobId, async () => {
         const rec = await read(jobId);
         if (owned(rec, token)) {
-          if (rec!.stage === 'claimed') { rec!.stage = 'dispatched'; await write(jobId, rec!); }
-          return true; // already dispatched or transitioned; multi-call jobs dispatch more than once
+          if (rec!.stage !== 'dispatched') { rec!.stage = 'dispatched'; rec!.result = undefined; await write(jobId, rec!); } // new attempt clears the prior checkpoint
+          return true;
         }
         return false;
       });
     },
-    async checkpoint(jobId, token, result) {
+    async checkpoint(jobId, token, result, usage) {
       return lock.withLock(jobId, async () => {
         const rec = await read(jobId);
-        if (owned(rec, token)) { rec!.stage = 'model_done'; rec!.result = result; await write(jobId, rec!); return true; }
+        if (owned(rec, token)) {
+          rec!.stage = 'model_done'; rec!.result = result;
+          if (usage) { rec!.attempts = usage.attempts; rec!.cumulativeCostUsd = usage.cumulativeCostUsd; rec!.retriesDone = usage.retriesDone; }
+          rec!.reservedCostUsd = 0; // attempt reconciled to its receipt
+          await write(jobId, rec!); return true;
+        }
         return false;
       });
     },
@@ -145,24 +166,52 @@ export function makePersistentJobStore(opts: PersistentStoreOptions): JobStore {
         return false;
       });
     },
+    async recordUsage(jobId, token, usage) {
+      return lock.withLock(jobId, async () => {
+        const rec = await read(jobId);
+        if (owned(rec, token)) { rec!.attempts = usage.attempts; rec!.cumulativeCostUsd = usage.cumulativeCostUsd; rec!.retriesDone = usage.retriesDone; rec!.reservedCostUsd = 0; await write(jobId, rec!); return true; }
+        return false;
+      });
+    },
+    async reserveCost(jobId, token, amountUsd) {
+      return lock.withLock(jobId, async () => {
+        const rec = await read(jobId);
+        if (owned(rec, token) && Number.isFinite(amountUsd) && amountUsd >= 0) { rec!.reservedCostUsd = (rec!.reservedCostUsd ?? 0) + amountUsd; await write(jobId, rec!); return true; }
+        return false;
+      });
+    },
+    async releaseReservation(jobId, token, amountUsd) {
+      return lock.withLock(jobId, async () => {
+        const rec = await read(jobId);
+        if (owned(rec, token) && Number.isFinite(amountUsd) && amountUsd >= 0) { rec!.reservedCostUsd = Math.max(0, (rec!.reservedCostUsd ?? 0) - amountUsd); await write(jobId, rec!); return true; }
+        return false;
+      });
+    },
+    async clearReservation(jobId, token) {
+      return lock.withLock(jobId, async () => {
+        const rec = await read(jobId);
+        if (owned(rec, token)) { rec!.reservedCostUsd = 0; await write(jobId, rec!); return true; }
+        return false;
+      });
+    },
     async pause(jobId, token, result) {
       return lock.withLock(jobId, async () => {
         const rec = await read(jobId);
-        if (rec && rec.token === token) { await write(jobId, { fingerprint: rec.fingerprint, status: 'paused', result }); return true; }
+        if (rec && rec.token === token) { await write(jobId, { fingerprint: rec.fingerprint, status: 'paused', result, attempts: rec.attempts, cumulativeCostUsd: rec.cumulativeCostUsd, retriesDone: rec.retriesDone, reservedCostUsd: rec.reservedCostUsd }); return true; }
         return false;
       });
     },
     async fail(jobId, token, result) {
       return lock.withLock(jobId, async () => {
         const rec = await read(jobId);
-        if (rec && rec.token === token) { await write(jobId, { fingerprint: rec.fingerprint, status: 'failed', result }); return true; }
+        if (rec && rec.token === token) { await write(jobId, { fingerprint: rec.fingerprint, status: 'failed', result, attempts: rec.attempts, cumulativeCostUsd: rec.cumulativeCostUsd, retriesDone: rec.retriesDone, reservedCostUsd: rec.reservedCostUsd }); return true; }
         return false;
       });
     },
     async complete(jobId, token, result) {
       return lock.withLock(jobId, async () => {
         const rec = await read(jobId);
-        if (rec && rec.token === token) { await write(jobId, { fingerprint: rec.fingerprint, status: 'completed', result }); return true; }
+        if (rec && rec.token === token) { await write(jobId, { fingerprint: rec.fingerprint, status: 'completed', result, attempts: rec.attempts, cumulativeCostUsd: rec.cumulativeCostUsd, retriesDone: rec.retriesDone, reservedCostUsd: rec.reservedCostUsd }); return true; }
         return false;
       });
     },
