@@ -403,6 +403,38 @@ assert.ok(a.all().some(x=>x.textContent.includes('Check again')))
 // An unused proof key must never certify a newly appended check.
 const syntax='Check dashboard syntax'
 const empty={...dashboard,steps:[],proof:{}}
+// A long audit trail must not bury the first unfinished milestone. Jump by
+// position, even if a saved board has repeated labels, without starting work.
+{
+ const log='First result\n<b>second result</b>\n'+'x'.repeat(500)
+ const project={...empty,steps:['Review','Review','Review'],proof:{0:log,2:'Checked'}}
+ const start=writes.length
+ const shortcut=()=>a.all().find(el=>el.className==='jump')
+ for(const [patch,target] of [
+   [{},'Review'],[{proof:{0:log,1:false}},'Invalid evidence · Review'],
+   [{paused:true}],[{question:'Wait?'}],[{proof:{0:log,1:'ok',2:'ok'}}],[{steps:[]}]
+ ]){
+   data.projects=[{...project,...patch}]
+   const before=structuredClone(data)
+   await open()
+   if(target){
+     const panel=a.all().find(el=>el.className==='proof')
+     assert.ok(panel)
+     assert.ok(!panel.open)
+     assert.equal(panel.children[1].textContent,log)
+     assert.equal(a.all().filter(el=>el.className==='proof').length,1)
+     assert.match(shortcut().textContent,/milestone 2 · Review/)
+     const row=a.all().find(el=>el.textContent===target)
+     let focused=false,scrolled=false
+     row.focus=()=>{focused=true}
+     row.scrollIntoView=()=>{scrolled=true}
+     shortcut().onclick()
+     assert.ok(focused&&scrolled)
+   }else assert.equal(shortcut(),undefined)
+   assert.equal(writes.length,start)
+   assert.deepEqual(data,before)
+ }
+}
 async function submitName(label,value){
  const f=[...a.all(),...d.nodes.nav.all()].find(x=>x.children[0]?.placeholder===label)
  assert.ok(f,label)

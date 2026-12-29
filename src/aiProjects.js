@@ -21,6 +21,9 @@ class ProjectDesk extends HTMLElement {
     input{min-width:0;flex:1}form,section{margin:12px 0}progress{accent-color:#147b71;width:100%}h2{margin:0}h3{margin-bottom:4px}section{justify-content:space-between}aside{background:#fff5dc;padding:12px;border-radius:8px}
     aside form,.naming{flex-wrap:wrap}aside form input,.naming [role=alert]{flex-basis:100%}aside form button+button{background:white;color:#125853;border-color:#125853}
     details{margin-top:16px}summary{cursor:pointer;font-weight:600}details p{white-space:pre-wrap}
+    .proof{margin:0 0 12px;color:#466578}.proof summary,.jump{color:#125853}
+    .jump{display:block;max-width:100%;margin-top:8px;text-align:left;overflow-wrap:anywhere}
+    [tabindex="-1"]:focus{outline:2px solid #147b71;outline-offset:4px}
     @media(max-width:640px){main{display:block}nav{max-height:160px}dialog{height:90vh}form{flex-wrap:wrap}}
     </style><button id="open">AI Projects</button><dialog aria-label="AI Projects"><header><strong>AI Projects</strong><span></span><button>Close</button></header><main><nav></nav><article></article></main></dialog>`
     const q=s=>root.querySelector(s)
@@ -212,6 +215,13 @@ class ProjectDesk extends HTMLElement {
     function completed(p){
       return p.steps.filter((_,i)=>hasEvidence(p,i)).length
     }
+    function showProof(a,proof,i){
+      if(proof.length<=240&&!/[\r\n]/.test(proof))return add(a,'small',proof)
+      const panel=add(a,'details','')
+      panel.className='proof'
+      add(panel,'summary','Evidence for milestone '+(i+1))
+      add(panel,'p',proof)
+    }
     function status(p){
       const done=completed(p)
       return (p.paused?'Paused · ':p.question?'Question · ':p.priority?'Priority · ':'')+(p.steps.length?Math.floor(100*done/p.steps.length)+'% · '+done+'/'+p.steps.length:'Needs review')
@@ -327,6 +337,14 @@ class ProjectDesk extends HTMLElement {
         save(p.priority?'Prioritized':'Returned to normal priority')
       }
       if(p.next)add(a,'aside','Next · '+p.next)
+      // Follow display order, not runner priority. Navigation never performs
+      // an action, including on a row with invalid evidence or a file picker.
+      const firstOpen=p.paused||p.question?-1:p.steps.findIndex((_,i)=>!hasEvidence(p,i))
+      let jump
+      if(firstOpen>=0){
+        jump=add(a,'button','Go to milestone '+(firstOpen+1)+' · '+p.steps[firstOpen])
+        jump.className='jump'
+      }
       if(p.question){
         const question=p.question
         const box=add(a,'aside',question)
@@ -358,15 +376,22 @@ class ProjectDesk extends HTMLElement {
         &&!p.paused&&!p.question&&echo>=0&&restart>=0
         &&!invalidEvidence(p,echo)&&!invalidEvidence(p,restart) ? (p.proof[echo]?restart:echo) : -1
       p.steps.forEach((step,i)=>{
-        if(invalidEvidence(p,i)){
-          const warning=add(a,'aside','Invalid evidence · '+step)
-          add(warning,'button','Clear invalid evidence').onclick=()=>{
+        const invalid=invalidEvidence(p,i)
+        const row=invalid?add(a,'aside','Invalid evidence · '+step):add(a,'section',(p.proof[i]?'✓ ':'')+step)
+        if(i===firstOpen){
+          row.tabIndex=-1
+          jump.onclick=()=>{
+            row.focus({preventScroll:true})
+            row.scrollIntoView({block:'center'})
+          }
+        }
+        if(invalid){
+          add(row,'button','Clear invalid evidence').onclick=()=>{
             delete p.proof[i]
             save('Cleared invalid evidence · '+step)
           }
           return
         }
-        const row=add(a,'section',(p.proof[i]?'✓ ':'')+step)
         // An imported receipt can replace a manual field while it has a draft.
         const pending=evidenceDrafts.get(p)?.get(i)
         if(pending&&(p.proof[i]||i===importAt)){
@@ -376,7 +401,7 @@ class ProjectDesk extends HTMLElement {
         }
         if(p.proof[i]){
           add(row,'button','Reopen').onclick=()=>{delete p.proof[i];save('Reopened · '+step)}
-          add(a,'small',p.proof[i])
+          showProof(a,p.proof[i],i)
         }else if(i===importAt){
           receiptInput(a,p,echo,restart)
         }else{
