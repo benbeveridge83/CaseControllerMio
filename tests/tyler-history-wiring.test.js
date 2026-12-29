@@ -57,7 +57,7 @@ test('the default path reuses one rate limiter across repeated requests', async 
     TYLER_PRODUCTION_ADMIN_ORIGINS: 'https://case-controller-mio.vercel.app',
   }
   const http = async () => ({ ok: true, json: async () => ({ id: 'u-1', email: 'admin@firm.example' }) })
-  const handler = createDefaultTylerHistoryHandler(e, { limiter, clients: { userClient, retrieval }, http })
+  const handler = createDefaultTylerHistoryHandler(e, { limiter, clientFactory: () => ({ userClient, retrieval }), http })
   const makeReq = () => ({ method: 'POST', headers: { authorization: 'Bearer tok', origin: 'https://case-controller-mio.vercel.app' }, body: {} })
   const makeRes = () => { const r = { _status: 0, _body: null }; r.status = (c) => { r._status = c; return r }; r.json = (b) => { r._body = b; return r }; return r }
 
@@ -68,4 +68,39 @@ test('the default path reuses one rate limiter across repeated requests', async 
   assert.equal(r1._status, 200)
   assert.equal(r2._status, 200)
   assert.equal(r3._status, 429) // limiter state persisted -> third request rate-limited
+})
+
+test('disabled or unauthorized requests never initialize production clients', async () => {
+  let factoryCalls = 0
+  const clientFactory = () => { factoryCalls++; return { userClient: { authenticateUser: async () => ({ passwordHash: 'H' }) }, retrieval: { getFilingList: async () => [] } } }
+  const baseEnv = {
+    TYLER_PRODUCTION_HISTORY_ENABLED: 'true',
+    SUPABASE_URL: 'https://example.supabase.co',
+    SUPABASE_ANON_KEY: 'anon-key',
+    TYLER_PRODUCTION_ADMIN_EMAILS: 'admin@firm.example',
+    TYLER_PRODUCTION_ADMIN_ORIGINS: 'https://case-controller-mio.vercel.app',
+    TYLER_PRODUCTION_USER_EMAIL: 'service@firm.example',
+    TYLER_PRODUCTION_PASSWORD: 'pw',
+  }
+  const verifyOk = async () => ({ ok: true, json: async () => ({ id: 'u-1', email: 'admin@firm.example' }) })
+  const allowOk = { allow: () => ({ allowed: true, retryAfterMs: 0 }) }
+  const makeReq = (over = {}) => ({ method: 'POST', headers: { authorization: over.token === '' ? '' : 'Bearer tok', origin: over.origin === undefined ? 'https://case-controller-mio.vercel.app' : over.origin }, body: {} })
+  const makeRes = () => { const r = { _status: 0, _body: null }; r.status = (c) => { r._status = c; return r }; r.json = (b) => { r._body = b; return r }; return r }
+
+  const cases = [
+    { label: 'disabled', env: { ...baseEnv, TYLER_PRODUCTION_HISTORY_ENABLED: 'false' }, status: 503 },
+    { label: 'unauthenticated', req: { token: '' }, status: 401 },
+    { label: 'non-admin', http: async () => ({ ok: true, json: async () => ({ id: 'u-2', email: 'outsider@example.com' }) }), status: 403 },
+    { label: 'invalid-origin', req: { origin: 'https://evil.example.com' }, status: 403 },
+    { label: 'rate-limited', rateLimiter: { allow: () => ({ allowed: false, retryAfterMs: 60000 }) }, status: 429 },
+  ]
+
+  for (const c of cases) {
+    factoryCalls = 0
+    const handler = createDefaultTylerHistoryHandler(c.env || baseEnv, { limiter: c.rateLimiter || allowOk, clientFactory, http: c.http || verifyOk })
+    const r = makeRes()
+    await handler(makeReq(c.req || {}), r)
+    assert.equal(r._status, c.status, `${c.label} status`)
+    assert.equal(factoryCalls, 0, `${c.label} must not initialize production clients`)
+  }
 })

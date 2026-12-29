@@ -126,3 +126,45 @@ test('caps the number of filings returned (response-size limit)', async () => {
   assert.equal(res._status, 200)
   assert.equal(res._body.filings.length, 100)
 })
+
+test('returns incomplete:true when results exceed the page cap', async () => {
+  const many = Array.from({ length: 150 }, (_, i) => ({ filingId: `f${i}` }))
+  const res = await run({ retrieve: async () => ({ source: 'tyler', filings: many }) })
+  assert.equal(res._status, 200)
+  assert.equal(res._body.filings.length, 100)
+  assert.equal(res._body.incomplete, true)
+  assert.equal(res._body.completeness, 'partial')
+})
+
+test('completeness is "unknown" at or below the cap (never a false "complete")', async () => {
+  const exactly = Array.from({ length: 100 }, (_, i) => ({ filingId: `f${i}` }))
+  const res100 = await run({ retrieve: async () => ({ source: 'tyler', filings: exactly }) })
+  assert.equal(res100._status, 200)
+  assert.equal(res100._body.filings.length, 100)
+  assert.equal(res100._body.incomplete, null)
+  assert.equal(res100._body.completeness, 'unknown')
+
+  const fewer = Array.from({ length: 3 }, (_, i) => ({ filingId: `f${i}` }))
+  const resFew = await run({ retrieve: async () => ({ source: 'tyler', filings: fewer }) })
+  assert.equal(resFew._status, 200)
+  assert.equal(resFew._body.filings.length, 3)
+  assert.equal(resFew._body.incomplete, null)
+  assert.equal(resFew._body.completeness, 'unknown')
+})
+
+test('rejects an impossible calendar date (400)', async () => {
+  const res = await run({ req: { body: { startDate: '2026-02-30' } } })
+  assert.equal(res._status, 400)
+})
+
+test('projects filing rows onto the metadata allowlist (no internal/extra fields)', async () => {
+  const res = await run({ retrieve: async () => ({ source: 'tyler', filings: [{ filingId: 'f1', caseNumber: 'CV-1', status: 'accepted', caseTrackingId: 'internal', sendingMdeLocationId: 'https://internal', feeLines: [{ reason: 'x', amount: '1.00' }], documents: [{ fileName: 'd.pdf', uri: 'https://x/d.pdf' }], serviceRecipients: [{ name: 'x' }], passwordHash: 'LEAK' }] }) })
+  assert.equal(res._status, 200)
+  const row = res._body.filings[0]
+  assert.equal(row.filingId, 'f1')
+  assert.equal(row.caseNumber, 'CV-1')
+  assert.equal(row.status, 'accepted')
+  for (const key of ['caseTrackingId', 'sendingMdeLocationId', 'feeLines', 'documents', 'serviceRecipients', 'passwordHash']) {
+    assert.equal(key in row, false, `${key} must not be returned`)
+  }
+})
