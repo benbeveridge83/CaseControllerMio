@@ -6,6 +6,15 @@ import {isReadableProject,projectJobs,checkHold} from '../src/projectRecord.mjs'
 
 // Resolve both the allowlisted files and their relative fixtures from this checkout.
 const checkout=fileURLToPath(new URL('../',import.meta.url))
+// Only these fixed explanations may reach the board. Never copy child output.
+const incompleteReasons=new Map([
+ ['skipped','Skipped tests or suites'],
+ ['todo','TODO tests or suites'],
+ ['skipped-todo','Skipped and TODO tests or suites'],
+ ['no-file-summary','No file summary. Check for an empty file or an early exit'],
+ ['empty','No tests reported in the file'],
+ ['incomplete','Could not verify a complete test run']
+])
 function testFile(file){
  const syntax=file.endsWith('.js')
  const args=syntax?['--check',file]:['--test','--test-reporter=./scripts/projectTestReporter.mjs',file]
@@ -16,7 +25,7 @@ function testFile(file){
  if(r.error||r.status!==0)return 'failed'
  if(syntax)return 'passed'
  // A successful process exit alone allows skipped and TODO tests.
- return r.stdout==='passed'?'passed':'incomplete'
+ return r.stdout==='passed'||incompleteReasons.has(r.stdout)?r.stdout:'incomplete'
 }
 
 export function run(board,execute=testFile,now=Date.now()){
@@ -46,15 +55,17 @@ export function run(board,execute=testFile,now=Date.now()){
    remaining--
    const retried=status==='timeout'&&remaining>0
    if(retried){status=execute(file);remaining--}
+   const detail=incompleteReasons.get(status)
+   if(detail)status='incomplete'
    if(status==='passed')p.proof[i]=file+' passed · '+at
    else {
      let reason='failed'
      if(status==='timeout')reason=retried?'timed out twice':'timed out'
-     if(status==='incomplete')reason='is incomplete. Check that tests ran to completion without skips or TODOs'
+     if(detail)reason='is incomplete. '+detail
      p.question=step+' '+reason+'. Review '+file+' before retrying.'
    }
    p.run={at,status}
-   p.history.unshift(at+' · '+step+' · '+(retried?'timeout · retry ':'')+status)
+   p.history.unshift(at+' · '+step+' · '+(retried?'timeout · retry ':'')+status+(detail?' · '+detail:''))
    changes.push({name:p.name,step,status})
  }
  return {projects,changes}

@@ -132,7 +132,12 @@ test('CLI withholds proof for empty, skipped or TODO tests until reviewed and re
    return JSON.parse(r.stdout)
  }
  const partial=['skip','todo','describe.skip'].map(mode=>first+"test."+mode+"('second',()=>{})")
- for(const source of ['', "console.log('passed')", "process.exit(0)", ...partial]){
+ for(const [source,reason] of [
+   ['', 'No file summary'], ["console.log('passed')", 'No file summary'],
+   ["process.exit(0)", 'No file summary'],
+   [partial[0], 'Skipped'], [partial[1], 'TODO'], [partial[2], 'Skipped'],
+   [first+"test.skip('PRIVATE_NAME',()=>{});test.todo('other')", 'Skipped and TODO']
+ ]){
    writeFileSync(file,source)
    const board={revision:'unchanged',projects:[sample()[0]]}
    const held=invoke(board,1)
@@ -141,6 +146,10 @@ test('CLI withholds proof for empty, skipped or TODO tests until reviewed and re
    assert.equal(p.run.status,'incomplete')
    assert.match(p.history[0],/incomplete/)
    assert.match(p.question,/incomplete.*projectBoard\.test\.cjs/)
+   for(const message of [p.history[0],p.question]){
+     assert.ok(message.includes(reason),message)
+     assert.doesNotMatch(message,/PRIVATE_NAME/)
+   }
    assert.deepEqual(p.proof,{})
    writeFileSync(file,first+"test('second',()=>{})")
    assert.deepEqual(invoke(held,0),{...held,changes:[]})
