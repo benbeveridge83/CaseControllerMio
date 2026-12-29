@@ -20,6 +20,7 @@ class ProjectDesk extends HTMLElement {
     [aria-current=true]{border-color:#147b71;background:#daf4ed}small{display:block;font-weight:400;color:#466578}
     input{min-width:0;flex:1}form,section{margin:12px 0}progress{accent-color:#147b71;width:100%}h2{margin:0}h3{margin-bottom:4px}section{justify-content:space-between}aside{background:#fff5dc;padding:12px;border-radius:8px}
     aside form,.naming{flex-wrap:wrap}aside form input,.naming [role=alert]{flex-basis:100%}aside form button+button{background:white;color:#125853;border-color:#125853}
+    details{margin-top:16px}summary{cursor:pointer;font-weight:600}details p{white-space:pre-wrap}
     @media(max-width:640px){main{display:block}nav{max-height:160px}dialog{height:90vh}form{flex-wrap:wrap}}
     </style><button id="open">AI Projects</button><dialog aria-label="AI Projects"><header><strong>AI Projects</strong><span></span><button>Close</button></header><main><nav></nav><article></article></main></dialog>`
     const q=s=>root.querySelector(s)
@@ -94,7 +95,25 @@ class ProjectDesk extends HTMLElement {
         add(q('article'),'p','The board may have changed elsewhere. Copy this edit before reopening to reload the cloud version.')
         add(q('article'),'p',projects[index].name+' · '+event)
         if(attemptedRevision)offerConfirmation(attemptedRevision)
+        showUnsentDecisions()
       }finally{busy=false}
+    }
+    // Navigation is unavailable during recovery. Keep other drafts readable
+    // here without adding them to the attempted edit or a newer revision.
+    function showUnsentDecisions(){
+      let panel
+      projects.forEach((p,i)=>{
+        const draft=decisions.get(p)
+        if(!draft)return
+        if(!panel){
+          panel=add(q('article'),'details','')
+          add(panel,'summary','Copy unsent decisions before reloading')
+          add(panel,'small','These drafts are only in this window. Reloading clears them.')
+        }
+        add(panel,'h3','Project '+(i+1)+' · '+p.name)
+        add(panel,'small',p.question)
+        add(panel,'p',draft)
+      })
     }
     function flagClosedDraft(){
       if(dialog.open)return

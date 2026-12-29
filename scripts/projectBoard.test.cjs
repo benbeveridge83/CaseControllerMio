@@ -323,6 +323,44 @@ async function answer(caption,value){
  assert.equal(value(),'')
  assert.equal(writes.length,start+1)
 }
+// When a different edit conflicts, there is no project navigation until
+// reload. Unsent decisions must still be available to copy before then.
+{
+ data={revision:'loaded',projects:Array.from({length:3},()=>structuredClone(waiting))}
+ await open()
+ const start=writes.length
+ function draft(i,value){
+   d.nodes.nav.children[i+1].onclick()
+   const field=decisionForm().children[0]
+   field.value=value
+   field.oninput()
+ }
+ draft(0,'<b>Copy exactly</b>')
+ draft(1,'Not submitted')
+ draft(2,'Submitted once')
+ data.revision='newer'
+ const remote=structuredClone(data)
+ await answer('Answer and pause','Submitted once')
+ const checkDrafts=()=>{
+   const labels=a.all().map(x=>x.textContent)
+   for(const value of ['<b>Copy exactly</b>','Not submitted','Submitted once']){
+     assert.equal(labels.filter(s=>s.includes(value)).length,1,value)
+   }
+   assert.ok(labels.includes('Project 1 · '+waiting.name))
+   assert.ok(labels.includes('Project 2 · '+waiting.name))
+   assert.ok(!labels.includes('Project 3 · '+waiting.name))
+   assert.equal(writes.length,start+1)
+   assert.doesNotMatch(JSON.stringify(writes.at(-1)),/Copy exactly|Not submitted/)
+   assert.deepEqual(data,remote)
+ }
+ checkDrafts()
+ await a.all().find(x=>x.textContent==='Check save status').onclick()
+ checkDrafts()
+ d.nodes['header button'].onclick()
+ await open()
+ assert.equal(decisionForm().children[0].value,'')
+ assert.ok(!a.all().some(x=>/Copy exactly|Not submitted|Submitted once/.test(x.textContent)))
+}
 data.projects=[bridge,waiting]
 await open()
 const unanswered=structuredClone(data)
