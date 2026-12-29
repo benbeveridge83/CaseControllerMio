@@ -182,6 +182,8 @@ class ProjectDesk extends HTMLElement {
       file.type='file'
       file.accept='.json'
       file.setAttribute('aria-label',resumeOnly?'Resumed bridge receipt':'Local bridge receipt')
+      const feedback=add(a,'small','')
+      feedback.setAttribute('role','status')
       let selection=0
       file.onchange=async()=>{
         const selected=file.files[0]
@@ -190,28 +192,42 @@ class ProjectDesk extends HTMLElement {
         const request=++selection
         file.value=''
         const current=()=>request===selection&&q('dialog').open&&!busy&&revision===openedAtRevision&&projects[index]===p&&file.isConnected&&!p.paused&&!p.question
-        try{
-          if(selected.size>2048)throw Error()
-          const r=JSON.parse(await selected.text())
-          if(!current())return
-          if(r.type!=='cline-local-v1'||typeof r.input!=='string'||!/^[A-F0-9]{20}$/.test(r.input)||r.echo!==r.input||r.reverse!==[...r.input].reverse().join('')||new Date(r.at).toISOString()!==r.at)throw Error()
-          if(resumeOnly&&r.resumed!==true){
-            add(a,'aside','Restart recovery requires a resumed receipt. Progress unchanged.')
-            return
-          }
-          const verified=[]
-          if(!p.proof[echo]){
-            p.proof[echo]='Local receipt · '+r.at
-            verified.push(p.steps[echo])
-          }
-          if(r.resumed===true&&!p.proof[restart]){
-            p.proof[restart]='Resumed from echo checkpoint · '+r.at
-            verified.push(p.steps[restart])
-          }
-          if(verified.length)await save(verified.join(' + ')+' · Receipt dated '+r.at)
-        }catch{
-          if(current())add(a,'aside','Invalid pilot receipt. Progress unchanged.')
+        const reject=reason=>{
+          if(current())feedback.textContent='Invalid pilot receipt. '+reason+' Progress unchanged.'
         }
+        if(!current())return
+        feedback.textContent='Checking receipt…'
+        if(selected.size>2048)return reject('Choose a JSON file of 2 KB or less.')
+        let r
+        try{
+          r=JSON.parse(await selected.text())
+        }catch{
+          return reject('Could not read JSON.')
+        }
+        if(!current())return
+        if(r?.type!=='cline-local-v1'||typeof r.input!=='string'||!/^[A-F0-9]{20}$/.test(r.input))
+          return reject('Check the receipt type and input format.')
+        if(r.echo!==r.input||r.reverse!==[...r.input].reverse().join(''))
+          return reject('The echo or reversal does not match.')
+        // Older v1 receipts omit the flag. Only a boolean true proves a resume.
+        if(Object.hasOwn(r,'resumed')&&typeof r.resumed!=='boolean')
+          return reject('Check the restart flag.')
+        if(typeof r.at!=='string'||!Number.isFinite(Date.parse(r.at))||new Date(r.at).toISOString()!==r.at)
+          return reject('Check the receipt timestamp.')
+        if(resumeOnly&&r.resumed!==true){
+          feedback.textContent='Restart recovery requires a resumed receipt. Progress unchanged.'
+          return
+        }
+        const verified=[]
+        if(!p.proof[echo]){
+          p.proof[echo]='Local receipt · '+r.at
+          verified.push(p.steps[echo])
+        }
+        if(r.resumed===true&&!p.proof[restart]){
+          p.proof[restart]='Resumed from echo checkpoint · '+r.at
+          verified.push(p.steps[restart])
+        }
+        if(verified.length)await save(verified.join(' + ')+' · Receipt dated '+r.at)
       }
     }
     function orderedProjects(){

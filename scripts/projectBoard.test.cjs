@@ -111,16 +111,18 @@ d.nodes.nav.children[2].onclick()
  await newer('{}')
  assert.deepEqual(data,saved)
  const failures=()=>a.all().filter(x=>x.textContent.startsWith('Invalid pilot receipt')).length
- const initialErrors=failures()
+ assert.equal(failures(),1)
  const staleError=deferred()
  await choose({...receipt,resumed:false})
  await staleError('broken')
- assert.equal(failures(),initialErrors)
+ assert.equal(failures(),0)
+ assert.ok(a.all().some(x=>x.textContent.startsWith("Restart recovery requires")))
  const staleSuccess=deferred()
  await choose({})
  await staleSuccess(JSON.stringify(receipt))
  assert.equal(writes.length,before)
- assert.equal(failures(),initialErrors+1)
+ assert.equal(failures(),1)
+ assert.ok(!a.all().some(x=>x.textContent.startsWith("Restart recovery requires")))
 }
 await choose({...receipt,resumed:'true'})
 await choose({...receipt,reverse:input})
@@ -139,6 +141,37 @@ await open()
 await choose({...receipt,at:'2026-12-01T00:00:00.000Z'})
 assert.equal(data.projects[0].proof[2],verified.proof[2])
 assert.ok(data.projects[0].proof[0])
+
+// Malformed restart flags must not award even partial evidence on first import.
+{
+ const fresh={...bridge,proof:{},history:[]}
+ data.projects=[fresh]
+ await open()
+ const before=writes.length
+ const initial=structuredClone(data)
+ for(const resumed of ['true','false',null,1,{},[]]){
+   await choose({...receipt,resumed})
+   assert.equal(writes.length,before)
+   assert.deepEqual(data,initial)
+   assert.ok(a.all().some(x=>x.textContent.includes('restart flag')))
+ }
+ const pick=importer()
+ pick.files=[{size:2049,text:()=>assert.fail('oversized receipt read')}]
+ await pick.onchange()
+ assert.ok(a.all().some(x=>x.textContent.includes('2 KB')))
+ await choose({...receipt,reverse:'UNTRUSTED_VALUE'})
+ assert.ok(a.all().some(x=>x.textContent.includes('echo or reversal')))
+ assert.ok(!a.all().some(x=>/UNTRUSTED_VALUE|2 KB/.test(x.textContent)))
+ assert.equal(writes.length,before)
+ // Earlier v1 receipts can verify echo only.
+ for(const resumed of [false,undefined]){
+   data.projects=[structuredClone(fresh)]
+   await open()
+   await choose({...receipt,resumed})
+   assert.deepEqual(Object.keys(data.projects[0].proof),['0'])
+   assert.ok(importer())
+ }
+}
 
 // The receipt must match by milestone even if the order changes.
 data.projects=[{...bridge,proof:{1:'Echo'},steps:[bridge.steps[2],bridge.steps[0],bridge.steps[1]]}]
