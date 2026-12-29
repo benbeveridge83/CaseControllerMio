@@ -29,6 +29,9 @@ class ProjectDesk extends HTMLElement {
     const launcher=q('#open'),dialog=q('dialog')
     const title=launcher.textContent
     let projects,revision,index=0,busy=false,unseenFailure=false
+    // Each read creates new project objects. Never serialize a draft or key it
+    // by a name or question that another project can share.
+    const decisions=new WeakMap()
     function notice(message){
       q('nav').replaceChildren()
       q('article').replaceChildren()
@@ -291,10 +294,18 @@ class ProjectDesk extends HTMLElement {
           // Save both changes together so a runner never sees an interim release.
           const hold=submitter?.value==='pause'
           if(hold)p.paused=true
+          decisions.delete(p)
           p.question=''
           save((hold?'Paused · ':'')+question+' — '+v)
         },p.paused?'Answer':'Answer and continue')
         if(!p.paused)add(decision,'button','Answer and pause').value='pause'
+        const field=decision.children[0]
+        field.value=decisions.get(p)??''
+        field.oninput=()=>{
+          if(field.value)decisions.set(p,field.value)
+          else decisions.delete(p)
+        }
+        add(box,'small','Switching projects keeps your draft. Reloading the board clears it.')
       }else form(a,'Open question',v=>{p.question=v;save('Asked · '+v)})
       add(a,'h3','Milestones')
       add(a,'small','Equal weight. Record evidence after checking each result.')

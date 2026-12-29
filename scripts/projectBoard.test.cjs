@@ -282,6 +282,47 @@ async function answer(caption,value){
  f.onsubmit({preventDefault(){},submitter})
  await tick()
 }
+// Unsubmitted decisions stay with their project while reviewing the queue.
+// Even identical questions and names must not share a draft or persist it.
+{
+ const type=value=>{
+   const field=decisionForm().children[0]
+   field.value=value
+   field.oninput?.()
+ }
+ const value=()=>decisionForm().children[0].value??''
+ const select=i=>d.nodes.nav.children[i+1].onclick()
+ data.projects=[structuredClone(waiting),structuredClone(waiting)]
+ await open()
+ const start=writes.length
+ type('First draft')
+ select(1)
+ assert.equal(value(),'')
+ type('Second draft')
+ select(0)
+ assert.equal(value(),'First draft')
+ assert.equal(writes.length,start)
+ a.all().find(x=>x.textContent==='Pause').onclick()
+ await tick()
+ assert.equal(value(),'First draft')
+ assert.equal(writes.length,start+1)
+ assert.doesNotMatch(JSON.stringify(writes.at(-1)),/First draft|Second draft/)
+ assert.equal(data.projects[0].question,waiting.question)
+ assert.equal(data.projects[0].paused,true)
+ select(1)
+ assert.equal(value(),'Second draft')
+ type('')
+ select(0)
+ select(1)
+ assert.equal(value(),'')
+ type('Discard on reload')
+ d.nodes['header button'].onclick()
+ await open()
+ assert.equal(value(),'')
+ select(1)
+ assert.equal(value(),'')
+ assert.equal(writes.length,start+1)
+}
 data.projects=[bridge,waiting]
 await open()
 const unanswered=structuredClone(data)
