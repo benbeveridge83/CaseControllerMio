@@ -33,6 +33,13 @@ class ProjectDesk extends HTMLElement {
     // Each read creates new project objects. Never serialize a draft or key it
     // by a name or question that another project can share.
     const decisions=new WeakMap()
+    // Milestones are append-only. Match the same index used by proof, even
+    // when two labels are identical. Drafts never enter the saved project.
+    const evidenceDrafts=new WeakMap()
+    function draftsFor(p){
+      if(!evidenceDrafts.has(p))evidenceDrafts.set(p,new Map())
+      return evidenceDrafts.get(p)
+    }
     function notice(message){
       q('nav').replaceChildren()
       q('article').replaceChildren()
@@ -96,6 +103,7 @@ class ProjectDesk extends HTMLElement {
         add(q('article'),'p',projects[index].name+' · '+event)
         if(attemptedRevision)offerConfirmation(attemptedRevision)
         showUnsentDecisions()
+        showUnsentEvidence()
       }finally{busy=false}
     }
     // Navigation is unavailable during recovery. Keep other drafts readable
@@ -113,6 +121,20 @@ class ProjectDesk extends HTMLElement {
         add(panel,'h3','Project '+(i+1)+' · '+p.name)
         add(panel,'small',p.question)
         add(panel,'p',draft)
+      })
+    }
+    function showUnsentEvidence(){
+      let panel
+      projects.forEach((p,i)=>{
+        evidenceDrafts.get(p)?.forEach((draft,j)=>{
+          if(!panel){
+            panel=add(q('article'),'details','')
+            add(panel,'summary','Copy unsent evidence before reloading')
+            add(panel,'small','These drafts are only in this window. Reloading clears them.')
+          }
+          add(panel,'h3','Project '+(i+1)+' · '+p.name+' · Milestone '+(j+1)+' · '+p.steps[j])
+          add(panel,'p',draft)
+        })
       })
     }
     function flagClosedDraft(){
@@ -327,7 +349,7 @@ class ProjectDesk extends HTMLElement {
         add(box,'small','Switching projects keeps your draft. Reloading the board clears it.')
       }else form(a,'Open question',v=>{p.question=v;save('Asked · '+v)})
       add(a,'h3','Milestones')
-      add(a,'small','Equal weight. Record evidence after checking each result.')
+      add(a,'small','Equal weight. Verify saves evidence. Switching projects keeps drafts. Reloading clears them.')
       // Bind imports to unique milestone names even after a board reorder.
       const uniqueStep=label=>p.steps.indexOf(label)===p.steps.lastIndexOf(label)?p.steps.indexOf(label):-1
       const echo=uniqueStep('Check local echo and reversal')
@@ -345,6 +367,13 @@ class ProjectDesk extends HTMLElement {
           return
         }
         const row=add(a,'section',(p.proof[i]?'✓ ':'')+step)
+        // An imported receipt can replace a manual field while it has a draft.
+        const pending=evidenceDrafts.get(p)?.get(i)
+        if(pending&&(p.proof[i]||i===importAt)){
+          const copy=add(a,'details','')
+          add(copy,'summary','Copy unsent evidence before reloading')
+          add(copy,'p',pending)
+        }
         if(p.proof[i]){
           add(row,'button','Reopen').onclick=()=>{delete p.proof[i];save('Reopened · '+step)}
           add(a,'small',p.proof[i])
@@ -356,7 +385,18 @@ class ProjectDesk extends HTMLElement {
             const hold=checkHold(projects,p,step)
             add(a,'small',hold?'Automatic check on hold · '+hold:'Eligible for automatic check')
           }else add(a,'small','No automatic check')
-          form(a,'Evidence for '+step,v=>{p.proof[i]=v;save(step+' · '+v)},'Verify')
+          const drafts=draftsFor(p)
+          const entry=form(a,'Evidence for '+step,v=>{
+            drafts.delete(i)
+            p.proof[i]=v
+            save(step+' · '+v)
+          },'Verify')
+          const field=entry.children[0]
+          field.value=drafts.get(i)??''
+          field.oninput=()=>{
+            if(field.value)drafts.set(i,field.value)
+            else drafts.delete(i)
+          }
         }
       })
       nameForm(a,'New milestone',v=>{

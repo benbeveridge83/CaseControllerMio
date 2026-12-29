@@ -423,6 +423,73 @@ for(const evidence of ['from an old step',null,false,{},' ']){
  assert.ok(a.all().some(x=>x.textContent.includes('unmatched evidence')))
  assert.deepEqual(run(data.projects,assert.fail).changes,[])
 }
+// Evidence stays local until Verify, even with identical project and step names.
+{
+ const make=()=>({...structuredClone(waiting),question:'',steps:['Manual','Manual']})
+ data={revision:'evidence-base',projects:[make(),make()]}
+ await open()
+ const start=writes.length
+ const select=i=>d.nodes.nav.children[i+1].onclick()
+ const fields=()=>a.all().filter(x=>x.placeholder==='Evidence for Manual')
+ function type(i,value){
+   const field=fields()[i]
+   field.value=value
+   field.oninput?.()
+ }
+ type(0,'<b>first draft</b>')
+ type(1,'Second draft')
+ select(1)
+ assert.deepEqual(fields().map(f=>f.value??''),['',''])
+ type(0,'Other project')
+ select(0)
+ assert.deepEqual(fields().map(f=>f.value),['<b>first draft</b>','Second draft'])
+ assert.equal(writes.length,start)
+ await submitName('Work note','Reviewed')
+ assert.equal(fields()[1].value,'Second draft')
+ assert.doesNotMatch(JSON.stringify(writes.at(-1)),/draft|Other project/)
+ await submitName('Evidence for Manual','<b>first draft</b>')
+ assert.deepEqual(data.projects[0].proof,{0:'<b>first draft</b>'})
+ assert.equal(fields()[0].value,'Second draft')
+ assert.doesNotMatch(JSON.stringify(writes.at(-1)),/Second draft|Other project/)
+ a.all().find(x=>x.textContent==='Reopen').onclick()
+ await tick()
+ assert.deepEqual(fields().map(f=>f.value??''),['','Second draft'])
+ type(1,'')
+ select(1)
+ assert.equal(fields()[0].value,'Other project')
+ select(0)
+ assert.equal(fields()[1].value??'','')
+ type(0,'Submitted evidence')
+ type(1,'<b>copy this</b>')
+ data.revision='concurrent'
+ const remote=structuredClone(data)
+ await submitName('Evidence for Manual','Submitted evidence')
+ const labels=a.all().map(x=>x.textContent)
+ for(const value of ['Submitted evidence','<b>copy this</b>','Other project'])
+   assert.equal(labels.filter(s=>s.includes(value)).length,1)
+ assert.ok(labels.includes('Project 1 · '+waiting.name+' · Milestone 2 · Manual'))
+ assert.equal(writes.length,start+4)
+ assert.doesNotMatch(JSON.stringify(writes.at(-1)),/copy this|Other project/)
+ assert.deepEqual(data,remote)
+ d.nodes['header button'].onclick()
+ await open()
+ for(const i of [0,1]){
+   select(i)
+   assert.deepEqual(fields().map(f=>f.value??''),['',''])
+ }
+}
+// A receipt can replace the manual restart field with proof or a file input.
+for(const resumed of [false,true]){
+ data={revision:'receipt-base',projects:[{...structuredClone(bridge),proof:{}}]}
+ await open()
+ const field=a.all().find(x=>x.placeholder==='Evidence for Test restart recovery')
+ field.value='Local restart draft'
+ field.oninput()
+ await choose({...receipt,resumed})
+ assert.ok(a.all().some(x=>x.textContent==='Local restart draft'))
+ assert.doesNotMatch(JSON.stringify(writes.at(-1)),/Local restart draft/)
+ assert.equal(!!data.projects[0].proof[2],resumed)
+}
 // Exact duplicate names disable runner matching and receipt assignment.
 data.projects=[{...empty,steps:[syntax],proof:{5:'preserve'}},bridge,{...bridge,name:'Hidden',history:null}]
 await open()
