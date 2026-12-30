@@ -37,6 +37,8 @@ class ProjectDesk extends HTMLElement {
     // by a name or question that another project can share.
     const decisions=new WeakMap()
     const questions=new WeakMap(),notes=new WeakMap()
+    // The board array owns the new project name. Each project owns its milestone name.
+    const names=new WeakMap()
     // Milestones are append-only. Match the same index used by proof, even
     // when two labels are identical. Drafts never enter the saved project.
     const evidenceDrafts=new WeakMap()
@@ -109,6 +111,12 @@ class ProjectDesk extends HTMLElement {
         showUnsent(decisions,'decisions')
         showUnsent(questions,'questions')
         showUnsent(notes,'work notes')
+        showUnsent(names,'milestone names')
+        if(names.has(projects)){
+          const panel=add(q('article'),'details','')
+          add(panel,'summary','Copy unsent project name before reloading')
+          add(panel,'p',names.get(projects))
+        }
         showUnsentEvidence()
       }finally{busy=false}
     }
@@ -203,25 +211,32 @@ class ProjectDesk extends HTMLElement {
         drafts.delete(p)
         action(value,submitter)
       },caption)
+      bindDraft(f,p,drafts)
+      return f
+    }
+    function bindDraft(f,p,drafts){
       const field=f.children[0]
       field.value=drafts.get(p)??''
       field.oninput=()=>{
         if(field.value)drafts.set(p,field.value)
         else drafts.delete(p)
       }
-      return f
     }
-    function nameForm(parent,label,validate,append){
+    function nameForm(parent,owner,label,validate,append){
       let warning
       const f=form(parent,label,value=>{
         const problem=validate(value)
-        if(!problem)return append(value)
+        if(!problem){
+          names.delete(owner)
+          return append(value)
+        }
         if(!warning){
           warning=add(f,'small','')
           warning.setAttribute('role','alert')
         }
         warning.textContent=problem
       })
+      bindDraft(f,owner,names)
       f.className='naming'
     }
     function hasEvidence(p,i){
@@ -323,7 +338,7 @@ class ProjectDesk extends HTMLElement {
       q('header span').textContent=projects.length+' projects · '+order.filter(({x})=>x.question).length+' questions'
         +(unavailable?' · '+unavailable+' unavailable':'')
       // The runner and receipt importer require unique names, even among hidden records.
-      nameForm(nav,'New project',name=>projects.some(x=>x?.name===name)
+      nameForm(nav,projects,'New project',name=>projects.some(x=>x?.name===name)
         ?'This project name is already in use. Choose another name.':'',name=>{
         projects.push({name,steps:[],history:[],proof:{}})
         index=projects.length-1
@@ -376,7 +391,7 @@ class ProjectDesk extends HTMLElement {
         },p.paused?'Answer':'Answer and continue')
         if(!p.paused)add(decision,'button','Answer and pause').value='pause'
       }else draftForm(a,p,questions,'Open question',v=>{p.question=v;save('Asked · '+v)})
-      add(a,'small','Switching projects keeps unsent questions, decisions, evidence and work notes. Reloading the board clears them.')
+      add(a,'small','Switching projects keeps unsent names, questions, decisions, evidence and work notes. Reloading the board clears them.')
       add(a,'h3','Milestones')
       add(a,'small','Equal weight. Verify saves evidence.')
       // Bind imports to unique milestone names even after a board reorder.
@@ -435,7 +450,7 @@ class ProjectDesk extends HTMLElement {
           }
         }
       })
-      nameForm(a,'New milestone',v=>{
+      nameForm(a,p,'New milestone',v=>{
         if(p.steps.includes(v))return 'This milestone name is already in use. Choose another name.'
         // Proof is indexed by position. Never attach an old value to a new step.
         if(Object.hasOwn(p.proof,p.steps.length))return 'Cannot add a milestone. Review unmatched evidence at position '+(p.steps.length+1)+' first.'

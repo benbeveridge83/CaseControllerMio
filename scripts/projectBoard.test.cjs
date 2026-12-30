@@ -455,6 +455,58 @@ for(const evidence of ['from an old step',null,false,{},' ']){
  assert.ok(a.all().some(x=>x.textContent.includes('unmatched evidence')))
  assert.deepEqual(run(data.projects,assert.fail).changes,[])
 }
+// A project name belongs to the board. Milestone names belong to individual records.
+{
+ data={revision:'names',projects:[structuredClone(empty),structuredClone(empty)]}
+ await open()
+ const start=writes.length
+ const select=i=>d.nodes.nav.children[i+1].onclick()
+ const project='New project',step='New milestone'
+ const field=label=>[...a.all(),...d.nodes.nav.all()].find(el=>el.placeholder===label)
+ const type=(label,value)=>{
+   const el=field(label)
+   el.value=value
+   el.oninput?.()
+ }
+ type(project,'Future project')
+ type(step,'First draft')
+ select(1)
+ assert.equal(field(project).value,'Future project')
+ assert.equal(field(step).value,'')
+ type(step,'Other draft')
+ select(0)
+ assert.equal(field(step).value,'First draft')
+ await submitName(step,'First draft')
+ assert.equal(field(step).value,'')
+ assert.deepEqual(data.projects[0].steps,['First draft'])
+ assert.doesNotMatch(JSON.stringify(writes.at(-1)),/Future project|Other draft/)
+ type(step,'First draft')
+ await submitName(step,'First draft') // duplicate rejected without consuming input
+ select(1)
+ assert.equal(field(step).value,'Other draft')
+ select(0)
+ assert.equal(field(step).value,'First draft')
+ type(step,'')
+ data.revision='newer'
+ const remote=structuredClone(data)
+ await submitName('Work note','Save this only')
+ const labels=a.all().map(el=>el.textContent)
+ for(const value of ['Future project','Other draft'])
+   assert.equal(labels.filter(s=>s.includes(value)).length,1,value)
+ assert.ok(!labels.some(s=>s.includes('First draft')))
+ assert.equal(writes.length,start+2)
+ assert.doesNotMatch(JSON.stringify(writes.at(-1)),/Future project|Other draft/)
+ assert.deepEqual(data,remote)
+ d.nodes['header button'].onclick()
+ await open()
+ select(1)
+ assert.equal(field(project).value,'')
+ assert.equal(field(step).value,'')
+ type(project,'Future project')
+ await submitName(project,'Future project')
+ assert.equal(field(project).value,'')
+ assert.equal(data.projects.at(-1).name,'Future project')
+}
 // Writing a note or question must not change the queue until its own submit.
 {
  data={revision:'feedback-base',projects:[structuredClone(empty),structuredClone(empty)]}
