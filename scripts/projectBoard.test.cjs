@@ -884,4 +884,55 @@ for(const [steps,invalid,eligible,held] of [
  assert.equal(writes.length,count)
  assert.deepEqual(data,original)
 }
+// A decision must not release the same invalid job into another blocked cycle.
+{
+ const broken={...empty,steps:[syntax,'Manual',decisions],proof:{0:null,1:false,2:'  '}}
+ data.projects=run([broken],assert.fail).projects
+ const blocked=structuredClone(data)
+ const before=writes.length
+ await open()
+ const field=()=>decisionForm().children[0]
+ const review=()=>a.all().find(el=>el.className==='jump')
+ const clear=async label=>{
+   const row=a.all().find(el=>el.textContent==='Invalid evidence · '+label)
+   row.children[0].onclick()
+   await tick()
+ }
+ assert.equal(decisionForm().children[1].disabled,true)
+ assert.match(review().textContent,/milestone 3/)
+ field().value='Reviewed'
+ field().oninput()
+ decisionForm().onsubmit({preventDefault(){}})
+ await answer('Answer and continue','Reviewed')
+ assert.equal(writes.length,before)
+ assert.deepEqual(data,blocked)
+ await clear(decisions)
+ assert.equal(field().value,'Reviewed')
+ assert.match(review().textContent,/milestone 1/)
+ assert.equal(decisionForm().children[1].disabled,true)
+ await clear(syntax)
+ assert.equal(field().value,'Reviewed')
+ assert.equal(review(),undefined)
+ assert.ok(!decisionForm().children[1].disabled)
+ assert.equal(data.projects[0].question,blocked.projects[0].question)
+ await answer('Answer and continue','Reviewed')
+ assert.equal(run(data.projects,()=> 'passed').changes.length,2)
+ assert.deepEqual(data.projects[0].proof,{1:false})
+ data=structuredClone(blocked)
+ await open()
+ await answer('Answer and pause','Keep on hold')
+ assert.equal(data.projects[0].paused,true)
+ assert.deepEqual(data.projects[0].proof,broken.proof)
+ assert.equal(run(data.projects,assert.fail).changes.length,0)
+ for(const projects of [
+   [{...waiting,steps:[syntax,syntax],proof:{0:false}}],
+   [{...waiting,proof:{0:false}},{...waiting,history:null}],
+   [{...waiting,paused:true,proof:{0:false}}]
+ ]){
+   data.projects=projects
+   await open()
+   assert.ok(!decisionForm().children[1].disabled)
+   assert.equal(review(),undefined)
+ }
+}
 })

@@ -20,6 +20,7 @@ class ProjectDesk extends HTMLElement {
     [aria-current=true]{border-color:#147b71;background:#daf4ed}small{display:block;font-weight:400;color:#466578}
     input{min-width:0;flex:1}form,section{margin:12px 0}progress{accent-color:#147b71;width:100%}h2{margin:0}h3{margin-bottom:4px}section{justify-content:space-between}aside{background:#fff5dc;padding:12px;border-radius:8px}
     aside form,.naming{flex-wrap:wrap}aside form input,.naming [role=alert]{flex-basis:100%}aside form button+button{background:white;color:#125853;border-color:#125853}
+    aside form button:disabled{cursor:not-allowed;background:#e4e9ec;color:#455664;outline:none}
     details{margin-top:16px}summary{cursor:pointer;font-weight:600}details p{white-space:pre-wrap}
     .proof{margin:0 0 12px;color:#466578}.proof summary,.jump{color:#125853}
     .jump{display:block;max-width:100%;margin-top:8px;text-align:left;overflow-wrap:anywhere}
@@ -403,9 +404,22 @@ class ProjectDesk extends HTMLElement {
         save(p.priority?'Prioritized':'Returned to normal priority')
       }
       if(p.next)add(a,'aside','Next · '+p.next)
-      // Follow display order, not runner priority. Navigation never performs
-      // an action, including on a row with invalid evidence or a file picker.
-      const firstOpen=p.paused||p.question?-1:p.steps.findIndex((_,i)=>!hasEvidence(p,i))
+      // Preview the runner after an answer without releasing the question.
+      // An invalid automatic job would immediately open another question.
+      let repair=-1
+      if(p.question&&!p.paused){
+        const answered={...p,question:''}
+        for(const [name,step] of projectJobs){
+          if(name!==p.name)continue
+          const i=p.steps.indexOf(step)
+          if(i>=0&&invalidEvidence(p,i)&&!checkHold(projects,answered,step)){
+            repair=i
+            break
+          }
+        }
+      }
+      // Otherwise navigate in display order. Navigation never changes evidence.
+      const firstOpen=p.paused||p.question?repair:p.steps.findIndex((_,i)=>!hasEvidence(p,i))
       let jump
       if(firstOpen>=0){
         jump=add(a,'button','Go to milestone '+(firstOpen+1)+' · '+p.steps[firstOpen])
@@ -414,7 +428,9 @@ class ProjectDesk extends HTMLElement {
       if(p.question){
         const question=p.question
         const box=add(a,'aside',question)
-        add(box,'small',p.paused?'Answering keeps this project paused.':'Continuing allows pending checks to run on the next cycle.')
+        add(box,'small',repair>=0
+          ?'Review and clear invalid evidence at milestone '+(repair+1)+' before continuing. You can also answer and pause.'
+          :p.paused?'Answering keeps this project paused.':'Continuing allows pending checks to run on the next cycle.')
         const decision=draftForm(box,p,decisions,'Record decision',(v,submitter)=>{
           // Save both changes together so a runner never sees an interim release.
           const hold=submitter?.value==='pause'
@@ -423,6 +439,12 @@ class ProjectDesk extends HTMLElement {
           save((hold?'Paused · ':'')+question+' — '+v)
         },p.paused?'Answer':'Answer and continue')
         if(!p.paused)add(decision,'button','Answer and pause').value='pause'
+        if(repair>=0){
+          decision.children[1].disabled=true
+          // Guard implicit submission before draftForm consumes the draft.
+          const submit=decision.onsubmit
+          decision.onsubmit=e=>e.submitter?.value==='pause'?submit(e):e.preventDefault()
+        }
       }else draftForm(a,p,questions,'Open question',v=>{p.question=v;save('Asked · '+v)})
       add(a,'small','Switching projects keeps unsent names, questions, decisions, evidence and work notes. Reloading the board clears them.')
       add(a,'h3','Milestones')
