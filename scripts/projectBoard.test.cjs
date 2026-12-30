@@ -455,6 +455,60 @@ for(const evidence of ['from an old step',null,false,{},' ']){
  assert.ok(a.all().some(x=>x.textContent.includes('unmatched evidence')))
  assert.deepEqual(run(data.projects,assert.fail).changes,[])
 }
+// Writing a note or question must not change the queue until its own submit.
+{
+ data={revision:'feedback-base',projects:[structuredClone(empty),structuredClone(empty)]}
+ await open()
+ const start=writes.length
+ const select=i=>d.nodes.nav.children[i+1].onclick()
+ const field=label=>a.all().find(el=>el.placeholder===label)
+ const type=(label,value)=>{
+   const el=field(label)
+   el.value=value
+   el.oninput?.()
+ }
+ const note='Work note',question='Open question'
+ type(note,'First note')
+ type(question,'<b>Hold?</b>')
+ select(1)
+ assert.equal(field(note).value??'','')
+ assert.equal(field(question).value??'','')
+ type(note,'Second note')
+ type(question,'Delete this')
+ type(question,'')
+ select(0)
+ assert.equal(field(note).value,'First note')
+ assert.equal(field(question).value,'<b>Hold?</b>')
+ assert.equal(writes.length,start)
+ await submitName(note,'First note')
+ assert.equal(field(note).value,'')
+ assert.equal(field(question).value,'<b>Hold?</b>')
+ assert.match(data.projects[0].history[0],/First note$/)
+ assert.ok(!data.projects[0].question)
+ assert.doesNotMatch(JSON.stringify(writes.at(-1)),/Hold\?|Second note|Delete this/)
+ select(1)
+ assert.equal(field(question).value,'')
+ assert.equal(field(note).value,'Second note')
+ select(0)
+ type(note,'Unsent')
+ data.revision='another edit'
+ const remote=structuredClone(data)
+ await submitName(question,'<b>Hold?</b>')
+ const labels=a.all().map(el=>el.textContent)
+ for(const value of ['Unsent','Second note','<b>Hold?</b>'])
+   assert.equal(labels.filter(s=>s.includes(value)).length,1,value)
+ assert.ok(!labels.some(s=>s.includes('Delete this')))
+ assert.equal(writes.length,start+2)
+ assert.doesNotMatch(JSON.stringify(writes.at(-1)),/Unsent|Second note/)
+ assert.deepEqual(data,remote)
+ d.nodes['header button'].onclick()
+ await open()
+ for(const i of [0,1]){
+   select(i)
+   assert.equal(field(note).value,'')
+   assert.equal(field(question).value,'')
+ }
+}
 // Evidence stays local until Verify, even with identical project and step names.
 {
  const make=()=>({...structuredClone(waiting),question:'',steps:['Manual','Manual']})

@@ -36,6 +36,7 @@ class ProjectDesk extends HTMLElement {
     // Each read creates new project objects. Never serialize a draft or key it
     // by a name or question that another project can share.
     const decisions=new WeakMap()
+    const questions=new WeakMap(),notes=new WeakMap()
     // Milestones are append-only. Match the same index used by proof, even
     // when two labels are identical. Drafts never enter the saved project.
     const evidenceDrafts=new WeakMap()
@@ -105,24 +106,26 @@ class ProjectDesk extends HTMLElement {
         add(q('article'),'p','The board may have changed elsewhere. Copy this edit before reopening to reload the cloud version.')
         add(q('article'),'p',projects[index].name+' · '+event)
         if(attemptedRevision)offerConfirmation(attemptedRevision)
-        showUnsentDecisions()
+        showUnsent(decisions,'decisions')
+        showUnsent(questions,'questions')
+        showUnsent(notes,'work notes')
         showUnsentEvidence()
       }finally{busy=false}
     }
     // Navigation is unavailable during recovery. Keep other drafts readable
     // here without adding them to the attempted edit or a newer revision.
-    function showUnsentDecisions(){
+    function showUnsent(drafts,label){
       let panel
       projects.forEach((p,i)=>{
-        const draft=decisions.get(p)
+        const draft=drafts.get(p)
         if(!draft)return
         if(!panel){
           panel=add(q('article'),'details','')
-          add(panel,'summary','Copy unsent decisions before reloading')
+          add(panel,'summary','Copy unsent '+label+' before reloading')
           add(panel,'small','These drafts are only in this window. Reloading clears them.')
         }
         add(panel,'h3','Project '+(i+1)+' · '+p.name)
-        add(panel,'small',p.question)
+        if(drafts===decisions)add(panel,'small',p.question)
         add(panel,'p',draft)
       })
     }
@@ -191,6 +194,21 @@ class ProjectDesk extends HTMLElement {
       input.required=true
       add(f,'button',caption)
       f.onsubmit=e=>{e.preventDefault();if(input.value.trim())action(input.value.trim(),e.submitter)}
+      return f
+    }
+    // Drafts never change scheduling. Only the submitted field is consumed,
+    // and its value is already shown by save() if the write is unconfirmed.
+    function draftForm(parent,p,drafts,label,action,caption){
+      const f=form(parent,label,(value,submitter)=>{
+        drafts.delete(p)
+        action(value,submitter)
+      },caption)
+      const field=f.children[0]
+      field.value=drafts.get(p)??''
+      field.oninput=()=>{
+        if(field.value)drafts.set(p,field.value)
+        else drafts.delete(p)
+      }
       return f
     }
     function nameForm(parent,label,validate,append){
@@ -349,25 +367,18 @@ class ProjectDesk extends HTMLElement {
         const question=p.question
         const box=add(a,'aside',question)
         add(box,'small',p.paused?'Answering keeps this project paused.':'Continuing allows pending checks to run on the next cycle.')
-        const decision=form(box,'Record decision',(v,submitter)=>{
+        const decision=draftForm(box,p,decisions,'Record decision',(v,submitter)=>{
           // Save both changes together so a runner never sees an interim release.
           const hold=submitter?.value==='pause'
           if(hold)p.paused=true
-          decisions.delete(p)
           p.question=''
           save((hold?'Paused · ':'')+question+' — '+v)
         },p.paused?'Answer':'Answer and continue')
         if(!p.paused)add(decision,'button','Answer and pause').value='pause'
-        const field=decision.children[0]
-        field.value=decisions.get(p)??''
-        field.oninput=()=>{
-          if(field.value)decisions.set(p,field.value)
-          else decisions.delete(p)
-        }
-        add(box,'small','Switching projects keeps your draft. Reloading the board clears it.')
-      }else form(a,'Open question',v=>{p.question=v;save('Asked · '+v)})
+      }else draftForm(a,p,questions,'Open question',v=>{p.question=v;save('Asked · '+v)})
+      add(a,'small','Switching projects keeps unsent questions, decisions, evidence and work notes. Reloading the board clears them.')
       add(a,'h3','Milestones')
-      add(a,'small','Equal weight. Verify saves evidence. Switching projects keeps drafts. Reloading clears them.')
+      add(a,'small','Equal weight. Verify saves evidence.')
       // Bind imports to unique milestone names even after a board reorder.
       const uniqueStep=label=>p.steps.indexOf(label)===p.steps.lastIndexOf(label)?p.steps.indexOf(label):-1
       const echo=uniqueStep('Check local echo and reversal')
@@ -430,7 +441,7 @@ class ProjectDesk extends HTMLElement {
         if(Object.hasOwn(p.proof,p.steps.length))return 'Cannot add a milestone. Review unmatched evidence at position '+(p.steps.length+1)+' first.'
       },v=>{p.steps.push(v);save('Added · '+v)})
       add(a,'h3','Activity')
-      form(a,'Work note',v=>save(v))
+      draftForm(a,p,notes,'Work note',v=>save(v))
       p.history.forEach(v=>add(a,'p',v))
     }
   }
