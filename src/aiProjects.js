@@ -278,6 +278,16 @@ class ProjectDesk extends HTMLElement {
       add(panel,'summary','Evidence for milestone '+(i+1))
       add(panel,'p',proof)
     }
+    // Archives are display-only. Eligibility and progress read only p.proof.
+    const archiveMarker='\nPrevious evidence\n'
+    function showActivity(a,event){
+      const split=event.indexOf(archiveMarker)
+      if(split<0||!/^\S+ · Reopened · Milestone \d+ · /.test(event))return add(a,'p',event)
+      const panel=add(a,'details','')
+      panel.className='archive'
+      add(panel,'summary',event.slice(0,split)+' · View previous evidence')
+      add(panel,'p',event.slice(split+archiveMarker.length))
+    }
     function status(p){
       const done=completed(p)
       return (p.paused?'Paused · ':p.question?'Question · ':p.priority?'Priority · ':'')+(p.steps.length?Math.floor(100*done/p.steps.length)+'% · '+done+'/'+p.steps.length:'Needs review')
@@ -416,7 +426,7 @@ class ProjectDesk extends HTMLElement {
       }else draftForm(a,p,questions,'Open question',v=>{p.question=v;save('Asked · '+v)})
       add(a,'small','Switching projects keeps unsent names, questions, decisions, evidence and work notes. Reloading the board clears them.')
       add(a,'h3','Milestones')
-      add(a,'small','Equal weight. Verify saves evidence.')
+      add(a,'small','Equal weight. Verify saves evidence. Reopen moves previous evidence to Activity.')
       // Bind imports to unique milestone names even after a board reorder.
       const uniqueStep=label=>p.steps.indexOf(label)===p.steps.lastIndexOf(label)?p.steps.indexOf(label):-1
       const echo=uniqueStep('Check local echo and reversal')
@@ -449,7 +459,11 @@ class ProjectDesk extends HTMLElement {
           add(copy,'p',pending)
         }
         if(p.proof[i]){
-          add(row,'button','Reopen').onclick=()=>{delete p.proof[i];save('Reopened · '+step)}
+          add(row,'button','Reopen').onclick=()=>{
+            const previous=p.proof[i]
+            delete p.proof[i]
+            save('Reopened · Milestone '+(i+1)+' · '+step+archiveMarker+previous)
+          }
           showProof(a,p.proof[i],i)
         }else if(i===importAt){
           receiptInput(a,p,echo,restart)
@@ -480,7 +494,7 @@ class ProjectDesk extends HTMLElement {
       },v=>{p.steps.push(v);save('Added · '+v)})
       add(a,'h3','Activity')
       draftForm(a,p,notes,'Work note',v=>save(v))
-      p.history.forEach(v=>add(a,'p',v))
+      p.history.forEach(v=>showActivity(a,v))
     }
   }
 }

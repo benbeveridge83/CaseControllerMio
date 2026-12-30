@@ -424,6 +424,42 @@ assert.ok(a.all().some(x=>x.textContent.includes('Check again')))
 // An unused proof key must never certify a newly appended check.
 const syntax='Check dashboard syntax'
 const empty={...dashboard,steps:[],proof:{}}
+// Reopen must retire the active proof without losing the original record.
+{
+ const original='  <b>prior result</b>\nPrevious evidence\n'+'x'.repeat(600)
+ const project={...empty,steps:['Manual',syntax],proof:{0:'Keep',1:original},history:['Older note']}
+ data={revision:'before-reopen',projects:[project,bridge]}
+ await open()
+ const start=writes.length
+ a.all().filter(x=>x.textContent==='Reopen')[1].onclick()
+ await tick()
+ assert.deepEqual(writes.slice(start),[{revision:'before-reopen',patch:data}])
+ assert.deepEqual(data.projects[1],bridge)
+ const reopened=data.projects[0]
+ assert.deepEqual(reopened.proof,{0:'Keep'})
+ assert.deepEqual(reopened.history.slice(1),['Older note'])
+ assert.ok(reopened.history[0].endsWith('Reopened · Milestone 2 · '+syntax+'\nPrevious evidence\n'+original))
+ await open()
+ assert.ok(a.all().some(x=>x.textContent==='Eligible for automatic check'))
+ const archive=a.all().find(x=>x.className==='archive')
+ assert.ok(archive&&!archive.open)
+ assert.match(archive.children[0].textContent,/Reopened · Milestone 2/)
+ assert.equal(archive.children[1].textContent,original)
+ const result=run(data.projects,()=> 'passed')
+ assert.equal(result.changes.length,1)
+ assert.notEqual(result.projects[0].proof[1],original)
+ assert.deepEqual(result.projects[0].history.slice(1),reopened.history)
+ assert.deepEqual(run(result.projects,assert.fail).changes,[])
+ // A stale reopen cannot remove newer evidence or retry the write.
+ data={revision:'newer-proof',projects:[{...project,proof:{0:'Updated'}}]}
+ const newer=structuredClone(data)
+ a.all().find(x=>x.textContent==='Reopen').onclick()
+ await tick()
+ assert.equal(d.nodes['header span'].textContent,'Save unconfirmed')
+ assert.deepEqual(data,newer)
+ assert.equal(writes.length,start+2)
+ discardAndClose()
+}
 // A long audit trail must not bury the first unfinished milestone. Jump by
 // position, even if a saved board has repeated labels, without starting work.
 {
