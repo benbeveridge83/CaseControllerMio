@@ -20,7 +20,7 @@ class ProjectDesk extends HTMLElement {
     [aria-current=true]{border-color:#147b71;background:#daf4ed}small{display:block;font-weight:400;color:#466578}
     input{min-width:0;flex:1}form,section{margin:12px 0}progress{accent-color:#147b71;width:100%}h2{margin:0}h3{margin-bottom:4px}section{justify-content:space-between}aside{background:#fff5dc;padding:12px;border-radius:8px}
     aside form,.naming{flex-wrap:wrap}aside form input,.naming [role=alert]{flex-basis:100%}aside form button+button{background:white;color:#125853;border-color:#125853}
-    aside form button:disabled{cursor:not-allowed;background:#e4e9ec;color:#455664;outline:none}
+    button:disabled{cursor:not-allowed;background:#e4e9ec;color:#455664;outline:none}
     details{margin-top:16px}summary{cursor:pointer;font-weight:600}details p{white-space:pre-wrap}
     .proof{margin:0 0 12px;color:#466578}.proof summary,.jump{color:#125853}
     .jump{display:block;max-width:100%;margin-top:8px;text-align:left;overflow-wrap:anywhere}
@@ -394,8 +394,27 @@ class ProjectDesk extends HTMLElement {
         bar.max=p.steps.length
         bar.value=completed(p)
       }
+      // Preview only the action that would lift the last hold. When both
+      // holds exist, either action alone still leaves the runner stopped.
+      const resuming=p.paused&&!p.question
+      let repair=-1
+      if(resuming||(p.question&&!p.paused)){
+        const released={...p,paused:false,question:''}
+        for(const [name,step] of projectJobs){
+          if(name!==p.name)continue
+          const i=p.steps.indexOf(step)
+          if(i>=0&&invalidEvidence(p,i)&&!checkHold(projects,released,step)){
+            repair=i
+            break
+          }
+        }
+      }
       const controls=add(a,'section','')
-      add(controls,'button',p.paused?'Resume':'Pause').onclick=()=>{
+      const toggle=add(controls,'button',p.paused?'Resume':'Pause')
+      if(resuming&&repair>=0){
+        toggle.disabled=true
+        add(a,'aside','Review and clear invalid evidence at milestone '+(repair+1)+' before resuming.')
+      }else toggle.onclick=()=>{
         p.paused=!p.paused
         save(p.paused?'Paused':'Resumed')
       }
@@ -404,20 +423,6 @@ class ProjectDesk extends HTMLElement {
         save(p.priority?'Prioritized':'Returned to normal priority')
       }
       if(p.next)add(a,'aside','Next · '+p.next)
-      // Preview the runner after an answer without releasing the question.
-      // An invalid automatic job would immediately open another question.
-      let repair=-1
-      if(p.question&&!p.paused){
-        const answered={...p,question:''}
-        for(const [name,step] of projectJobs){
-          if(name!==p.name)continue
-          const i=p.steps.indexOf(step)
-          if(i>=0&&invalidEvidence(p,i)&&!checkHold(projects,answered,step)){
-            repair=i
-            break
-          }
-        }
-      }
       // Otherwise navigate in display order. Navigation never changes evidence.
       const firstOpen=p.paused||p.question?repair:p.steps.findIndex((_,i)=>!hasEvidence(p,i))
       let jump

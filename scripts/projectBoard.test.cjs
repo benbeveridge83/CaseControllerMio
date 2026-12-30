@@ -924,6 +924,62 @@ for(const [steps,invalid,eligible,held] of [
  assert.equal(data.projects[0].paused,true)
  assert.deepEqual(data.projects[0].proof,broken.proof)
  assert.equal(run(data.projects,assert.fail).changes.length,0)
+ // Answer and pause must not bypass the same protection via Resume.
+ const resume=()=>a.all().find(el=>el.textContent==='Resume')
+ const held=structuredClone(data)
+ const count=writes.length
+ assert.equal(resume().disabled,true)
+ assert.ok(a.all().some(el=>el.textContent.includes('milestone 3 before resuming')))
+ assert.match(review().textContent,/milestone 3/)
+ resume().onclick?.()
+ await tick()
+ assert.equal(writes.length,count)
+ assert.deepEqual(data,held)
+ await clear(decisions)
+ assert.equal(resume().disabled,true)
+ assert.match(review().textContent,/milestone 1/)
+ await clear(syntax)
+ assert.equal(review(),undefined)
+ assert.ok(!resume().disabled)
+ assert.equal(data.projects[0].paused,true)
+ assert.deepEqual(run(data.projects,assert.fail).changes,[])
+ const revision=data.revision
+ resume().onclick()
+ await tick()
+ assert.equal(writes.length,count+3)
+ assert.equal(writes.at(-1).revision,revision)
+ assert.equal(data.projects[0].paused,false)
+ assert.deepEqual(data.projects[0].proof,{1:false})
+ assert.deepEqual(run(data.projects,()=> 'passed').changes.map(c=>c.step),[decisions,syntax])
+ // With both holds active, only the last release needs to wait for repair.
+ for(const answerFirst of [true,false]){
+   data.projects=[{...waiting,paused:true,proof:{0:false}}]
+   await open()
+   assert.ok(!resume().disabled)
+   assert.ok(!decisionForm().children[1].disabled)
+   if(answerFirst){
+     await answer('Answer','Reviewed')
+     assert.equal(resume().disabled,true)
+   }else{
+     resume().onclick()
+     await tick()
+     assert.equal(data.projects[0].question,waiting.question)
+     assert.equal(decisionForm().children[1].disabled,true)
+   }
+   assert.match(review().textContent,/milestone 1/)
+   assert.deepEqual(run(data.projects,assert.fail).changes,[])
+ }
+ // Manual evidence and ambiguous jobs cannot trigger a runner question.
+ for(const projects of [
+   [{...empty,paused:true,steps:['Manual'],proof:{0:null}}],
+   [{...empty,paused:true,steps:[syntax,syntax],proof:{0:null}}],
+   [{...ready,paused:true,proof:{0:null}},{...ready,history:null}]
+ ]){
+   data.projects=projects
+   await open()
+   assert.ok(!resume().disabled)
+   assert.equal(review(),undefined)
+ }
  for(const projects of [
    [{...waiting,steps:[syntax,syntax],proof:{0:false}}],
    [{...waiting,proof:{0:false}},{...waiting,history:null}],
