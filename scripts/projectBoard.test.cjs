@@ -40,6 +40,13 @@ d.connectedCallback()
 const open=()=>d.nodes['#open'].onclick()
 await tick();await open()
 const a=d.nodes.article
+function discardAndClose(){
+ d.nodes['header button'].onclick()
+ assert.equal(d.nodes['#discard'].open,true)
+ d.nodes['#leave'].onclick()
+ assert.equal(d.nodes['#discard'].open,false)
+ assert.equal(d.nodes.dialog.open,false)
+}
 let file=a.all().find(x=>x.type==='file')
 file.files=[{text:async()=>'{}'}]
 await file.onchange()
@@ -315,8 +322,22 @@ async function answer(caption,value){
  select(0)
  select(1)
  assert.equal(value(),'')
- type('Discard on reload')
+ // A draft in a different project protects both Escape and Close.
+ let cancelled=false
+ d.nodes.dialog.oncancel({preventDefault(){cancelled=true}})
+ assert.ok(cancelled)
+ assert.equal(d.nodes['#discard'].open,true)
+ d.nodes['#keep'].onclick()
+ assert.equal(d.nodes['#discard'].open,false)
+ assert.equal(d.nodes.dialog.open,true)
+ select(0)
+ assert.equal(value(),'First draft')
+ type('')
  d.nodes['header button'].onclick()
+ assert.equal(d.nodes.dialog.open,false,'clearing the last draft lets Close work normally')
+ await open()
+ type('Discard on reload')
+ discardAndClose()
  await open()
  assert.equal(value(),'')
  select(1)
@@ -356,7 +377,7 @@ async function answer(caption,value){
  checkDrafts()
  await a.all().find(x=>x.textContent==='Check save status').onclick()
  checkDrafts()
- d.nodes['header button'].onclick()
+ discardAndClose()
  await open()
  assert.equal(decisionForm().children[0].value,'')
  assert.ok(!a.all().some(x=>/Copy exactly|Not submitted|Submitted once/.test(x.textContent)))
@@ -497,7 +518,7 @@ for(const evidence of ['from an old step',null,false,{},' ']){
  assert.equal(writes.length,start+2)
  assert.doesNotMatch(JSON.stringify(writes.at(-1)),/Future project|Other draft/)
  assert.deepEqual(data,remote)
- d.nodes['header button'].onclick()
+ discardAndClose()
  await open()
  select(1)
  assert.equal(field(project).value,'')
@@ -553,7 +574,7 @@ for(const evidence of ['from an old step',null,false,{},' ']){
  assert.equal(writes.length,start+2)
  assert.doesNotMatch(JSON.stringify(writes.at(-1)),/Unsent|Second note/)
  assert.deepEqual(data,remote)
- d.nodes['header button'].onclick()
+ discardAndClose()
  await open()
  for(const i of [0,1]){
    select(i)
@@ -609,7 +630,7 @@ for(const evidence of ['from an old step',null,false,{},' ']){
  assert.equal(writes.length,start+4)
  assert.doesNotMatch(JSON.stringify(writes.at(-1)),/copy this|Other project/)
  assert.deepEqual(data,remote)
- d.nodes['header button'].onclick()
+ discardAndClose()
  await open()
  for(const i of [0,1]){
    select(i)
@@ -627,6 +648,9 @@ for(const resumed of [false,true]){
  assert.ok(a.all().some(x=>x.textContent==='Local restart draft'))
  assert.doesNotMatch(JSON.stringify(writes.at(-1)),/Local restart draft/)
  assert.equal(!!data.projects[0].proof[2],resumed)
+ const count=writes.length
+ discardAndClose()
+ assert.equal(writes.length,count)
 }
 // Exact duplicate names disable runner matching and receipt assignment.
 data.projects=[{...empty,steps:[syntax],proof:{5:'preserve'}},bridge,{...bridge,name:'Hidden',history:null}]
@@ -693,7 +717,12 @@ for(const reopenEarly of [false,true]){
  assert.equal(d.nodes['header span'].textContent,'Save unconfirmed')
  assert.ok(a.all().some(x=>x.textContent.includes('Keep my draft')))
  assert.equal(launcher.textContent,normalLabel)
+ // An unconfirmed submission also needs protection, even without other drafts.
  close()
+ assert.equal(d.nodes['#discard'].open,true)
+ d.nodes['#keep'].onclick()
+ assert.ok(a.all().some(x=>x.textContent.includes('Keep my draft')))
+ discardAndClose()
  await open()
  assert.ok(a.all().some(x=>x.textContent.includes('New question')))
  assert.ok(!a.all().some(x=>x.textContent.includes('Keep my draft')))
@@ -746,7 +775,7 @@ global.supabase.from=from
    const pending=button.onclick()
    await button.onclick()
    assert.equal(checks,before+1)
-   close()
+   discardAndClose()
    finishCheck(result)
    await pending
    assert.match(launcher.textContent,/Save unconfirmed/)
@@ -757,7 +786,7 @@ global.supabase.from=from
    assert.deepEqual(data,committed)
  }
  const checking=verify().onclick()
- close()
+ discardAndClose()
  await open()
  assert.ok(draft())
  finishCheck({data:{revision:committed.revision}})

@@ -25,14 +25,21 @@ class ProjectDesk extends HTMLElement {
     .jump{display:block;max-width:100%;margin-top:8px;text-align:left;overflow-wrap:anywhere}
     [tabindex="-1"]:focus{outline:2px solid #147b71;outline-offset:4px}
     @media(max-width:640px){main{display:block}nav{max-height:160px}dialog{height:90vh}form{flex-wrap:wrap}}
-    </style><button id="open">AI Projects</button><dialog aria-label="AI Projects"><header><strong>AI Projects</strong><span></span><button>Close</button></header><main><nav></nav><article></article></main></dialog>`
+    #discard{width:min(380px,80vw);height:auto;padding:20px}#discard section{flex-wrap:wrap;margin-bottom:0}
+    #keep{background:#125853;color:white}
+    </style><button id="open">AI Projects</button><dialog aria-label="AI Projects"><header><strong>AI Projects</strong><span></span><button>Close</button></header><main><nav></nav><article></article></main></dialog>
+    <dialog id="discard" aria-labelledby="leaveTitle" aria-describedby="leaveHint">
+      <h2 id="leaveTitle">Discard local edits?</h2>
+      <p id="leaveHint">Reopening reloads the board. Copy any unsent drafts or unconfirmed edits first. Closing won’t cancel a save already in progress.</p>
+      <section><button id="keep" autofocus>Keep editing</button><button id="leave">Discard and close</button></section>
+    </dialog>`
     const q=s=>root.querySelector(s)
     const key='projects.v1.'+this.getAttribute('owner')
     const owner_id=this.getAttribute('owner')
     const table=()=>supabase.from('mio_project_boards')
     const launcher=q('#open'),dialog=q('dialog')
     const title=launcher.textContent
-    let projects,revision,index=0,busy=false,unseenFailure=false
+    let projects,revision,index=0,busy=false,unseenFailure=false,unconfirmed=false
     // Each read creates new project objects. Never serialize a draft or key it
     // by a name or question that another project can share.
     const decisions=new WeakMap()
@@ -61,6 +68,8 @@ class ProjectDesk extends HTMLElement {
         return
       }
       busy=true
+      projects=[]
+      unconfirmed=false
       notice('Loading…')
       try{
         const {data,error}=await table().select('projects,revision').eq('owner_id',owner_id).maybeSingle()
@@ -86,7 +95,19 @@ class ProjectDesk extends HTMLElement {
         add(q('article'),'p','Close and reopen to retry. No records were replaced.')
       }finally{busy=false}
     }
-    q('header button').onclick=()=>q('dialog').close()
+    // Closing reloads on the next open. Check every project, including drafts
+    // hidden by navigation or a receipt, without serializing any of them.
+    const discard=q('#discard')
+    function requestClose(){
+      const drafts=Array.isArray(projects)&&(names.has(projects)||projects.some(p=>
+        names.has(p)||decisions.has(p)||questions.has(p)||notes.has(p)||evidenceDrafts.get(p)?.size))
+      if(unconfirmed||drafts)discard.showModal()
+      else dialog.close()
+    }
+    q('header button').onclick=requestClose
+    dialog.oncancel=e=>{e.preventDefault();requestClose()}
+    q('#keep').onclick=()=>discard.close()
+    q('#leave').onclick=()=>{discard.close();dialog.close()}
     async function save(event){
       if(busy)return
       busy=true
@@ -102,6 +123,7 @@ class ProjectDesk extends HTMLElement {
         revision=data.revision
         render()
       }catch{
+        unconfirmed=true
         notice('Save unconfirmed')
         // Keep the attempted edit in the dialog only, without persisting or retrying it.
         flagClosedDraft()
@@ -178,6 +200,7 @@ class ProjectDesk extends HTMLElement {
           }
           revision=attemptedRevision
           render()
+          unconfirmed=false
           q('header span').textContent='Save confirmed · '+q('header span').textContent
         }catch{
           feedback.textContent='Could not check the saved revision. Try again or copy your edit before reloading.'
