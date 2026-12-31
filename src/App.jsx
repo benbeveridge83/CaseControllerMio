@@ -20865,18 +20865,7 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
                   ) : (
                     <div style={{ fontSize: 11, color: '#94a3b8' }}>Attorney not recorded</div>
                   )}
-                  {pleadingFamiliesList.map((family) => (
-                    <div key={family.family} style={{ display: 'grid', gap: 1 }}>
-                      {family.primary?.filing?.webUrl ? (
-                        <a href={family.primary.filing.webUrl} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()} style={{ fontSize: 11, fontWeight: 700 }} title={family.primary.filing.name}>{pleadingVersionLabel(family.family, family.primary.version)}</a>
-                      ) : (
-                        <span style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>{pleadingVersionLabel(family.family, family.primary?.version ?? 0)}</span>
-                      )}
-                      {family.entries.filter((entry) => entry !== family.primary).map((entry) => (
-                        entry.filing?.webUrl ? <a key={entry.slotKey} href={entry.filing.webUrl} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()} style={{ fontSize: 10, color: '#64748b' }} title={entry.filing.name}>{pleadingVersionLabel(family.family, entry.version)}</a> : null
-                      ))}
-                    </div>
-                  ))}
+                  
                 </div>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
@@ -20974,6 +20963,36 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
             </>
           )}
         </div>
+        <section aria-label="Pleadings" style={{ background: '#fff', padding: '7px 6px', fontSize: 12, overflowWrap: 'anywhere' }}>
+          <strong>Pleadings</strong>
+          {!pleadingFamiliesList.length && <span style={{ color: '#64748b' }}> · None linked</span>}
+          {pleadingFamiliesList.flatMap(group => [...group.entries].reverse().map(entry => {
+            const { filing, version, slotKey } = entry
+            const primary = entry === group.primary
+            const label = (version ? '' : 'Original ') + pleadingVersionLabel(group.family, version)
+            const style = { color: '#075985', fontWeight: primary ? 700 : 400, textDecoration: 'underline' }
+            return <div key={slotKey} style={{ borderTop: '1px solid #e2e8f0', marginTop: 4, paddingTop: 4 }}>
+              {/^https:\/\//i.test(filing.webUrl || '') ?
+                <a href={filing.webUrl} target="_blank" rel="noopener noreferrer" style={style}>{label}</a> :
+                filing.driveItemId ?
+                <button type="button" style={{ ...style, fontSize: 12, background: 'transparent', padding: 0, border: 0 }} onClick={async () => {
+                  const tab = window.open('about:blank', '_blank')
+                  if (!tab) return window.alert('Allow pop-ups to open this filing.')
+                  tab.opener = null
+                  try {
+                    const item = await graphFetch('/me/drive/items/' + encodeURIComponent(filing.driveItemId) + '?$select=webUrl')
+                    if (!/^https:\/\//i.test(item?.webUrl || '')) throw new Error('Missing link')
+                    tab.location.replace(item.webUrl)
+                  } catch {
+                    tab.close()
+                    window.alert('Unable to open this filing. Check OneDrive access and the document link.')
+                  }
+                }}>{label}</button> : <span>{label} · Link missing</span>}
+              {primary && <strong style={{ color: '#047857', fontSize: 10 }}> · Primary</strong>}
+              <div style={{ color: '#475569', fontSize: 11, maxWidth: 285 }}>{[filing.date, filing.name].filter(Boolean).join(' · ')}</div>
+            </div>
+          }))}
+        </section>
       </td>
     )
   }
