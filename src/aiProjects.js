@@ -54,7 +54,9 @@ class ProjectDesk extends HTMLElement {
       if(!evidenceDrafts.has(p))evidenceDrafts.set(p,new Map())
       return evidenceDrafts.get(p)
     }
+    let pendingReceipt
     function notice(message){
+      pendingReceipt=undefined
       q('nav').replaceChildren()
       q('article').replaceChildren()
       q('header span').textContent=message
@@ -100,6 +102,12 @@ class ProjectDesk extends HTMLElement {
     // hidden by navigation or a receipt, without serializing any of them.
     const discard=q('#discard')
     function requestClose(){
+      // The board stays open under the discard prompt. Invalidate the read
+      // now, even if the user later returns to the same file input.
+      if(pendingReceipt){
+        pendingReceipt.feedback.textContent='Receipt check canceled. Choose the file again to retry.'
+        pendingReceipt=undefined
+      }
       const drafts=Array.isArray(projects)&&(names.has(projects)||projects.some(p=>
         names.has(p)||decisions.has(p)||questions.has(p)||notes.has(p)||evidenceDrafts.get(p)?.size))
       if(unconfirmed||drafts)discard.showModal()
@@ -305,25 +313,29 @@ class ProjectDesk extends HTMLElement {
       file.setAttribute('aria-label',resumeOnly?'Resumed bridge receipt':'Local bridge receipt')
       const feedback=add(a,'small','')
       feedback.setAttribute('role','status')
-      let selection=0
       file.onchange=async()=>{
         const selected=file.files[0]
         if(!selected)return
-        // Only the latest selection may record evidence or display an error.
-        const request=++selection
         file.value=''
-        const current=()=>request===selection&&q('dialog').open&&!busy&&revision===openedAtRevision&&projects[index]===p&&file.isConnected&&!p.paused&&!p.question
+        const current=()=>q('dialog').open&&!busy&&revision===openedAtRevision&&projects[index]===p&&file.isConnected&&!p.paused&&!p.question
         const reject=reason=>{
           if(current())feedback.textContent='Invalid pilot receipt. '+reason+' Progress unchanged.'
         }
         if(!current())return
+        // Only the latest selection may record evidence or display an error.
+        const request={feedback}
+        pendingReceipt=request
         feedback.textContent='Checking receipt…'
-        if(selected.size>2048)return reject('Choose a JSON file of 2 KB or less.')
         let r
         try{
+          if(selected.size>2048)return reject('Choose a JSON file of 2 KB or less.')
           r=JSON.parse(await selected.text())
+          if(pendingReceipt!==request)return
         }catch{
-          return reject('Could not read JSON.')
+          if(pendingReceipt===request)reject('Could not read JSON.')
+          return
+        }finally{
+          if(pendingReceipt===request)pendingReceipt=undefined
         }
         if(!current())return
         if(r?.type!=='cline-local-v1'||typeof r.input!=='string'||!/^[A-F0-9]{20}$/.test(r.input))
@@ -357,6 +369,7 @@ class ProjectDesk extends HTMLElement {
       return projects.map((x,i)=>({x,i})).filter(({x})=>isReadableProject(x)).sort((a,b)=>rank(a.x)-rank(b.x))
     }
     function render(opening=false){
+      pendingReceipt=undefined
       const order=Array.isArray(projects)?orderedProjects():[]
       if(!order.length){
         notice('Board needs review')

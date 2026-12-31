@@ -218,6 +218,39 @@ d.nodes['header button'].onclick()
 finishRead(JSON.stringify(receipt))
 await reading
 assert.deepEqual(data,before)
+// With a draft, Close and Escape leave the board open behind a second
+// dialog. A late file read must not commit there or after Keep editing.
+for(const keepFirst of [false,true]){
+ data=structuredClone(before)
+ await open()
+ d.nodes.nav.children[2].onclick()
+ const note=a.all().find(x=>x.placeholder==='Work note')
+ note.value='Private draft'
+ note.oninput()
+ const pick=importer()
+ pick.files=[{text:()=>new Promise(resolve=>{finishRead=resolve})}]
+ const done=pick.onchange()
+ const count=writes.length
+ if(keepFirst)d.nodes.dialog.oncancel({preventDefault(){}})
+ else d.nodes['header button'].onclick()
+ assert.equal(d.nodes['#discard'].open,true)
+ if(keepFirst)d.nodes['#keep'].onclick()
+ finishRead(JSON.stringify(receipt))
+ await done
+ assert.equal(writes.length,count,'receipt saved after close request')
+ assert.deepEqual(data,before)
+ assert.ok(a.all().some(x=>x.textContent.includes('Receipt check canceled')))
+ if(keepFirst){
+   assert.equal(note.value,'Private draft')
+   await choose(receipt)
+   assert.equal(writes.length,count+1)
+   assert.match(data.projects[0].proof[2],/Resumed/)
+   assert.deepEqual(data.projects[1],before.projects[1])
+   assert.doesNotMatch(JSON.stringify(writes.at(-1)),/Private draft/)
+   discardAndClose()
+ }else d.nodes['#leave'].onclick()
+}
+data=structuredClone(before)
 data.projects=[dashboard,{...bridge,question:'Waiting'}]
 await open()
 assert.equal(selected(),bridge.name)
