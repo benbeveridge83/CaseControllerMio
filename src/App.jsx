@@ -20035,8 +20035,8 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
     return true
   }
 
-  function renderMatterSettingsChecklistFilter(title, filterKey, filters, setFilters) {
-    const options = matterSettingsFilterOptions(filterKey)
+  function renderMatterSettingsChecklistFilter(title, filterKey, filters, setFilters, choices) {
+    const options = choices ?? matterSettingsFilterOptions(filterKey)
     const selected = Array.isArray(filters?.[filterKey]) ? filters[filterKey].map(String) : null
     const selectedCount = selected === null ? options.length : selected.length
     const summary = selected === null ? `${title}: All` : `${title}: ${selectedCount}/${options.length}`
@@ -20072,11 +20072,11 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
     )
   }
 
-  function renderMatterSettingsFilterBar(filters, setFilters, { searchPlaceholder = 'Filter matters...' } = {}) {
+  function renderMatterSettingsFilterBar(filters, setFilters, { caseTypeOptions, searchPlaceholder = 'Filter matters...' } = {}) {
     return (
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10, padding: 9, border: '1px solid #dbe3ea', borderRadius: 8, background: '#f8fafc' }}>
         <input value={filters?.search || ''} onChange={(event) => setFilters((current) => ({ ...normalizeMatterSettingsChecklistFilters(current), search: event.target.value }))} placeholder={searchPlaceholder} style={{ minWidth: 250, flex: '1 1 280px' }} />
-        {renderMatterSettingsChecklistFilter('Case Type', 'case_types', filters, setFilters)}
+        {renderMatterSettingsChecklistFilter('Case Type', 'case_types', filters, setFilters, caseTypeOptions)}
         {renderMatterSettingsChecklistFilter('Case Status', 'case_statuses', filters, setFilters)}
         {renderMatterSettingsChecklistFilter('Matter Status', 'matter_statuses', filters, setFilters)}
         {renderMatterSettingsChecklistFilter('Withdrawal', 'withdrawal_statuses', filters, setFilters)}
@@ -21001,6 +21001,17 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
   }
 
   function renderLitigationPartySettingsTable({ embedded = false } = {}) {
+    const caseTypes = options('matter_type').map(o => o.name)
+    const caseTypeOptions = caseTypes.map(value => ({ value, label: value }))
+    function partyCaseType(raw) {
+      const key = String(raw || '').trim().toLowerCase()
+      return caseTypes.find(v => v.toLowerCase() === key)
+        || caseTypes.find(v => v === (/sapcr|modification|^mod in /.test(key) ? 'SAPCR/Modification' : /^marriage/.test(key) ? 'Divorce' : 'Other'))
+        || key
+    }
+    const savedTypes = litigationPartyTableFilters.case_types
+    const validTypes = Array.isArray(savedTypes) ? [...new Set(savedTypes.map(v => caseTypes.find(t => t.toLowerCase() === String(v).trim().toLowerCase()) || (/sapcr|modification|^mod in |^marriage/i.test(v) ? partyCaseType(v) : null)).filter(Boolean))] : []
+    const partyFilters = { ...litigationPartyTableFilters, case_types: savedTypes?.length && validTypes.length ? validTypes : Array.isArray(savedTypes) && !savedTypes.length ? [] : null }
     const pageSize = embedded ? 10 : 25
     const allRows = matters
       .map((matter) => {
@@ -21009,7 +21020,7 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
         const partyText = parties.map((party) => `${party.name || ''} ${party.email || ''} ${party.attorney_name || ''} ${party.attorney_email || ''} ${party.role || ''}`).join(' ')
         return { matter, parties, partyText }
       })
-      .filter((item) => matterMatchesSettingsChecklistFilters(item.matter, litigationPartyTableFilters, item.partyText))
+      .filter((item) => matterMatchesSettingsChecklistFilters({ ...item.matter, matter_type: partyCaseType(item.matter.matter_type) }, partyFilters, item.partyText))
       .sort((a, b) => matterName(a.matter.id).localeCompare(matterName(b.matter.id)))
     const maxPartyColumns = Math.max(6, ...allRows.map((item) => item.parties.length))
     const totalPages = Math.max(1, Math.ceil(allRows.length / pageSize))
@@ -21025,7 +21036,7 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
       <div style={embedded ? { padding: 0 } : undefined}>
         <h2 style={{ marginTop: embedded ? 0 : undefined }}>Litigation Parties by Matter</h2>
         <p style={{ color: '#64748b' }}>One row per matter. These parties create the subcolumns inside every Litigation Track. Each matter starts with six party slots and can add more.</p>
-        {renderMatterSettingsFilterBar(litigationPartyTableFilters, setLitigationPartyTableFilters, { searchPlaceholder: 'Filter matters, parties, attorneys, or emails...' })}
+        {renderMatterSettingsFilterBar(partyFilters, setLitigationPartyTableFilters, { caseTypeOptions, searchPlaceholder: 'Filter matters, parties, attorneys, or emails...' })}
         <div style={{ marginBottom: 7, color: '#64748b', fontSize: 12 }}><strong style={{ color: '#334155' }}>{allRows.length}</strong> matter{allRows.length === 1 ? '' : 's'} shown{totalPages > 1 ? ` - page ${page} of ${totalPages}` : ''}</div>
         <div style={{ overflowX: 'auto', maxHeight: embedded ? 500 : undefined, overflowY: embedded ? 'auto' : undefined, border: '1px solid #cbd5e1', borderRadius: 8 }}><table style={{ borderCollapse: 'collapse', minWidth: 300 + maxPartyColumns * 285, width: '100%', background: '#fff' }}><thead><tr><th style={{ position: 'sticky', left: 0, top: 0, zIndex: 4, background: '#e2e8f0', minWidth: 280, padding: 8, textAlign: 'left', borderRight: '2px solid #94a3b8' }}>Matter</th>{Array.from({ length: maxPartyColumns }, (_, index) => <th key={index} style={{ minWidth: 285, padding: 8, background: '#f8fafc', borderRight: '1px solid #cbd5e1', position: embedded ? 'sticky' : undefined, top: embedded ? 0 : undefined, zIndex: embedded ? 3 : undefined }}>Party {index + 1}</th>)}<th style={{ minWidth: 110, background: '#e2e8f0', position: embedded ? 'sticky' : undefined, top: embedded ? 0 : undefined, zIndex: embedded ? 3 : undefined }}>Actions</th></tr></thead><tbody>{pageRows.map((item) => { const matter = item.matter; const parties = padParties(matter.id, item.parties); return <tr key={matter.id}><td style={{ position: 'sticky', left: 0, zIndex: 2, background: '#fff', padding: 8, borderTop: '1px solid #e2e8f0', borderRight: '2px solid #94a3b8', verticalAlign: 'top' }}><strong>{matterName(matter.id)}</strong><div style={{ color: '#64748b', fontSize: 11, marginTop: 3 }}>{matter.cause_number || 'No cause number'}</div><div style={{ color: '#64748b', fontSize: 10 }}>{matter.matter_type || ''}{matter.case_status ? ` · ${matter.case_status}` : ''}{matter.matter_status ? ` · ${matter.matter_status}` : ''}{matterWithdrawalStatus(matter) === 'withdrawing' ? ' · Withdrawing' : ''}</div>{renderPleadingLinks(matterExtraInfoById[matter.id]?.approved_pleadings, parties)}</td>{(() => { const mp = parties.filter((p) => p.source !== 'appointment' && !String(p.id || '').startsWith('filing-filer-') && (p.name || p.role)); const cp = (litigationPartiesIndex.get(String(matter.id)) || { correctable: [] }).correctable; return parties.map((party, index) => renderLitigationPartyCell(matter, party, index, mp.filter((p) => String(p.id) !== String(party.id)), cp.filter((p) => String(p.id) !== String(party.id)))) })()}<td style={{ padding: 8, borderTop: '1px solid #e2e8f0', verticalAlign: 'top', whiteSpace: 'nowrap' }}><button type="button" onClick={() => addLitigationMatterParty(matter.id)}>+ Add party</button><button type="button" onClick={() => addLitigationMatterAppointment(matter.id)} style={{ marginLeft: 6 }}>+ Add appointment</button><button type="button" onClick={() => runMatterPartyScan(matter.id)} style={{ marginLeft: 6, fontWeight: 700, background: '#0f766e', color: '#fff', border: 0 }}>Scan e-file folder</button></td></tr>})}</tbody></table></div>
         {!allRows.length && <div style={{ color: '#64748b', textAlign: 'center', padding: 12 }}>No matters match the selected filters.</div>}
