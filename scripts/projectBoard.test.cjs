@@ -493,6 +493,55 @@ const empty={...dashboard,steps:[],proof:{}}
  assert.equal(writes.length,start+2)
  discardAndClose()
 }
+// Reopening an automatic check must not require a second save to hold it.
+{
+ const prior='previous check\nwith details'
+ const project={...empty,steps:['Manual',syntax],proof:{0:'Keep',1:prior},history:['Earlier']}
+ const option=()=>a.all().find(el=>el.textContent==='Reopen and pause')
+ for(const stale of [false,true]){
+   data={revision:'verified',projects:[project,bridge]}
+   await open()
+   const start=writes.length
+   assert.ok(option(),'offer a single save to reopen and pause')
+   assert.equal(a.all().filter(el=>el.textContent==='Reopen and pause').length,1)
+   const note=a.all().find(el=>el.placeholder==='Work note')
+   note.value='Local only'
+   note.oninput()
+   if(stale)data.revision='changed'
+   const remote=structuredClone(data)
+   option().onclick()
+   await tick()
+   assert.equal(writes.length,start+1)
+   const {revision,patch}=writes.at(-1)
+   assert.equal(revision,'verified')
+   assert.notEqual(patch.revision,revision)
+   assert.deepEqual(patch.projects[1],bridge)
+   const held=patch.projects[0]
+   assert.deepEqual(held,{...project,proof:{0:'Keep'},paused:true,history:[held.history[0],'Earlier']})
+   assert.ok(held.history[0].endsWith('Reopened and paused · Milestone 2 · '+syntax+'\nPrevious evidence\n'+prior))
+   assert.deepEqual(run(patch.projects,assert.fail).changes,[])
+   if(stale){
+     assert.deepEqual(data,remote)
+     assert.equal(d.nodes['header span'].textContent,'Save unconfirmed')
+     assert.ok(a.all().some(el=>el.textContent==='Local only'))
+   }else{
+     assert.deepEqual(data,patch)
+     assert.equal(option(),undefined)
+     assert.equal(a.all().find(el=>el.className==='archive').children[1].textContent,prior)
+     assert.equal(a.all().find(el=>el.placeholder==='Work note').value,'Local only')
+     a.all().find(el=>el.textContent==='Resume').onclick()
+     await tick()
+     assert.deepEqual(run(data.projects,()=> 'passed').changes.map(c=>c.step),[syntax])
+   }
+   discardAndClose()
+ }
+ for(const patch of [{paused:true},{question:'Review?'},{steps:[syntax,syntax]},
+   {steps:['Check decisions, revisions and receipts',syntax],proof:{0:false,1:prior}}]){
+   data={revision:'held',projects:[{...project,...patch}]}
+   await open()
+   assert.equal(option(),undefined)
+ }
+}
 // Legacy boards can have repeated names. A manual verification must identify
 // its storage position even after queue sorting, filtering and a stale save.
 {

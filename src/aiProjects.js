@@ -23,6 +23,7 @@ class ProjectDesk extends HTMLElement {
     button:disabled{cursor:not-allowed;background:#e4e9ec;color:#455664;outline:none}
     details{margin-top:16px}summary{cursor:pointer;font-weight:600}details p{white-space:pre-wrap}
     .proof{margin:0 0 12px;color:#466578}.proof summary,.jump{color:#125853}
+    .reopen{flex-wrap:wrap;margin-bottom:4px}.reopen div{display:flex;flex-wrap:wrap;gap:6px}
     .jump{display:block;max-width:100%;margin-top:8px;text-align:left;overflow-wrap:anywhere}
     [tabindex="-1"]:focus{outline:2px solid #147b71;outline-offset:4px}
     @media(max-width:640px){main{display:block}nav{max-height:160px}dialog{height:90vh}form{flex-wrap:wrap}}
@@ -293,7 +294,7 @@ class ProjectDesk extends HTMLElement {
       const split=event.indexOf(archiveMarker)
       if(split<0)return add(a,'p',event)
       const heading=event.slice(0,split)
-      if(!/^\S+ · (?:Reopened|Cleared invalid evidence) · Milestone \d+ · /.test(heading)
+      if(!/^\S+ · (?:Reopened(?: and paused)?|Cleared invalid evidence) · Milestone \d+ · /.test(heading)
         &&!/^\S+ · Archived unmatched evidence · Position \d+$/.test(heading))return add(a,'p',event)
       const panel=add(a,'details','')
       panel.className='archive'
@@ -530,17 +531,31 @@ class ProjectDesk extends HTMLElement {
           add(copy,'summary','Copy unsent evidence before reloading')
           add(copy,'p',pending)
         }
+        const automatic=projectJobs.some(([name,label])=>name===p.name&&label===step)
         if(p.proof[i]){
-          add(row,'button','Reopen').onclick=()=>{
-            const previous=p.proof[i]
-            delete p.proof[i]
-            save('Reopened · Milestone '+(i+1)+' · '+step+archiveMarker+previous)
+          // Offer an atomic hold only if removing this proof enables the job.
+          const eligibleOnReopen=automatic&&!checkHold(projects,p,step)
+          const actions=eligibleOnReopen?add(row,'div',''):row
+          function reopen(caption,pause){
+            const button=add(actions,'button',caption)
+            button.onclick=()=>{
+              if(busy||!dialog.open||!button.isConnected||projects[index]!==p||!hasEvidence(p,i))return
+              const previous=p.proof[i]
+              delete p.proof[i]
+              if(pause)p.paused=true
+              save((pause?'Reopened and paused':'Reopened')+' · '+position+archiveMarker+previous)
+            }
+          }
+          reopen('Reopen',false)
+          if(eligibleOnReopen){
+            row.className='reopen'
+            reopen('Reopen and pause',true)
+            add(a,'small','Reopen makes this check eligible again. Reopen and pause holds all automatic checks for this project until you resume.')
           }
           showProof(a,p.proof[i],i)
         }else if(i===importAt){
           receiptInput(a,p,echo,restart)
         }else{
-          const automatic=projectJobs.some(([name,label])=>name===p.name&&label===step)
           if(automatic){
             const hold=checkHold(projects,p,step)
             add(a,'small',hold?'Automatic check on hold · '+hold:'Eligible for automatic check')
