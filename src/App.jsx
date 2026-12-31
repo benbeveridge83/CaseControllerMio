@@ -20865,18 +20865,6 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
                   ) : (
                     <div style={{ fontSize: 11, color: '#94a3b8' }}>Attorney not recorded</div>
                   )}
-                  {pleadingFamiliesList.map((family) => (
-                    <div key={family.family} style={{ display: 'grid', gap: 1 }}>
-                      {family.primary?.filing?.webUrl ? (
-                        <a href={family.primary.filing.webUrl} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()} style={{ fontSize: 11, fontWeight: 700 }} title={family.primary.filing.name}>{pleadingVersionLabel(family.family, family.primary.version)}</a>
-                      ) : (
-                        <span style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>{pleadingVersionLabel(family.family, family.primary?.version ?? 0)}</span>
-                      )}
-                      {family.entries.filter((entry) => entry !== family.primary).map((entry) => (
-                        entry.filing?.webUrl ? <a key={entry.slotKey} href={entry.filing.webUrl} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()} style={{ fontSize: 10, color: '#64748b' }} title={entry.filing.name}>{pleadingVersionLabel(family.family, entry.version)}</a> : null
-                      ))}
-                    </div>
-                  ))}
                 </div>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
@@ -20974,6 +20962,34 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
             </>
           )}
         </div>
+            {!isAppointment || pleadingFamiliesList.length > 0 ? (
+              <div aria-label={`Pleadings for ${party.name || 'party'}`} style={{ background: '#fff', padding: '7px 4px', textAlign: 'left', overflowWrap: 'anywhere' }}>
+                <div style={{ color: '#475569', fontWeight: 700, fontSize: 11 }}>Pleadings</div>
+                {!pleadingFamiliesList.length && <small style={{ color: '#64748b' }}>No pleadings linked</small>}
+                {pleadingFamiliesList.map((family) => (
+                  <div key={family.family} style={{ marginTop: 5 }}>
+                    {[...family.entries].reverse().map((entry) => {
+                      const { name, webUrl } = entry.filing
+                      const safeUrl = typeof webUrl === 'string' && /^https:\/\/[^/\s]+/i.test(webUrl) ? webUrl : ''
+                      const label = pleadingVersionLabel(family.family, entry.version)
+                      const latest = entry === family.primary && family.entries.length > 1
+                      const conflict = Boolean(name && (/\bamended\b/i.test(name.replaceAll('_', ' ')) !== (entry.version > 0) ||
+                        (/\b(?:second|2nd)\s+amended\b/i.test(name.replaceAll('_', ' ')) && entry.version !== 2)))
+                      return (
+                        <div key={entry.slotKey} style={{ fontSize: 12, paddingBlock: 4, borderTop: '1px solid #e2e8f0' }}>
+                          <div style={{ fontWeight: entry === family.primary ? 700 : 400 }}>
+                            {safeUrl ? <a href={safeUrl} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()}>{conflict ? family.label : label}</a> : <span>{label} · link unavailable</span>}
+                            {latest && !conflict && <small> · Latest linked</small>}
+                            {conflict && <small style={{ color: '#92400e' }}> · Verify version</small>}
+                          </div>
+                          {name && <div style={{ fontSize: 11, color: '#475569' }}>{name}</div>}
+                        </div>
+                      )
+                    })}
+                  </div>
+                ))}
+              </div>
+            ) : null}
       </td>
     )
   }
