@@ -418,16 +418,25 @@ class ProjectDesk extends HTMLElement {
       // holds exist, either action alone still leaves the runner stopped.
       const resuming=p.paused&&!p.question
       let repair=-1
+      const eligible=[]
       if(resuming||(p.question&&!p.paused)){
         const released={...p,paused:false,question:''}
         for(const [name,step] of projectJobs){
           if(name!==p.name)continue
           const i=p.steps.indexOf(step)
-          if(i>=0&&invalidEvidence(p,i)&&!checkHold(projects,released,step)){
+          if(i<0||hasEvidence(p,i)||checkHold(projects,released,step))continue
+          if(invalidEvidence(p,i)){
             repair=i
             break
           }
+          eligible.push('Milestone '+(i+1)+' · '+step)
         }
+      }
+      function showRelease(parent,action){
+        const panel=add(parent,'div','If you '+action+','+(eligible.length
+          ?' these checks are eligible on the next cycle.':' no automatic checks are eligible.'))
+        panel.className='release'
+        for(const label of eligible)add(panel,'small',label)
       }
       const controls=add(a,'section','')
       const toggle=add(controls,'button',p.paused?'Resume':'Pause')
@@ -442,6 +451,8 @@ class ProjectDesk extends HTMLElement {
         p.priority=!p.priority
         save(p.priority?'Prioritized':'Returned to normal priority')
       }
+      if(resuming&&repair<0)showRelease(a,'resume')
+      if(p.paused&&p.question)add(a,'small','Resuming leaves the question open. Automatic checks stay on hold.')
       if(p.next)add(a,'aside','Next · '+p.next)
       // Otherwise navigate in display order. Navigation never changes evidence.
       const firstOpen=p.paused||p.question?repair:p.steps.findIndex((_,i)=>!hasEvidence(p,i))
@@ -453,9 +464,12 @@ class ProjectDesk extends HTMLElement {
       if(p.question){
         const question=p.question
         const box=add(a,'aside',question)
-        add(box,'small',repair>=0
-          ?'Review and clear invalid evidence at milestone '+(repair+1)+' before continuing. You can also answer and pause.'
-          :p.paused?'Answering keeps this project paused.':'Continuing allows pending checks to run on the next cycle.')
+        if(repair>=0)add(box,'small','Review and clear invalid evidence at milestone '+(repair+1)+' before continuing. You can also answer and pause.')
+        else if(p.paused)add(box,'small','Answering keeps this project paused.')
+        else{
+          showRelease(box,'answer and continue')
+          add(box,'small','Choose “Answer and pause” to keep automatic checks on hold.')
+        }
         const decision=draftForm(box,p,decisions,'Record decision',(v,submitter)=>{
           // Save both changes together so a runner never sees an interim release.
           const hold=submitter?.value==='pause'

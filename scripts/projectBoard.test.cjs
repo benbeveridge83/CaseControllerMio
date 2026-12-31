@@ -1011,8 +1011,51 @@ for(const [patch,extra,expected] of [
  assert.equal(writes.length,count)
  assert.deepEqual(data,original)
 }
-// A bad receipt blocks subsequent jobs in runner order, even after a UI reorder.
 const decisions='Check decisions, revisions and receipts'
+// Before lifting a hold, show the same checks the runner could attempt.
+// A disabled action or a second hold must never promise a release.
+{
+ const preview=()=>a.all().find(el=>el.className==='release')
+ const steps=[syntax,'Manual',scheduling,decisions]
+ for(const paused of [true,false]){
+   const hold=paused?{paused:true}:{question:'Ready?'}
+   for(const [patch,extra] of [
+     [{},[]],[{proof:{2:'done'}},[]],[{proof:{0:'done',2:'done',3:'done'}},[]],
+     [{steps:[...steps,decisions]},[]],[{},[{...empty,history:null}]]
+   ]){
+     data.projects=[{...empty,steps,...patch,...hold},...extra]
+     const before=structuredClone(data)
+     const count=writes.length
+     await open()
+     const panel=preview()
+     assert.ok(panel,'show eligibility before releasing the last hold')
+     assert.match(panel.textContent,paused?/If you resume/:/If you answer and continue/)
+     const expected=panel.children.map(el=>el.textContent)
+     if(!expected.length)assert.match(panel.textContent,/no automatic checks/i)
+     assert.equal(writes.length,count)
+     assert.deepEqual(data,before)
+     if(paused){
+       a.all().find(el=>el.textContent==='Resume').onclick()
+       await tick()
+     }else await answer('Answer and continue','Reviewed')
+     const result=run(data.projects,()=> 'passed')
+     assert.deepEqual(expected,result.changes.map(({step})=>'Milestone '+(steps.indexOf(step)+1)+' · '+step))
+     assert.equal(writes.length,count+1)
+     assert.equal(preview(),undefined)
+   }
+   data.projects=[{...empty,steps,proof:{2:false},...hold}]
+   await open()
+   assert.equal(preview(),undefined)
+ }
+ data.projects=[{...waiting,paused:true}]
+ await open()
+ assert.equal(preview(),undefined)
+ assert.ok(a.all().some(el=>el.textContent.includes('Resuming leaves the question open')))
+ await answer('Answer','Still paused')
+ assert.match(preview().textContent,/If you resume/)
+ assert.deepEqual(run(data.projects,assert.fail).changes,[])
+}
+// A bad receipt blocks subsequent jobs in runner order, even after a UI reorder.
 for(const [steps,invalid,eligible,held] of [
  [[syntax,scheduling,decisions],2,[],2],
  [[syntax,scheduling,decisions],1,[decisions],1],
