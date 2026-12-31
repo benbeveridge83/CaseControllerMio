@@ -137,7 +137,7 @@ class ProjectDesk extends HTMLElement {
         // Keep the attempted edit in the dialog only, without persisting or retrying it.
         flagClosedDraft()
         add(q('article'),'p','The board may have changed elsewhere. Copy this edit before reopening to reload the cloud version.')
-        add(q('article'),'p',projects[index].name+' · '+event)
+        add(q('article'),'p','Project '+(index+1)+' · '+projects[index].name+' · '+event)
         if(attemptedRevision)offerConfirmation(attemptedRevision)
         showUnsent(decisions,'decisions')
         showUnsent(questions,'questions')
@@ -394,14 +394,18 @@ class ProjectDesk extends HTMLElement {
         index=projects.length-1
         save('Project added')
       })
+      // Match the stored positions used in recovery, even after sorting.
+      const counts=new Map()
+      for(const {x} of order)counts.set(x.name,(counts.get(x.name)??0)+1)
+      const projectLabel=(x,i)=>counts.get(x.name)>1?'Project '+(i+1)+' · '+x.name:x.name
       order.forEach(({x,i})=>{
-        const b=add(nav,'button',x.name)
+        const b=add(nav,'button',projectLabel(x,i))
         b.setAttribute('aria-current',String(index===i))
         add(b,'small',status(x))
         b.onclick=()=>{index=i;render();a.scrollTop=0}
       })
       add(a,'small','Private cloud board · Refresh by reopening. Keep secrets and client data out. Twilio selected · Delivery unverified.')
-      add(a,'h2',p.name)
+      add(a,'h2',projectLabel(p,index))
       add(a,'strong',status(p))
       if(unavailable)add(a,'aside','Some projects have invalid saved data. They are hidden and will be preserved when you save.')
       if(p.run)add(a,'small','Last check · '+p.run.status+' · '+p.run.at)
@@ -471,7 +475,9 @@ class ProjectDesk extends HTMLElement {
       add(a,'h3','Milestones')
       add(a,'small','Equal weight. Verify saves evidence. Reopen moves previous evidence to Activity.')
       // Bind imports to unique milestone names even after a board reorder.
-      const uniqueStep=label=>p.steps.indexOf(label)===p.steps.lastIndexOf(label)?p.steps.indexOf(label):-1
+      const positions=new Map()
+      p.steps.forEach((step,i)=>positions.set(step,positions.has(step)?-1:i))
+      const uniqueStep=label=>positions.get(label)??-1
       const echo=uniqueStep('Check local echo and reversal')
       const restart=uniqueStep('Test restart recovery')
       const importAt=p.name==='Cline bridge'&&projects.filter(x=>x?.name===p.name).length===1
@@ -479,7 +485,9 @@ class ProjectDesk extends HTMLElement {
         &&!invalidEvidence(p,echo)&&!invalidEvidence(p,restart) ? (p.proof[echo]?restart:echo) : -1
       p.steps.forEach((step,i)=>{
         const invalid=invalidEvidence(p,i)
-        const row=invalid?add(a,'aside','Invalid evidence · '+step):add(a,'section',(p.proof[i]?'✓ ':'')+step)
+        const position='Milestone '+(i+1)+' · '+step
+        const label=uniqueStep(step)<0?position:step
+        const row=invalid?add(a,'aside','Invalid evidence · '+label):add(a,'section',(p.proof[i]?'✓ ':'')+label)
         if(i===firstOpen){
           row.tabIndex=-1
           jump.onclick=()=>{
@@ -525,11 +533,13 @@ class ProjectDesk extends HTMLElement {
           }else add(a,'small','No automatic check')
           const drafts=draftsFor(p)
           const entry=form(a,'Evidence for '+step,v=>{
+            if(busy||!dialog.open||!entry.isConnected||projects[index]!==p||Object.hasOwn(p.proof,i))return
             drafts.delete(i)
             p.proof[i]=v
-            save(step+' · '+v)
+            save('Manually verified · '+position+' · '+v)
           },'Verify')
           const field=entry.children[0]
+          field.setAttribute('aria-label','Evidence for '+label)
           field.value=drafts.get(i)??''
           field.oninput=()=>{
             if(field.value)drafts.set(i,field.value)

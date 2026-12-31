@@ -493,6 +493,42 @@ const empty={...dashboard,steps:[],proof:{}}
  assert.equal(writes.length,start+2)
  discardAndClose()
 }
+// Legacy boards can have repeated names. A manual verification must identify
+// its storage position even after queue sorting, filtering and a stale save.
+{
+ const project={...empty,priority:false,steps:['Review','Review'],proof:{},history:[]}
+ const event='Manually verified · Milestone 2 · Review · Checked locally'
+ for(const stale of [false,true]){
+   data={revision:'old',projects:[project,null,{...structuredClone(project),priority:true}]}
+   await open()
+   const forms=a.all().filter(x=>x.children[0]?.placeholder==='Evidence for Review')
+   const labels=a.all().map(x=>x.textContent)
+   const count=writes.length
+   if(stale)data.revision='newer'
+   const before=structuredClone(data)
+   const verify=forms[1]
+   verify.children[0].value='Checked locally'
+   verify.onsubmit({preventDefault(){}})
+   await tick()
+   const sent=writes.at(-1).patch.projects
+   assert.ok(sent[2].history[0].endsWith(' · '+event))
+   assert.deepEqual(sent[2],{...before.projects[2],proof:{1:'Checked locally'},history:[sent[2].history[0]]})
+   assert.deepEqual(sent.slice(0,2),before.projects.slice(0,2))
+   assert.ok(labels.includes('Project 3 · '+project.name))
+   assert.ok(labels.includes('Milestone 2 · Review'))
+   if(stale){
+     assert.deepEqual(data,before)
+     assert.ok(a.all().some(x=>x.textContent==='Project 3 · '+project.name+' · '+event))
+     discardAndClose()
+   }else{
+     assert.deepEqual(data.projects,sent)
+     assert.ok(a.all().some(x=>x.textContent==='✓ Milestone 2 · Review'))
+   }
+   verify.onsubmit({preventDefault(){}})
+   await tick()
+   assert.equal(writes.length,count+1)
+ }
+}
 // A long audit trail must not bury the first unfinished milestone. Jump by
 // position, even if a saved board has repeated labels, without starting work.
 {
@@ -501,7 +537,7 @@ const empty={...dashboard,steps:[],proof:{}}
  const start=writes.length
  const shortcut=()=>a.all().find(el=>el.className==='jump')
  for(const [patch,target] of [
-   [{},'Review'],[{proof:{0:log,1:false}},'Invalid evidence · Review'],
+   [{},'Milestone 2 · Review'],[{proof:{0:log,1:false}},'Invalid evidence · Milestone 2 · Review'],
    [{paused:true}],[{question:'Wait?'}],[{proof:{0:log,1:'ok',2:'ok'}}],[{steps:[]}]
  ]){
    data.projects=[{...project,...patch}]
