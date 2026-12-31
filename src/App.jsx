@@ -20664,6 +20664,26 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
     return clean
   }
 
+  function renderPleadingLinks(source, parties = null) {
+    const assigned = new Set((parties || []).flatMap(p => Object.values(p.associated_pleadings || {}).flatMap(f => [f?.driveItemId, f?.webUrl].filter(Boolean))))
+    const rows = pleadingFamilies(source).flatMap(group => [...group.entries].reverse().map(entry => ({ ...entry, latest: entry === group.primary })))
+      .filter(({ filing }) => !assigned.has(filing.driveItemId) && !assigned.has(filing.webUrl))
+    if (!rows.length) return parties ? null : <div style={{ padding: '8px 4px', fontSize: 12, color: '#64748b' }}>No pleadings linked</div>
+    return (
+      <section style={{ marginTop: 8, padding: '0 5px', fontSize: 12, whiteSpace: 'normal', overflowWrap: 'anywhere', maxWidth: 330 }}>
+        <strong style={{ color: parties ? '#92400e' : '#334155' }}>{parties ? 'Filer needs review' : 'Pleadings'} ({rows.length})</strong>
+        {rows.map(({ filing, family, version, slotKey, latest }) => {
+          const label = pleadingVersionLabel(family, version)
+          return <div key={slotKey} style={{ borderTop: '1px solid #e2e8f0', marginTop: 5, paddingTop: 5, lineHeight: 1.4 }}>
+            <div style={{ color: '#475569', fontWeight: latest ? 700 : 400 }}>{label}{filing.date ? ' · ' + filing.date : ''}</div>
+            {/^https?:\/\//i.test(filing.webUrl || '') ?
+              <a href={filing.webUrl} target="_blank" rel="noopener noreferrer" style={{ color: '#075985', textDecoration: 'underline' }}>{filing.name || 'Open ' + label}</a> :
+              <span>{filing.name} · Link unavailable</span>}
+          </div>
+        })}
+      </section>
+    )
+  }
   function renderLitigationPartyCell(matter, party, index, matterParties, correctableParties) {
     const isFilingFiler = String(party.id || '').startsWith('filing-filer-')
     const isDerived = party._derived === true && !isFilingFiler
@@ -20691,7 +20711,7 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
     const attorneyTypeOptions = (options('attorney_type') || []).length ? options('attorney_type') : ATTORNEY_TYPES.map((name) => ({ id: name, name }))
     const representation = representationFor(party)
     const verification = partyVerification(party)
-    const pleadingFamiliesList = pleadingFamilies(party.associated_pleadings)
+
     const isBlankSlot = isBlankPartyCell(party, { isAppointment, isFilingFiler, isDerived })
     const edit = (patch) => {
       if (isFilingFiler) {
@@ -20808,6 +20828,7 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
             <MioFilerCorrectionControl matterId={matter.id} filerId={party.filer_original_id} options={correctableParties} affectedCount={affectedCount} onApply={applyFilerCorrection} />
             <div style={{ fontSize: 11, color: '#64748b' }}>Original filer identity is preserved separately on the filings.</div>
           </div>
+        {renderPleadingLinks(party.associated_pleadings)}
         </td>
       )
     }
@@ -20865,18 +20886,18 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
                   ) : (
                     <div style={{ fontSize: 11, color: '#94a3b8' }}>Attorney not recorded</div>
                   )}
-                  {pleadingFamiliesList.map((family) => (
-                    <div key={family.family} style={{ display: 'grid', gap: 1 }}>
-                      {family.primary?.filing?.webUrl ? (
-                        <a href={family.primary.filing.webUrl} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()} style={{ fontSize: 11, fontWeight: 700 }} title={family.primary.filing.name}>{pleadingVersionLabel(family.family, family.primary.version)}</a>
-                      ) : (
-                        <span style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>{pleadingVersionLabel(family.family, family.primary?.version ?? 0)}</span>
-                      )}
-                      {family.entries.filter((entry) => entry !== family.primary).map((entry) => (
-                        entry.filing?.webUrl ? <a key={entry.slotKey} href={entry.filing.webUrl} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()} style={{ fontSize: 10, color: '#64748b' }} title={entry.filing.name}>{pleadingVersionLabel(family.family, entry.version)}</a> : null
-                      ))}
-                    </div>
-                  ))}
+
+
+
+
+
+
+
+
+
+
+
+
                 </div>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
@@ -20974,6 +20995,7 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
             </>
           )}
         </div>
+        {renderPleadingLinks(party.associated_pleadings)}
       </td>
     )
   }
@@ -21005,7 +21027,7 @@ ${documentLitigationPlacementSummary(doc.id)}`} style={{ border: placements.leng
         <p style={{ color: '#64748b' }}>One row per matter. These parties create the subcolumns inside every Litigation Track. Each matter starts with six party slots and can add more.</p>
         {renderMatterSettingsFilterBar(litigationPartyTableFilters, setLitigationPartyTableFilters, { searchPlaceholder: 'Filter matters, parties, attorneys, or emails...' })}
         <div style={{ marginBottom: 7, color: '#64748b', fontSize: 12 }}><strong style={{ color: '#334155' }}>{allRows.length}</strong> matter{allRows.length === 1 ? '' : 's'} shown{totalPages > 1 ? ` - page ${page} of ${totalPages}` : ''}</div>
-        <div style={{ overflowX: 'auto', maxHeight: embedded ? 500 : undefined, overflowY: embedded ? 'auto' : undefined, border: '1px solid #cbd5e1', borderRadius: 8 }}><table style={{ borderCollapse: 'collapse', minWidth: 300 + maxPartyColumns * 285, width: '100%', background: '#fff' }}><thead><tr><th style={{ position: 'sticky', left: 0, top: 0, zIndex: 4, background: '#e2e8f0', minWidth: 280, padding: 8, textAlign: 'left', borderRight: '2px solid #94a3b8' }}>Matter</th>{Array.from({ length: maxPartyColumns }, (_, index) => <th key={index} style={{ minWidth: 285, padding: 8, background: '#f8fafc', borderRight: '1px solid #cbd5e1', position: embedded ? 'sticky' : undefined, top: embedded ? 0 : undefined, zIndex: embedded ? 3 : undefined }}>Party {index + 1}</th>)}<th style={{ minWidth: 110, background: '#e2e8f0', position: embedded ? 'sticky' : undefined, top: embedded ? 0 : undefined, zIndex: embedded ? 3 : undefined }}>Actions</th></tr></thead><tbody>{pageRows.map((item) => { const matter = item.matter; const parties = padParties(matter.id, item.parties); return <tr key={matter.id}><td style={{ position: 'sticky', left: 0, zIndex: 2, background: '#fff', padding: 8, borderTop: '1px solid #e2e8f0', borderRight: '2px solid #94a3b8', verticalAlign: 'top' }}><strong>{matterName(matter.id)}</strong><div style={{ color: '#64748b', fontSize: 11, marginTop: 3 }}>{matter.cause_number || 'No cause number'}</div><div style={{ color: '#64748b', fontSize: 10 }}>{matter.matter_type || ''}{matter.case_status ? ` · ${matter.case_status}` : ''}{matter.matter_status ? ` · ${matter.matter_status}` : ''}{matterWithdrawalStatus(matter) === 'withdrawing' ? ' · Withdrawing' : ''}</div></td>{(() => { const mp = parties.filter((p) => p.source !== 'appointment' && !String(p.id || '').startsWith('filing-filer-') && (p.name || p.role)); const cp = (litigationPartiesIndex.get(String(matter.id)) || { correctable: [] }).correctable; return parties.map((party, index) => renderLitigationPartyCell(matter, party, index, mp.filter((p) => String(p.id) !== String(party.id)), cp.filter((p) => String(p.id) !== String(party.id)))) })()}<td style={{ padding: 8, borderTop: '1px solid #e2e8f0', verticalAlign: 'top', whiteSpace: 'nowrap' }}><button type="button" onClick={() => addLitigationMatterParty(matter.id)}>+ Add party</button><button type="button" onClick={() => addLitigationMatterAppointment(matter.id)} style={{ marginLeft: 6 }}>+ Add appointment</button><button type="button" onClick={() => runMatterPartyScan(matter.id)} style={{ marginLeft: 6, fontWeight: 700, background: '#0f766e', color: '#fff', border: 0 }}>Scan e-file folder</button></td></tr>})}</tbody></table></div>
+        <div style={{ overflowX: 'auto', maxHeight: embedded ? 500 : undefined, overflowY: embedded ? 'auto' : undefined, border: '1px solid #cbd5e1', borderRadius: 8 }}><table style={{ borderCollapse: 'collapse', minWidth: 300 + maxPartyColumns * 285, width: '100%', background: '#fff' }}><thead><tr><th style={{ position: 'sticky', left: 0, top: 0, zIndex: 4, background: '#e2e8f0', minWidth: 280, padding: 8, textAlign: 'left', borderRight: '2px solid #94a3b8' }}>Matter</th>{Array.from({ length: maxPartyColumns }, (_, index) => <th key={index} style={{ minWidth: 285, padding: 8, background: '#f8fafc', borderRight: '1px solid #cbd5e1', position: embedded ? 'sticky' : undefined, top: embedded ? 0 : undefined, zIndex: embedded ? 3 : undefined }}>Party {index + 1}</th>)}<th style={{ minWidth: 110, background: '#e2e8f0', position: embedded ? 'sticky' : undefined, top: embedded ? 0 : undefined, zIndex: embedded ? 3 : undefined }}>Actions</th></tr></thead><tbody>{pageRows.map((item) => { const matter = item.matter; const parties = padParties(matter.id, item.parties); return <tr key={matter.id}><td style={{ position: 'sticky', left: 0, zIndex: 2, background: '#fff', padding: 8, borderTop: '1px solid #e2e8f0', borderRight: '2px solid #94a3b8', verticalAlign: 'top' }}><strong>{matterName(matter.id)}</strong><div style={{ color: '#64748b', fontSize: 11, marginTop: 3 }}>{matter.cause_number || 'No cause number'}</div><div style={{ color: '#64748b', fontSize: 10 }}>{matter.matter_type || ''}{matter.case_status ? ` · ${matter.case_status}` : ''}{matter.matter_status ? ` · ${matter.matter_status}` : ''}{matterWithdrawalStatus(matter) === 'withdrawing' ? ' · Withdrawing' : ''}</div>{renderPleadingLinks(matterExtraInfoById[matter.id]?.approved_pleadings, parties)}</td>{(() => { const mp = parties.filter((p) => p.source !== 'appointment' && !String(p.id || '').startsWith('filing-filer-') && (p.name || p.role)); const cp = (litigationPartiesIndex.get(String(matter.id)) || { correctable: [] }).correctable; return parties.map((party, index) => renderLitigationPartyCell(matter, party, index, mp.filter((p) => String(p.id) !== String(party.id)), cp.filter((p) => String(p.id) !== String(party.id)))) })()}<td style={{ padding: 8, borderTop: '1px solid #e2e8f0', verticalAlign: 'top', whiteSpace: 'nowrap' }}><button type="button" onClick={() => addLitigationMatterParty(matter.id)}>+ Add party</button><button type="button" onClick={() => addLitigationMatterAppointment(matter.id)} style={{ marginLeft: 6 }}>+ Add appointment</button><button type="button" onClick={() => runMatterPartyScan(matter.id)} style={{ marginLeft: 6, fontWeight: 700, background: '#0f766e', color: '#fff', border: 0 }}>Scan e-file folder</button></td></tr>})}</tbody></table></div>
         {!allRows.length && <div style={{ color: '#64748b', textAlign: 'center', padding: 12 }}>No matters match the selected filters.</div>}
         {totalPages > 1 && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
