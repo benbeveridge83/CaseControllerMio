@@ -291,10 +291,13 @@ class ProjectDesk extends HTMLElement {
     const archiveMarker='\nPrevious evidence\n'
     function showActivity(a,event){
       const split=event.indexOf(archiveMarker)
-      if(split<0||!/^\S+ · Reopened · Milestone \d+ · /.test(event))return add(a,'p',event)
+      if(split<0)return add(a,'p',event)
+      const heading=event.slice(0,split)
+      if(!/^\S+ · Reopened · Milestone \d+ · /.test(heading)
+        &&!/^\S+ · Archived unmatched evidence · Position \d+$/.test(heading))return add(a,'p',event)
       const panel=add(a,'details','')
       panel.className='archive'
-      add(panel,'summary',event.slice(0,split)+' · View previous evidence')
+      add(panel,'summary',heading+' · View previous evidence')
       add(panel,'p',event.slice(split+archiveMarker.length))
     }
     function status(p){
@@ -527,6 +530,23 @@ class ProjectDesk extends HTMLElement {
           }
         }
       })
+      // Only the next position blocks an append. Keep the original JSON
+      // value in Activity, separate from the new milestone and its draft.
+      const slot=p.steps.length
+      if(Object.hasOwn(p.proof,slot)){
+        const review=add(a,'details','')
+        add(review,'summary','Review unmatched evidence at position '+(slot+1))
+        add(review,'p','No milestone owns this saved value. Move it to Activity before adding a milestone. Your draft will stay here.')
+        const previous=JSON.stringify(p.proof[slot])
+        add(review,'p',previous)
+        const move=add(review,'button','Move unmatched evidence to Activity')
+        move.onclick=()=>{
+          if(busy||!dialog.open||!move.isConnected||projects[index]!==p)return
+          if(p.steps.length!==slot||!Object.hasOwn(p.proof,slot))return
+          delete p.proof[slot]
+          save('Archived unmatched evidence · Position '+(slot+1)+archiveMarker+previous)
+        }
+      }
       nameForm(a,p,'New milestone',v=>{
         if(p.steps.includes(v))return 'This milestone name is already in use. Choose another name.'
         // Proof is indexed by position. Never attach an old value to a new step.

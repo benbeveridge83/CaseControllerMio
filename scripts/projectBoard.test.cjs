@@ -545,6 +545,51 @@ for(const evidence of ['from an old step',null,false,{},' ']){
  assert.ok(a.all().some(x=>x.textContent.includes('unmatched evidence')))
  assert.deepEqual(run(data.projects,assert.fail).changes,[])
 }
+// Review the occupied slot before freeing it. Archiving must never create a
+// milestone, release a hold, or reuse that proof when the name is submitted.
+{
+ const archive=()=>a.all().find(x=>x.textContent==='Move unmatched evidence to Activity')
+ const field=()=>a.all().find(x=>x.placeholder==='New milestone')
+ for(const evidence of ['<b>old</b>\nPrevious evidence\nnext',null,false,0,['old'],{value:1},' ']){
+   const project={...empty,steps:['Existing'],proof:{0:'Keep',1:evidence,4:'Later'},paused:true,question:'Wait?',history:['Prior']}
+   data={revision:'occupied',projects:[project,bridge]}
+   await open()
+   const start=writes.length
+   field().value=syntax
+   field().oninput()
+   await submitName('New milestone',syntax)
+   assert.equal(writes.length,start)
+   assert.ok(archive(),'missing recovery for unmatched evidence')
+   assert.ok(a.all().some(x=>x.textContent===JSON.stringify(evidence)))
+   archive().onclick()
+   await tick()
+   assert.deepEqual(writes.slice(start),[{revision:'occupied',patch:data}])
+   assert.deepEqual(data.projects[1],bridge)
+   const saved=data.projects[0]
+   assert.deepEqual(saved,{...project,proof:{0:'Keep',4:'Later'},history:[saved.history[0],'Prior']})
+   assert.ok(saved.history[0].endsWith('Archived unmatched evidence · Position 2\nPrevious evidence\n'+JSON.stringify(evidence)))
+   const archived=a.all().find(x=>x.className==='archive')
+   assert.deepEqual(JSON.parse(archived.children[1].textContent),evidence)
+   assert.equal(archive(),undefined)
+   assert.equal(field().value,syntax)
+   assert.doesNotMatch(JSON.stringify(writes.at(-1)),/Check dashboard syntax/)
+   await submitName('New milestone',syntax)
+   assert.deepEqual(data.projects[0].steps,['Existing',syntax])
+   assert.deepEqual(data.projects[0].proof,saved.proof)
+   assert.deepEqual(run(data.projects,assert.fail).changes,[])
+ }
+ data={revision:'occupied',projects:[{...empty,proof:{0:'old'}}]}
+ await open()
+ const start=writes.length
+ data={revision:'newer',projects:[{...empty,steps:[syntax],proof:{0:'new proof'}}]}
+ const latest=structuredClone(data)
+ archive().onclick()
+ await tick()
+ assert.equal(d.nodes['header span'].textContent,'Save unconfirmed')
+ assert.deepEqual(data,latest)
+ assert.equal(writes.length,start+1)
+ discardAndClose()
+}
 // A project name belongs to the board. Milestone names belong to individual records.
 {
  data={revision:'names',projects:[structuredClone(empty),structuredClone(empty)]}
