@@ -590,6 +590,41 @@ for(const evidence of ['from an old step',null,false,{},' ']){
  assert.equal(writes.length,start+1)
  discardAndClose()
 }
+// Clearing an invalid value must retain the original JSON and its exact position,
+// even for duplicate labels. Only an explicit decision may release the hold.
+{
+ const clear=()=>a.all().find(x=>x.textContent==='Clear invalid evidence')
+ for(const value of [null,false,0,'  ',['old'],{note:'<b>old</b>\nPrevious evidence\nnext'}]){
+   const project={...waiting,steps:[syntax,syntax],proof:{0:'Keep',1:value},paused:true,history:['Prior']}
+   data={revision:'invalid',projects:[project,bridge]}
+   await open()
+   const start=writes.length
+   const button=clear()
+   button.onclick()
+   await tick()
+   const saved=data.projects[0]
+   assert.ok(saved.history[0].endsWith('Cleared invalid evidence · Milestone 2 · '+syntax+'\nPrevious evidence\n'+JSON.stringify(value)))
+   assert.deepEqual(saved,{...project,proof:{0:'Keep'},history:[saved.history[0],'Prior']})
+   assert.deepEqual(data.projects[1],bridge)
+   const archive=a.all().find(x=>x.className==='archive')
+   assert.deepEqual(JSON.parse(archive.children[1].textContent),value)
+   button.onclick()
+   await tick()
+   assert.deepEqual(writes.slice(start),[{revision:'invalid',patch:data}])
+   assert.deepEqual(run(data.projects,assert.fail).changes,[])
+ }
+ data={revision:'invalid',projects:[{...waiting,proof:{0:{original:1}}}]}
+ await open()
+ assert.ok(a.all().some(x=>x.textContent==='{"original":1}'))
+ data={revision:'newer',projects:[{...waiting,proof:{0:'Verified elsewhere'}}]}
+ const latest=structuredClone(data)
+ clear().onclick()
+ await tick()
+ assert.equal(d.nodes['header span'].textContent,'Save unconfirmed')
+ assert.deepEqual(data,latest)
+ assert.ok(a.all().some(x=>x.textContent.endsWith('\nPrevious evidence\n{"original":1}')))
+ discardAndClose()
+}
 // A project name belongs to the board. Milestone names belong to individual records.
 {
  data={revision:'names',projects:[structuredClone(empty),structuredClone(empty)]}

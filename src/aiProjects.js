@@ -293,7 +293,7 @@ class ProjectDesk extends HTMLElement {
       const split=event.indexOf(archiveMarker)
       if(split<0)return add(a,'p',event)
       const heading=event.slice(0,split)
-      if(!/^\S+ · Reopened · Milestone \d+ · /.test(heading)
+      if(!/^\S+ · (?:Reopened|Cleared invalid evidence) · Milestone \d+ · /.test(heading)
         &&!/^\S+ · Archived unmatched evidence · Position \d+$/.test(heading))return add(a,'p',event)
       const panel=add(a,'details','')
       panel.className='archive'
@@ -488,9 +488,16 @@ class ProjectDesk extends HTMLElement {
           }
         }
         if(invalid){
-          add(row,'button','Clear invalid evidence').onclick=()=>{
+          const previous=JSON.stringify(p.proof[i])
+          const clear=add(row,'button','Clear invalid evidence')
+          const review=add(row,'details','')
+          add(review,'summary','Review saved value for milestone '+(i+1))
+          add(review,'p',previous)
+          add(row,'small','Clearing moves this value to Activity. It does not count as verification.')
+          clear.onclick=()=>{
+            if(busy||!dialog.open||!clear.isConnected||projects[index]!==p||!invalidEvidence(p,i))return
             delete p.proof[i]
-            save('Cleared invalid evidence · '+step)
+            save('Cleared invalid evidence · Milestone '+(i+1)+' · '+step+archiveMarker+previous)
           }
           return
         }

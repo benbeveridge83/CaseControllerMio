@@ -132,6 +132,7 @@ test('CLI withholds proof for empty, skipped or TODO tests until reviewed and re
    return JSON.parse(r.stdout)
  }
  const partial=['skip','todo','describe.skip'].map(mode=>first+"test."+mode+"('second',()=>{})")
+ const holds=[]
  for(const [source,reason] of [
    ['', 'No file summary'], ["console.log('passed')", 'No file summary'],
    ["process.exit(0)", 'No file summary'],
@@ -151,11 +152,27 @@ test('CLI withholds proof for empty, skipped or TODO tests until reviewed and re
      assert.doesNotMatch(message,/PRIVATE_NAME/)
    }
    assert.deepEqual(p.proof,{})
-   writeFileSync(file,first+"test('second',()=>{})")
-   assert.deepEqual(invoke(held,0),{...held,changes:[]})
-   p.question=''
-   const done=invoke(held,0)
-   assert.deepEqual(done.changes.map(c=>c.status),['passed','passed'])
-   assert.deepEqual(invoke(done,0),{...done,changes:[]})
+   assert.equal(held.revision,board.revision)
+   holds.push(held)
  }
+ // The runner executes this suite under its own timeout. Check every hold
+ // in process (including zero dispatches), then exercise the shared repaired
+ // fixture end to end once instead of spawning the same CLI chain seven times.
+ for(const {projects} of holds){
+   assert.deepEqual(run(projects,assert.fail),{projects,changes:[]})
+   const released=structuredClone(projects)
+   released[0].question=''
+   const calls=[]
+   const result=run(released,file=>{calls.push(file);return 'passed'})
+   assert.deepEqual(calls,['scripts/projectBoard.test.cjs','src/aiProjects.js'])
+   assert.deepEqual(result.changes.map(c=>c.status),['passed','passed'])
+   assert.deepEqual(run(result.projects,assert.fail),{projects:result.projects,changes:[]})
+ }
+ writeFileSync(file,first+"test('second',()=>{})")
+ const held=holds.at(-1)
+ assert.deepEqual(invoke(held,0),{...held,changes:[]})
+ held.projects[0].question=''
+ const done=invoke(held,0)
+ assert.deepEqual(done.changes.map(c=>c.status),['passed','passed'])
+ assert.deepEqual(invoke(done,0),{...done,changes:[]})
 })
