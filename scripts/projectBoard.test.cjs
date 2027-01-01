@@ -675,6 +675,61 @@ for(const evidence of ['from an old step',null,false,{},' ']){
  assert.equal(writes.length,start+1)
  discardAndClose()
 }
+// Clearing a bad result can unblock later jobs too. Offer an atomic hold
+// before the runner has opened a question, and retain the ordinary repair.
+{
+ const first='Check decisions, revisions and receipts'
+ const bad={old:'<b>invalid</b>\nPrevious evidence\nnext'}
+ const project={...empty,steps:[syntax,first,'Manual'],proof:{1:bad,2:'Keep'},history:['Prior']}
+ const option=()=>a.all().find(el=>el.textContent==='Clear and pause')
+ const eligible=ps=>run(ps,()=> 'passed').changes.map(c=>c.step)
+ for(const mode of ['hold','stale','clear']){
+   data={revision:'invalid',projects:[project,bridge]}
+   await open()
+   const start=writes.length
+   assert.ok(option(),'allow a hold when repairing the first automatic job')
+   const note=a.all().find(el=>el.placeholder==='Work note')
+   note.value='Local note'
+   note.oninput()
+   if(mode==='stale')data.revision='changed'
+   const remote=structuredClone(data)
+   const hold=mode!=='clear'
+   const button=hold?option():a.all().find(el=>el.textContent==='Clear invalid evidence')
+   button.onclick()
+   await tick()
+   button.onclick()
+   await tick()
+   assert.equal(writes.length,start+1)
+   const {revision,patch}=writes.at(-1)
+   assert.equal(revision,'invalid')
+   assert.notEqual(patch.revision,revision)
+   const event=patch.projects[0].history[0]
+   assert.ok(event.endsWith('Cleared invalid evidence'+(hold?' and paused':'')+' · Milestone 2 · '+first+'\nPrevious evidence\n'+JSON.stringify(bad)))
+   assert.deepEqual(patch.projects,[{...project,proof:{2:'Keep'},history:[event,'Prior'],...(hold?{paused:true}:{})},bridge])
+   assert.deepEqual(eligible(patch.projects),hold?[]:[first,syntax])
+   if(mode==='stale'){
+     assert.deepEqual(data,remote)
+     assert.equal(d.nodes['header span'].textContent,'Save unconfirmed')
+     assert.ok(a.all().some(el=>el.textContent==='Local note'))
+   }else{
+     assert.deepEqual(data,patch)
+     assert.deepEqual(JSON.parse(a.all().find(el=>el.className==='archive').children[1].textContent),bad)
+     if(hold){
+       a.all().find(el=>el.textContent==='Resume').onclick()
+       await tick()
+       assert.deepEqual(eligible(data.projects),[first,syntax])
+     }
+   }
+   discardAndClose()
+ }
+ for(const projects of [[{...project,paused:true}],[{...project,question:'Wait?'}],
+   [project,{name:project.name}],[{...project,steps:[syntax,first,first]}],
+   [{...project,steps:[syntax,'Manual']}]]){
+   data={revision:'held',projects}
+   await open()
+   assert.equal(option(),undefined)
+ }
+}
 // Clearing an invalid value must retain the original JSON and its exact position,
 // even for duplicate labels. Only an explicit decision may release the hold.
 {

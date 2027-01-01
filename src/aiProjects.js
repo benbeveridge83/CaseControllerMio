@@ -294,7 +294,7 @@ class ProjectDesk extends HTMLElement {
       const split=event.indexOf(archiveMarker)
       if(split<0)return add(a,'p',event)
       const heading=event.slice(0,split)
-      if(!/^\S+ · (?:Reopened(?: and paused)?|Cleared invalid evidence) · Milestone \d+ · /.test(heading)
+      if(!/^\S+ · (?:Reopened|Cleared invalid evidence)(?: and paused)? · Milestone \d+ · /.test(heading)
         &&!/^\S+ · Archived unmatched evidence · Position \d+$/.test(heading))return add(a,'p',event)
       const panel=add(a,'details','')
       panel.className='archive'
@@ -510,18 +510,38 @@ class ProjectDesk extends HTMLElement {
             row.scrollIntoView({block:'center'})
           }
         }
+        const automatic=projectJobs.some(([name,label])=>name===p.name&&label===step)
+        // Removing either kind of evidence can make the job eligible. Let
+        // the user pause in the same write, before a runner can see the gap.
+        function removalActions(previous){
+          const canRun=automatic&&!checkHold(projects,p,step)
+          const actions=canRun?add(row,'div',''):row
+          function action(caption,pause){
+            const button=add(actions,'button',caption)
+            button.onclick=()=>{
+              if(busy||!dialog.open||!button.isConnected||projects[index]!==p)return
+              if(invalid?!invalidEvidence(p,i):!hasEvidence(p,i))return
+              delete p.proof[i]
+              if(pause)p.paused=true
+              const event=invalid?'Cleared invalid evidence':'Reopened'
+              save(event+(pause?' and paused':'')+' · '+position+archiveMarker+previous)
+            }
+          }
+          action(invalid?'Clear invalid evidence':'Reopen',false)
+          if(canRun){
+            row.className='reopen'
+            action(invalid?'Clear and pause':'Reopen and pause',true)
+          }
+          return canRun
+        }
         if(invalid){
           const previous=JSON.stringify(p.proof[i])
-          const clear=add(row,'button','Clear invalid evidence')
+          const canRun=removalActions(previous)
           const review=add(row,'details','')
           add(review,'summary','Review saved value for milestone '+(i+1))
           add(review,'p',previous)
           add(row,'small','Clearing moves this value to Activity. It does not count as verification.')
-          clear.onclick=()=>{
-            if(busy||!dialog.open||!clear.isConnected||projects[index]!==p||!invalidEvidence(p,i))return
-            delete p.proof[i]
-            save('Cleared invalid evidence · Milestone '+(i+1)+' · '+step+archiveMarker+previous)
-          }
+          if(canRun)add(row,'small','Clearing can release this and later checks. Clear and pause holds all automatic checks for this project until you resume.')
           return
         }
         // An imported receipt can replace a manual field while it has a draft.
@@ -531,25 +551,8 @@ class ProjectDesk extends HTMLElement {
           add(copy,'summary','Copy unsent evidence before reloading')
           add(copy,'p',pending)
         }
-        const automatic=projectJobs.some(([name,label])=>name===p.name&&label===step)
         if(p.proof[i]){
-          // Offer an atomic hold only if removing this proof enables the job.
-          const eligibleOnReopen=automatic&&!checkHold(projects,p,step)
-          const actions=eligibleOnReopen?add(row,'div',''):row
-          function reopen(caption,pause){
-            const button=add(actions,'button',caption)
-            button.onclick=()=>{
-              if(busy||!dialog.open||!button.isConnected||projects[index]!==p||!hasEvidence(p,i))return
-              const previous=p.proof[i]
-              delete p.proof[i]
-              if(pause)p.paused=true
-              save((pause?'Reopened and paused':'Reopened')+' · '+position+archiveMarker+previous)
-            }
-          }
-          reopen('Reopen',false)
-          if(eligibleOnReopen){
-            row.className='reopen'
-            reopen('Reopen and pause',true)
+          if(removalActions(p.proof[i])){
             add(a,'small','Reopen makes this check eligible again. Reopen and pause holds all automatic checks for this project until you resume.')
           }
           showProof(a,p.proof[i],i)
