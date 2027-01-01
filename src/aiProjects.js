@@ -19,7 +19,7 @@ class ProjectDesk extends HTMLElement {
     main{display:grid;grid-template-columns:32% 1fr;height:calc(100% - 74px)}nav,article{padding:18px;overflow:auto;overflow-wrap:anywhere}nav{background:#eef4f6}nav button{display:block;width:100%;text-align:left;margin:6px 0}
     [aria-current=true]{border-color:#147b71;background:#daf4ed}small{display:block;font-weight:400;color:#466578}
     input{min-width:0;flex:1}form,section{margin:12px 0}progress{accent-color:#147b71;width:100%}h2{margin:0}h3{margin-bottom:4px}section{justify-content:space-between}aside{background:#fff5dc;padding:12px;border-radius:8px}
-    aside form,.naming{flex-wrap:wrap}aside form input,.naming [role=alert]{flex-basis:100%}aside form button+button{background:white;color:#125853;border-color:#125853}
+    aside form,.naming{flex-wrap:wrap}aside form input,.naming small{flex-basis:100%}aside form button+button,.naming button+button{background:white;color:#125853;border-color:#125853}
     button:disabled{cursor:not-allowed;background:#e4e9ec;color:#455664;outline:none}
     details{margin-top:16px}summary{cursor:pointer;font-weight:600}details p{white-space:pre-wrap}
     .proof{margin:0 0 12px;color:#466578}.proof summary,.jump{color:#125853}
@@ -255,13 +255,16 @@ class ProjectDesk extends HTMLElement {
         else drafts.delete(p)
       }
     }
-    function nameForm(parent,owner,label,validate,append){
+    function nameForm(parent,owner,label,validate,append,canSchedule){
       let warning
-      const f=form(parent,label,value=>{
+      const f=form(parent,label,(value,submitter)=>{
+        if(busy||!dialog.open||!f.isConnected)return
         const problem=validate(value)
         if(!problem){
+          const pause=submitter?.value==='pause'
+          if(pause&&!canSchedule?.(value))return
           names.delete(owner)
-          return append(value)
+          return append(value,pause)
         }
         if(!warning){
           warning=add(f,'small','')
@@ -271,6 +274,21 @@ class ProjectDesk extends HTMLElement {
       })
       bindDraft(f,owner,names)
       f.className='naming'
+      if(!canSchedule)return
+      const field=f.children[0],remember=field.oninput
+      const pause=add(f,'button','Add and pause')
+      pause.value='pause'
+      const hint=add(f,'small','')
+      hint.setAttribute('role','status')
+      function preview(){
+        const value=field.value.trim()
+        const eligible=value&&!validate(value)&&canSchedule(value)
+        pause.hidden=pause.disabled=!eligible
+        hint.textContent=eligible?'Add makes this check eligible on the next cycle. Add and pause holds all automatic checks for this project until you resume.':''
+        hint.hidden=!eligible
+      }
+      field.oninput=()=>{remember();if(warning)warning.textContent='';preview()}
+      preview()
     }
     function hasEvidence(p,i){
       return typeof p.proof[i]==='string'&&p.proof[i].trim().length>0
@@ -600,7 +618,12 @@ class ProjectDesk extends HTMLElement {
         if(p.steps.includes(v))return 'This milestone name is already in use. Choose another name.'
         // Proof is indexed by position. Never attach an old value to a new step.
         if(Object.hasOwn(p.proof,p.steps.length))return 'Cannot add a milestone. Review unmatched evidence at position '+(p.steps.length+1)+' first.'
-      },v=>{p.steps.push(v);save('Added · '+v)})
+      },(v,pause)=>{
+        p.steps.push(v)
+        if(pause)p.paused=true
+        save((pause?'Added and paused':'Added')+' · '+v)
+      },v=>projectJobs.some(([name,step])=>name===p.name&&step===v)
+        &&!checkHold(projects,{...p,steps:[...p.steps,v]},v))
       add(a,'h3','Activity')
       draftForm(a,p,notes,'Work note',v=>save(v))
       p.history.forEach(v=>showActivity(a,v))

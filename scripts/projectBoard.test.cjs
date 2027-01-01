@@ -765,6 +765,69 @@ for(const evidence of ['from an old step',null,false,{},' ']){
  assert.ok(a.all().some(x=>x.textContent.endsWith('\nPrevious evidence\n{"original":1}')))
  discardAndClose()
 }
+// A new automatic milestone can become eligible on the first write.
+{
+ const form=()=>a.all().find(el=>el.children[0]?.placeholder==='New milestone')
+ const type=value=>{
+   const field=form().children[0]
+   field.value=value
+   field.oninput()
+ }
+ const option=()=>form().children.find(el=>el.textContent==='Add and pause'&&!el.hidden)
+ const submit=async()=>{
+   const submitter=option()
+   assert.ok(submitter,'eligible additions need a pause option')
+   form().onsubmit({preventDefault(){},submitter})
+   await tick()
+ }
+ const project={...empty,steps:['Manual'],proof:{0:'Keep'},history:['Prior']}
+ data={revision:'append',projects:[project,bridge]}
+ await open()
+ const start=writes.length
+ type('  '+syntax+'  ')
+ assert.ok(option())
+ assert.ok(form().children.some(el=>!el.hidden&&el.textContent.includes('next cycle')))
+ type('Manual follow-up')
+ assert.equal(option(),undefined)
+ type(syntax)
+ d.nodes.nav.children[2].onclick()
+ d.nodes.nav.children[1].onclick()
+ assert.equal(form().children[0].value,syntax)
+ assert.equal(writes.length,start)
+ await submit()
+ assert.deepEqual(writes.slice(start),[{revision:'append',patch:data}])
+ const saved=data.projects[0]
+ assert.deepEqual(saved,{...project,paused:true,steps:['Manual',syntax],history:[saved.history[0],'Prior']})
+ assert.ok(saved.history[0].endsWith('Added and paused · '+syntax))
+ assert.deepEqual(data.projects[1],bridge)
+ assert.deepEqual(run(data.projects,assert.fail).changes,[])
+ a.all().find(el=>el.textContent==='Resume').onclick()
+ await tick()
+ const result=run(data.projects,()=> 'passed')
+ assert.deepEqual(result.changes.map(x=>x.step),[syntax])
+ assert.deepEqual(run(result.projects,assert.fail).changes,[])
+ for(const patch of [{paused:true},{question:'Wait?'},{steps:[syntax]},
+   {proof:{1:'Unmatched'}},{steps:['Check decisions, revisions and receipts'],proof:{0:null}}]){
+   data={revision:'held',projects:[{...project,...patch}]}
+   await open()
+   type(syntax)
+   assert.equal(option(),undefined)
+ }
+ data={revision:'duplicate',projects:[project,{...project,history:null}]}
+ await open()
+ type(syntax)
+ assert.equal(option(),undefined)
+ data={revision:'stale-add',projects:[project]}
+ await open()
+ type(syntax)
+ data={revision:'newer',projects:[{...project,question:'Keep me'}]}
+ const latest=structuredClone(data)
+ await submit()
+ assert.deepEqual(data,latest)
+ assert.equal(d.nodes['header span'].textContent,'Save unconfirmed')
+ assert.ok(a.all().some(el=>el.textContent.endsWith('Added and paused · '+syntax)))
+ discardAndClose()
+}
 // A project name belongs to the board. Milestone names belong to individual records.
 {
  data={revision:'names',projects:[structuredClone(empty),structuredClone(empty)]}
