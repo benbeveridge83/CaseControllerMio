@@ -7,6 +7,13 @@ import {isReadableProject,projectJobs,checkHold} from '../src/projectRecord.mjs'
 // Resolve both the allowlisted files and their relative fixtures from this checkout.
 const checkout=fileURLToPath(new URL('../',import.meta.url))
 // Only these fixed explanations may reach the board. Never copy child output.
+const failureReasons=new Map([
+ ['tests-failed','One or more tests failed'],
+ ['tests-cancelled','Tests were canceled'],
+ ['failed-cancelled','Tests failed and others were canceled'],
+ ['file-failed','Test process failed without a file summary'],
+ ['process-failed','Test process reported a failure outside the test results']
+])
 const incompleteReasons=new Map([
  ['skipped','Skipped tests or suites'],
  ['todo','TODO tests or suites'],
@@ -22,7 +29,10 @@ function testFile(file){
    env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,TEMP:process.env.TEMP,TMP:process.env.TMP},
    encoding:'utf8'})
  if(r.error?.code==='ETIMEDOUT')return 'timeout'
- if(r.error||r.status!==0)return 'failed'
+ if(r.error)return 'failed'
+ // A nonzero exit can explain a failure, never turn it into a pass.
+ if(!syntax&&failureReasons.has(r.stdout))return r.stdout
+ if(r.status!==0)return 'failed'
  if(syntax)return 'passed'
  // A successful process exit alone allows skipped and TODO tests.
  return r.stdout==='passed'||incompleteReasons.has(r.stdout)?r.stdout:'incomplete'
@@ -55,13 +65,15 @@ export function run(board,execute=testFile,now=Date.now()){
    remaining--
    const retried=status==='timeout'&&remaining>0
    if(retried){status=execute(file);remaining--}
-   const detail=incompleteReasons.get(status)
-   if(detail)status='incomplete'
+   const failure=failureReasons.get(status)
+   const detail=failure||incompleteReasons.get(status)
+   if(failure)status='failed'
+   else if(detail)status='incomplete'
    if(status==='passed')p.proof[i]=file+' passed · '+at
    else {
      let reason='failed'
      if(status==='timeout')reason=retried?'timed out twice':'timed out'
-     if(detail)reason='is incomplete. '+detail
+     if(detail)reason=(failure?'failed. ':'is incomplete. ')+detail
      p.question=step+' '+reason+'. Review '+file+' before retrying.'
    }
    p.run={at,status}

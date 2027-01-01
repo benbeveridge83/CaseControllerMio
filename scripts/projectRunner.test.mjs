@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {run} from './projectRunner.mjs'
+import report from './projectTestReporter.mjs'
 function sample(){
  return [
  {name:'Mio project dashboard',steps:['Check dashboard syntax','Check decisions, revisions and receipts'],history:[],proof:{}},
@@ -113,7 +114,34 @@ test('projects unavailable in the dashboard cannot run or receive proof',()=>{
  }
 })
 
-test('CLI withholds proof for empty, skipped or TODO tests until reviewed and rerun',t=>{
+test('failure feedback uses fixed reasons and keeps the project on hold',async()=>{
+ const summary=(counts,file)=>({type:'test:summary',data:{file,success:false,counts}})
+ for(const [counts,reason] of [
+   [{failed:1,cancelled:0},'One or more tests failed'],
+   [{failed:0,cancelled:1},'Tests were canceled'],
+   [{failed:1,cancelled:1},'Tests failed and others were canceled'],
+   [{failed:0,cancelled:0},'Test process reported a failure outside the test results'],
+   [null,'Test process failed without a file summary']
+ ]){
+   const events=[{type:'test:fail',data:{name:'PRIVATE_NAME',details:{error:'PRIVATE_ERROR'}}}]
+   if(counts)events.push(summary(counts,'PRIVATE_PATH'))
+   events.push(summary(counts??{failed:1}))
+   const verdict=(await Array.fromAsync(report(events))).join('')
+   const [dashboard]=sample()
+   const held=run([dashboard],()=>verdict)
+   const [p]=held.projects
+   assert.equal(held.changes.length,1)
+   assert.equal(held.changes[0].status,'failed')
+   assert.equal(p.run.status,'failed')
+   assert.deepEqual(p.proof,{})
+   assert.ok(p.question.includes(reason),p.question)
+   assert.ok(p.history[0].includes(reason),p.history[0])
+   assert.doesNotMatch(JSON.stringify(held),/PRIVATE/)
+   assert.deepEqual(run(held.projects,assert.fail),{projects:held.projects,changes:[]})
+ }
+})
+
+test('CLI withholds proof for failed or incomplete tests until reviewed and rerun',t=>{
  const cwd=mkdtempSync(join(tmpdir(),'project-check-'))
  t.after(()=>rmSync(cwd,{recursive:true,force:true}))
  mkdirSync(join(cwd,'scripts'))
@@ -155,9 +183,18 @@ test('CLI withholds proof for empty, skipped or TODO tests until reviewed and re
    assert.equal(held.revision,board.revision)
    holds.push(held)
  }
+ // A failed test must keep its failure status even alongside skipped tests.
+ writeFileSync(file,first+"test.skip('later');test('PRIVATE_NAME',()=>{throw Error('PRIVATE_ERROR')})")
+ const failed=invoke({revision:'unchanged',projects:[sample()[0]]},1)
+ assert.equal(failed.projects[0].run.status,'failed')
+ assert.match(failed.projects[0].question,/One or more tests failed/)
+ assert.match(failed.projects[0].history[0],/One or more tests failed/)
+ assert.doesNotMatch(JSON.stringify(failed),/PRIVATE/)
+ assert.deepEqual(failed.projects[0].proof,{})
+ holds.push(failed)
  // The runner executes this suite under its own timeout. Check every hold
  // in process (including zero dispatches), then exercise the shared repaired
- // fixture end to end once instead of spawning the same CLI chain seven times.
+ // fixture end to end once instead of spawning the same CLI chain repeatedly.
  for(const {projects} of holds){
    assert.deepEqual(run(projects,assert.fail),{projects,changes:[]})
    const released=structuredClone(projects)
