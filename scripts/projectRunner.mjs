@@ -56,7 +56,7 @@ export function run(board,execute=testFile,now=Date.now()){
    // A stored value needs explicit review before a check can replace it.
    if(Object.hasOwn(p.proof,i)){
      p.question=step+' has invalid evidence. Clear it in Milestones and record a decision before retrying.'
-     p.run={at,status:'blocked'}
+     p.run={at,status:'blocked',step}
      p.history.unshift(at+' · '+step+' · blocked · invalid evidence')
      changes.push({name:p.name,step,status:'blocked'})
      continue
@@ -76,7 +76,7 @@ export function run(board,execute=testFile,now=Date.now()){
      if(detail)reason=(failure?'failed. ':'is incomplete. ')+detail
      p.question=step+' '+reason+'. Review '+file+' before retrying.'
    }
-   p.run={at,status}
+   p.run={at,status,step}
    p.history.unshift(at+' · '+step+' · '+(retried?'timeout · retry ':'')+status+(detail?' · '+detail:''))
    changes.push({name:p.name,step,status})
  }

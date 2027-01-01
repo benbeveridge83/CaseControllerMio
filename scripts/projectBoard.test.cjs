@@ -1179,6 +1179,61 @@ for(const [patch,extra,expected] of [
  assert.deepEqual(data,original)
 }
 const decisions='Check decisions, revisions and receipts'
+// Follow the last unsuccessful job by its allowlisted name. A question is
+// free text, and a manual verification can suppress the expected retry.
+{
+ const review=()=>a.all().find(el=>el.className==='jump')
+ const warned=()=>a.all().some(el=>el.textContent.includes('Saved evidence prevents an automatic retry'))
+ for(const status of ['failed','timeout','incomplete']){
+   const project={...empty,steps:['Manual',syntax,scheduling],history:[]}
+   const [held]=run([project],()=>status).projects
+   data.projects=[held]
+   const start=writes.length
+   await open()
+   assert.ok(review(),'a held check needs a link to its milestone')
+   assert.equal(held.run.step,scheduling)
+   assert.match(review().textContent,/milestone 3 · Check project scheduling/)
+   const row=a.all().find(el=>el.textContent===scheduling)
+   let focused=false
+   row.focus=()=>{focused=true}
+   row.scrollIntoView=()=>{}
+   review().onclick()
+   assert.ok(focused)
+   assert.equal(warned(),false)
+   assert.equal(writes.length,start)
+   assert.deepEqual(run(data.projects,assert.fail).changes,[])
+   const manual=a.all().find(el=>el.children[0]?.placeholder==='Evidence for '+scheduling)
+   manual.children[0].value='Reviewed manually'
+   manual.onsubmit({preventDefault(){}})
+   await tick()
+   assert.ok(warned())
+   assert.equal(data.projects[0].question,held.question)
+   assert.deepEqual(run(data.projects,assert.fail).changes,[])
+   assert.deepEqual(run([{...data.projects[0],question:''}],()=> 'passed').changes.map(c=>c.step),[syntax])
+   a.all().find(el=>el.textContent==='Reopen').onclick()
+   await tick()
+   assert.equal(warned(),false)
+   assert.deepEqual(run(data.projects,assert.fail).changes,[])
+   await answer('Answer and continue','Retry')
+   const done=run(data.projects,()=> 'passed')
+   assert.deepEqual(done.changes.map(c=>c.step),[scheduling,syntax])
+   assert.deepEqual(run(done.projects,assert.fail).changes,[])
+   data.projects=done.projects
+   await open()
+   assert.equal(warned(),false)
+   assert.match(review().textContent,/milestone 1 · Manual/)
+   for(const [patch,extra] of [
+     [{run:{at:held.run.at,status}}],[{run:{...held.run,step:'Manual'}}],
+     [{run:{...held.run,status:'passed'}}],[{steps:[scheduling,scheduling]}],
+     [{},[{...held,history:null}]]
+   ]){
+     data.projects=[{...held,...patch},...(extra??[])]
+     await open()
+     assert.equal(review(),undefined)
+     assert.equal(warned(),false)
+   }
+ }
+}
 // Before lifting a hold, show the same checks the runner could attempt.
 // A disabled action or a second hold must never promise a release.
 {

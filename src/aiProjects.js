@@ -427,7 +427,24 @@ class ProjectDesk extends HTMLElement {
       add(a,'h2',projectLabel(p,index))
       add(a,'strong',status(p))
       if(unavailable)add(a,'aside','Some projects have invalid saved data. They are hidden and will be preserved when you save.')
-      if(p.run)add(a,'small','Last check · '+p.run.status+' · '+p.run.at)
+      // Bind checks and imports to unique names even after a board reorder.
+      const positions=new Map()
+      p.steps.forEach((step,i)=>positions.set(step,positions.has(step)?-1:i))
+      const uniqueStep=label=>positions.get(label)??-1
+      const uniqueProject=projects.filter(x=>x?.name===p.name).length===1
+      // Resolve the saved job against this board. Never infer a retry target
+      // from question text, a stale position or a duplicate project.
+      let retry=-1
+      if(p.run){
+        const step=p.run.step
+        const known=uniqueProject&&projectJobs.some(([name,label])=>name===p.name&&label===step)
+        const i=known?uniqueStep(step):-1
+        add(a,'small','Last check · '+p.run.status+(i>=0?' · '+step:'')+' · '+p.run.at)
+        if(i>=0&&['failed','timeout','incomplete'].includes(p.run.status)){
+          retry=i
+          if(hasEvidence(p,i))add(a,'aside','Saved evidence prevents an automatic retry of milestone '+(i+1)+'. Reopen it if you want the check to run again.')
+        }
+      }
       if(p.steps.length){
         const bar=add(a,'progress','')
         bar.max=p.steps.length
@@ -479,7 +496,9 @@ class ProjectDesk extends HTMLElement {
       if(p.next)add(a,'aside','Next · '+p.next)
       if(active&&(eligible.length||repair>=0))showSchedule(a)
       // Prioritize the runner's first blocker over unrelated unfinished work.
-      const firstOpen=active&&repair<0?p.steps.findIndex((_,i)=>!hasEvidence(p,i)):repair
+      let firstOpen=repair
+      if(firstOpen<0&&p.question)firstOpen=retry
+      if(firstOpen<0&&active)firstOpen=p.steps.findIndex((_,i)=>!hasEvidence(p,i))
       let jump
       if(firstOpen>=0){
         jump=add(a,'button','Go to milestone '+(firstOpen+1)+' · '+p.steps[firstOpen])
@@ -512,13 +531,9 @@ class ProjectDesk extends HTMLElement {
       add(a,'small','Switching projects keeps unsent names, questions, decisions, evidence and work notes. Reloading the board clears them.')
       add(a,'h3','Milestones')
       add(a,'small','Equal weight. Verify saves evidence. Reopen moves previous evidence to Activity.')
-      // Bind imports to unique milestone names even after a board reorder.
-      const positions=new Map()
-      p.steps.forEach((step,i)=>positions.set(step,positions.has(step)?-1:i))
-      const uniqueStep=label=>positions.get(label)??-1
       const echo=uniqueStep('Check local echo and reversal')
       const restart=uniqueStep('Test restart recovery')
-      const importAt=p.name==='Cline bridge'&&projects.filter(x=>x?.name===p.name).length===1
+      const importAt=p.name==='Cline bridge'&&uniqueProject
         &&!p.paused&&!p.question&&echo>=0&&restart>=0
         &&!invalidEvidence(p,echo)&&!invalidEvidence(p,restart) ? (p.proof[echo]?restart:echo) : -1
       p.steps.forEach((step,i)=>{
