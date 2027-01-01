@@ -1450,4 +1450,63 @@ for(const [steps,invalid,eligible,held] of [
    assert.equal(review(),undefined)
  }
 }
+{
+ // A runner can advance the board while there are drafts in several projects.
+ const original=global.supabase.from
+ const reads=[]
+ let reply
+ const count=writes.length
+ data={revision:'local',projects:[bridge,other]}
+ const button=()=>a.all().find(x=>x.textContent==='Check for updates')
+ const feedback=()=>a.all().some(x=>x.textContent.includes('Board changed'))
+ const note=()=>a.all().find(x=>x.placeholder==='Work note')
+ await open()
+ assert.ok(button(),'missing revision check')
+ const project=selected()
+ note().value='unsent note'
+ note().oninput()
+ try{
+   global.supabase.from=()=>({
+     select(columns){reads.push(columns);return this},
+     eq(key,value){reads.push([key,value]);return this},
+     maybeSingle(){return reply()}
+   })
+   reply=()=>({data:{revision:'local'}})
+   await button().onclick()
+   assert.deepEqual(reads,['revision',['owner_id','owner']])
+   assert.ok(a.all().some(x=>x.textContent.includes('Board was current')))
+   for(const error of [()=>({error:true}),()=>{throw Error('PRIVATE')}]){
+     reply=error
+     await button().onclick()
+     assert.ok(a.all().some(x=>x.textContent.includes('Could not check for updates')))
+     assert.ok(!button().disabled)
+   }
+   for(const result of [null,{revision:'remote'}]){
+     reply=()=>({data:result})
+     await button().onclick()
+     assert.ok(feedback())
+     reply=()=>({error:true})
+     await button().onclick()
+     assert.ok(feedback())
+     assert.equal(note().value,'unsent note')
+     d.nodes.nav.children[1].onclick()
+     assert.ok(feedback())
+     d.nodes.nav.children[2].onclick()
+     assert.ok(feedback())
+     if(selected()!==project)d.nodes.nav.children[1].onclick()
+     assert.equal(note().value,'unsent note')
+   }
+   assert.equal(writes.length,count)
+   let finish
+   reply=()=>new Promise(resolve=>{finish=resolve})
+   const check=button().onclick()
+   global.supabase.from=original
+   discardAndClose()
+   await open()
+   finish({data:{revision:'late'}})
+   await check
+   assert.ok(!feedback())
+   assert.equal(writes.length,count)
+ }finally{global.supabase.from=original}
+}
 })

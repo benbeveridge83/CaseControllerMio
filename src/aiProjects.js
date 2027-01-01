@@ -56,7 +56,11 @@ class ProjectDesk extends HTMLElement {
       return evidenceDrafts.get(p)
     }
     let pendingReceipt
+    // Keep a stale-board warning across project switches. A load or save
+    // replaces this state so a late response cannot label a newer board.
+    let freshness
     function notice(message){
+      freshness=undefined
       pendingReceipt=undefined
       q('nav').replaceChildren()
       q('article').replaceChildren()
@@ -390,6 +394,38 @@ class ProjectDesk extends HTMLElement {
       // Filter after capturing the storage index so edits stay on the right project.
       return projects.map((x,i)=>({x,i})).filter(({x})=>isReadableProject(x)).sort((a,b)=>rank(a.x)-rank(b.x))
     }
+    function offerUpdateCheck(parent){
+      if(!revision)return
+      const state=freshness??={pending:false,message:''}
+      const panel=add(parent,'div','')
+      const button=add(panel,'button','Check for updates')
+      const feedback=add(panel,'small','')
+      feedback.setAttribute('role','status')
+      state.paint=()=>{
+        button.disabled=state.pending
+        feedback.textContent=state.pending?'Checking for updates…':state.message
+      }
+      state.paint()
+      button.onclick=async()=>{
+        if(busy||state.pending||state!==freshness||!dialog.open||!button.isConnected)return
+        state.pending=true
+        state.paint()
+        try{
+          const {data,error}=await table().select('revision').eq('owner_id',owner_id).maybeSingle()
+          if(state!==freshness)return
+          if(error)throw error
+          state.stale=data?.revision!==revision
+          state.message=!state.stale
+            ?'Board was current when checked.'
+            :'Board changed or is unavailable. Copy your unsent drafts before closing and reopening. This view is out of date.'
+        }catch{
+          if(!state.stale)state.message='Could not check for updates. Try again. Your drafts are still here.'
+        }finally{
+          state.pending=false
+          if(state===freshness)state.paint()
+        }
+      }
+    }
     function render(opening=false){
       pendingReceipt=undefined
       const order=Array.isArray(projects)?orderedProjects():[]
@@ -426,6 +462,7 @@ class ProjectDesk extends HTMLElement {
       add(a,'small','Private cloud board · Refresh by reopening. Keep secrets and client data out. Twilio selected · Delivery unverified.')
       add(a,'h2',projectLabel(p,index))
       add(a,'strong',status(p))
+      offerUpdateCheck(a)
       if(unavailable)add(a,'aside','Some projects have invalid saved data. They are hidden and will be preserved when you save.')
       // Bind checks and imports to unique names even after a board reorder.
       const positions=new Map()
