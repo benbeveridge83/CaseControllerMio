@@ -1243,6 +1243,51 @@ for(const [steps,invalid,eligible,held] of [
  assert.equal(writes.length,count)
  assert.deepEqual(data,original)
 }
+// When the board is active, point to the first runner blocker even if it is
+// below unfinished manual work or other broken evidence in display order.
+{
+ const plan=()=>a.all().find(el=>el.className==='schedule')
+ const jump=()=>a.all().find(el=>el.className==='jump')
+ const project={...empty,steps:['Manual',syntax,scheduling,decisions],proof:{1:false,2:null}}
+ data.projects=[project]
+ const original=structuredClone(data)
+ const start=writes.length
+ await open()
+ assert.match(jump().textContent,/milestone 3/)
+ assert.match(plan().textContent,/execution order/)
+ assert.deepEqual(plan().children.map(el=>el.textContent),[
+   'Milestone 4 · '+decisions,'Invalid evidence will stop automatic checks at milestone 3.'
+ ])
+ const row=a.all().find(el=>el.textContent==='Invalid evidence · '+scheduling)
+ let focused=false,scrolled=false
+ row.focus=()=>{focused=true}
+ row.scrollIntoView=()=>{scrolled=true}
+ jump().onclick()
+ assert.ok(focused&&scrolled)
+ assert.deepEqual(data,original)
+ assert.equal(writes.length,start)
+ for(const [label,target] of [[scheduling,2],[syntax,1]]){
+   const broken=a.all().find(el=>el.textContent==='Invalid evidence · '+label)
+   broken.all().find(el=>el.textContent==='Clear invalid evidence').onclick()
+   await tick()
+   assert.match(jump().textContent,new RegExp('milestone '+target+' ·'))
+   const result=run(data.projects,()=> 'passed')
+   const expected=result.changes.filter(c=>c.status==='passed')
+     .map(c=>'Milestone '+(project.steps.indexOf(c.step)+1)+' · '+c.step)
+   assert.deepEqual(plan().children.filter(el=>el.textContent.startsWith('Milestone ')).map(el=>el.textContent),expected)
+   assert.equal(plan().children.some(el=>el.textContent.includes('will stop')),target===2)
+ }
+ assert.equal(writes.length,start+2)
+ for(const [patch,extra] of [
+   [{paused:true},[]],[{question:'Wait?'},[]],[{},[{...project,history:null}]],
+   [{proof:{1:'ok',2:'ok',3:'ok'}},[]],[{steps:[syntax,syntax]},[]]
+ ]){
+   data.projects=[{...project,...patch},...extra]
+   await open()
+   assert.equal(plan(),undefined)
+ }
+ assert.equal(writes.length,start+2)
+}
 // A decision must not release the same invalid job into another blocked cycle.
 {
  const broken={...empty,steps:[syntax,'Manual',decisions],proof:{0:null,1:false,2:'  '}}

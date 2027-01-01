@@ -433,13 +433,14 @@ class ProjectDesk extends HTMLElement {
         bar.max=p.steps.length
         bar.value=completed(p)
       }
-      // Preview only the action that would lift the last hold. When both
-      // holds exist, either action alone still leaves the runner stopped.
+      // The active queue and the preview of lifting the last hold use the
+      // same job order. With both holds, neither action can release a job.
+      const active=!p.paused&&!p.question
       const resuming=p.paused&&!p.question
       let repair=-1
       const eligible=[]
-      if(resuming||(p.question&&!p.paused)){
-        const released={...p,paused:false,question:''}
+      if(!p.paused||!p.question){
+        const released=active?p:{...p,paused:false,question:''}
         for(const [name,step] of projectJobs){
           if(name!==p.name)continue
           const i=p.steps.indexOf(step)
@@ -451,11 +452,14 @@ class ProjectDesk extends HTMLElement {
           eligible.push('Milestone '+(i+1)+' · '+step)
         }
       }
-      function showRelease(parent,action){
-        const panel=add(parent,'div','If you '+action+','+(eligible.length
-          ?' these checks are eligible on the next cycle.':' no automatic checks are eligible.'))
-        panel.className='release'
+      function showSchedule(parent,action){
+        let heading=eligible.length?'Automatic checks in execution order':'Automatic checks blocked'
+        if(action)heading='If you '+action+','+(eligible.length
+          ?' these checks are eligible on the next cycle.':' no automatic checks are eligible.')
+        const panel=add(parent,action?'div':'aside',heading)
+        panel.className=action?'release':'schedule'
         for(const label of eligible)add(panel,'small',label)
+        if(repair>=0)add(panel,'strong','Invalid evidence will stop automatic checks at milestone '+(repair+1)+'.')
       }
       const controls=add(a,'section','')
       const toggle=add(controls,'button',p.paused?'Resume':'Pause')
@@ -470,11 +474,12 @@ class ProjectDesk extends HTMLElement {
         p.priority=!p.priority
         save(p.priority?'Prioritized':'Returned to normal priority')
       }
-      if(resuming&&repair<0)showRelease(a,'resume')
+      if(resuming&&repair<0)showSchedule(a,'resume')
       if(p.paused&&p.question)add(a,'small','Resuming leaves the question open. Automatic checks stay on hold.')
       if(p.next)add(a,'aside','Next · '+p.next)
-      // Otherwise navigate in display order. Navigation never changes evidence.
-      const firstOpen=p.paused||p.question?repair:p.steps.findIndex((_,i)=>!hasEvidence(p,i))
+      if(active&&(eligible.length||repair>=0))showSchedule(a)
+      // Prioritize the runner's first blocker over unrelated unfinished work.
+      const firstOpen=active&&repair<0?p.steps.findIndex((_,i)=>!hasEvidence(p,i)):repair
       let jump
       if(firstOpen>=0){
         jump=add(a,'button','Go to milestone '+(firstOpen+1)+' · '+p.steps[firstOpen])
@@ -486,7 +491,7 @@ class ProjectDesk extends HTMLElement {
         if(repair>=0)add(box,'small','Review and clear invalid evidence at milestone '+(repair+1)+' before continuing. You can also answer and pause.')
         else if(p.paused)add(box,'small','Answering keeps this project paused.')
         else{
-          showRelease(box,'answer and continue')
+          showSchedule(box,'answer and continue')
           add(box,'small','Choose “Answer and pause” to keep automatic checks on hold.')
         }
         const decision=draftForm(box,p,decisions,'Record decision',(v,submitter)=>{
