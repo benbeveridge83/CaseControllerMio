@@ -1509,4 +1509,51 @@ for(const [steps,invalid,eligible,held] of [
    assert.equal(writes.length,count)
  }finally{global.supabase.from=original}
 }
+{
+ // Once an update check finds a mismatch, even pending receipt reads and
+ // implicit form submissions must leave drafts and cloud data alone.
+ const count=writes.length
+ const check=()=>a.all().find(x=>x.textContent==='Check for updates').onclick()
+ const find=caption=>a.all().find(x=>x.textContent===caption)
+ const note=()=>a.all().find(x=>x.children[0]?.placeholder==='Work note')
+ const syntax='Check dashboard syntax'
+ data={revision:'local',projects:[bridge,{name:'Mio project dashboard',paused:true,
+   steps:[syntax],proof:{0:false},history:[]}]}
+ await open()
+ const input=note().children[0]
+ input.value='Keep this draft'
+ input.oninput()
+ const picker=importer()
+ let finish
+ picker.files=[{text:()=>new Promise(resolve=>{finish=resolve})}]
+ const pending=picker.onchange()
+ data.revision='remote'
+ await check()
+ finish(JSON.stringify(receipt))
+ await pending
+ assert.equal(writes.length,count,'outdated receipt attempted a save')
+ assert.ok(picker.disabled)
+ assert.ok(find('Pause').disabled)
+ assert.ok(d.nodes.nav.children[0].children[1].disabled)
+ assert.ok(note().children[1].disabled)
+ note().onsubmit({preventDefault(){}})
+ find('Pause').onclick()
+ assert.equal(writes.length,count)
+ d.nodes.nav.children[2].onclick()
+ assert.ok(find('Clear invalid evidence').disabled)
+ assert.ok(find('Resume').disabled)
+ data.revision='local'
+ await check()
+ assert.ok(!find('Clear invalid evidence').disabled)
+ assert.ok(find('Resume').disabled,'must preserve invalid evidence hold')
+ d.nodes.nav.children[1].onclick()
+ assert.equal(note().children[0].value,'Keep this draft')
+ assert.ok(!importer().disabled)
+ note().onsubmit({preventDefault(){}})
+ await tick()
+ assert.equal(writes.length,count+1)
+ assert.equal(writes.at(-1).revision,'local')
+ assert.match(data.projects[0].history[0],/Keep this draft/)
+ assert.deepEqual(data.projects[0].proof,bridge.proof)
+}
 })

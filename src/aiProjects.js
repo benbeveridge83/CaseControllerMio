@@ -59,7 +59,23 @@ class ProjectDesk extends HTMLElement {
     // Keep a stale-board warning across project switches. A load or save
     // replaces this state so a late response cannot label a newer board.
     let freshness
+    // Track only controls that can write. A revision check must leave
+    // navigation, draft inputs and existing milestone holds intact.
+    const writeControls=new Map()
+    function writeControl(el,blocked=false){
+      writeControls.set(el,blocked)
+      el.disabled=blocked||!!freshness?.stale
+      return el
+    }
+    function writeButton(parent,caption,action){
+      const button=writeControl(add(parent,'button',caption))
+      if(action)button.onclick=()=>{
+        if(!button.disabled&&!busy&&dialog.open&&button.isConnected)action()
+      }
+      return button
+    }
     function notice(message){
+      writeControls.clear()
       freshness=undefined
       pendingReceipt=undefined
       q('nav').replaceChildren()
@@ -106,13 +122,15 @@ class ProjectDesk extends HTMLElement {
     // Closing reloads on the next open. Check every project, including drafts
     // hidden by navigation or a receipt, without serializing any of them.
     const discard=q('#discard')
-    function requestClose(){
-      // The board stays open under the discard prompt. Invalidate the read
-      // now, even if the user later returns to the same file input.
+    function cancelReceipt(){
       if(pendingReceipt){
         pendingReceipt.feedback.textContent='Receipt check canceled. Choose the file again to retry.'
         pendingReceipt=undefined
       }
+    }
+    function requestClose(){
+      // Cancel even if the user later returns to the same file input.
+      cancelReceipt()
       const drafts=Array.isArray(projects)&&(names.has(projects)||projects.some(p=>
         names.has(p)||decisions.has(p)||questions.has(p)||notes.has(p)||evidenceDrafts.get(p)?.size))
       if(unconfirmed||drafts)discard.showModal()
@@ -237,8 +255,11 @@ class ProjectDesk extends HTMLElement {
       input.setAttribute('aria-label',label)
       input.maxLength=500
       input.required=true
-      add(f,'button',caption)
-      f.onsubmit=e=>{e.preventDefault();if(input.value.trim())action(input.value.trim(),e.submitter)}
+      writeButton(f,caption)
+      f.onsubmit=e=>{
+        e.preventDefault()
+        if(!freshness?.stale&&input.value.trim())action(input.value.trim(),e.submitter)
+      }
       return f
     }
     // Drafts never change scheduling. Only the submitted field is consumed,
@@ -280,14 +301,15 @@ class ProjectDesk extends HTMLElement {
       f.className='naming'
       if(!canSchedule)return
       const field=f.children[0],remember=field.oninput
-      const pause=add(f,'button','Add and pause')
+      const pause=writeButton(f,'Add and pause')
       pause.value='pause'
       const hint=add(f,'small','')
       hint.setAttribute('role','status')
       function preview(){
         const value=field.value.trim()
         const eligible=value&&!validate(value)&&canSchedule(value)
-        pause.hidden=pause.disabled=!eligible
+        pause.hidden=!eligible
+        writeControl(pause,!eligible)
         hint.textContent=eligible?'Add makes this check eligible on the next cycle. Add and pause holds all automatic checks for this project until you resume.':''
         hint.hidden=!eligible
       }
@@ -333,7 +355,7 @@ class ProjectDesk extends HTMLElement {
       add(a,'small',resumeOnly
         ?'Import a resumed bridge receipt to verify restart recovery. Mio checks the contents only.'
         :'Import the local echo and reversal receipt. A resumed receipt also verifies restart recovery. Mio checks the contents only.')
-      const file=add(a,'input','')
+      const file=writeControl(add(a,'input',''))
       file.type='file'
       file.accept='.json'
       file.setAttribute('aria-label',resumeOnly?'Resumed bridge receipt':'Local bridge receipt')
@@ -343,7 +365,7 @@ class ProjectDesk extends HTMLElement {
         const selected=file.files[0]
         if(!selected)return
         file.value=''
-        const current=()=>q('dialog').open&&!busy&&revision===openedAtRevision&&projects[index]===p&&file.isConnected&&!p.paused&&!p.question
+        const current=()=>!file.disabled&&q('dialog').open&&!busy&&revision===openedAtRevision&&projects[index]===p&&file.isConnected&&!p.paused&&!p.question
         const reject=reason=>{
           if(current())feedback.textContent='Invalid pilot receipt. '+reason+' Progress unchanged.'
         }
@@ -415,9 +437,11 @@ class ProjectDesk extends HTMLElement {
           if(state!==freshness)return
           if(error)throw error
           state.stale=data?.revision!==revision
+          if(state.stale)cancelReceipt()
+          for(const [control,blocked] of writeControls)control.disabled=blocked||state.stale
           state.message=!state.stale
             ?'Board was current when checked.'
-            :'Board changed or is unavailable. Copy your unsent drafts before closing and reopening. This view is out of date.'
+            :'Board changed or is unavailable. Saving is disabled. Copy your unsent drafts before closing and reopening. This view is out of date.'
         }catch{
           if(!state.stale)state.message='Could not check for updates. Try again. Your drafts are still here.'
         }finally{
@@ -428,6 +452,7 @@ class ProjectDesk extends HTMLElement {
     }
     function render(opening=false){
       pendingReceipt=undefined
+      writeControls.clear()
       const order=Array.isArray(projects)?orderedProjects():[]
       if(!order.length){
         notice('Board needs review')
@@ -516,18 +541,18 @@ class ProjectDesk extends HTMLElement {
         if(repair>=0)add(panel,'strong','Invalid evidence will stop automatic checks at milestone '+(repair+1)+'.')
       }
       const controls=add(a,'section','')
-      const toggle=add(controls,'button',p.paused?'Resume':'Pause')
-      if(resuming&&repair>=0){
-        toggle.disabled=true
-        add(a,'aside','Review and clear invalid evidence at milestone '+(repair+1)+' before resuming.')
-      }else toggle.onclick=()=>{
+      const toggle=writeButton(controls,p.paused?'Resume':'Pause',()=>{
         p.paused=!p.paused
         save(p.paused?'Paused':'Resumed')
+      })
+      if(resuming&&repair>=0){
+        writeControl(toggle,true)
+        add(a,'aside','Review and clear invalid evidence at milestone '+(repair+1)+' before resuming.')
       }
-      add(controls,'button',p.priority?'Normal priority':'Prioritize').onclick=()=>{
+      writeButton(controls,p.priority?'Normal priority':'Prioritize',()=>{
         p.priority=!p.priority
         save(p.priority?'Prioritized':'Returned to normal priority')
-      }
+      })
       if(resuming&&repair<0)showSchedule(a,'resume')
       if(p.paused&&p.question)add(a,'small','Resuming leaves the question open. Automatic checks stay on hold.')
       if(p.next)add(a,'aside','Next · '+p.next)
@@ -557,9 +582,9 @@ class ProjectDesk extends HTMLElement {
           p.question=''
           save((hold?'Paused · ':'')+question+' — '+v)
         },p.paused?'Answer':'Answer and continue')
-        if(!p.paused)add(decision,'button','Answer and pause').value='pause'
+        if(!p.paused)writeButton(decision,'Answer and pause').value='pause'
         if(repair>=0){
-          decision.children[1].disabled=true
+          writeControl(decision.children[1],true)
           // Guard implicit submission before draftForm consumes the draft.
           const submit=decision.onsubmit
           decision.onsubmit=e=>e.submitter?.value==='pause'?submit(e):e.preventDefault()
@@ -592,15 +617,14 @@ class ProjectDesk extends HTMLElement {
           const canRun=automatic&&!checkHold(projects,p,step)
           const actions=canRun?add(row,'div',''):row
           function action(caption,pause){
-            const button=add(actions,'button',caption)
-            button.onclick=()=>{
-              if(busy||!dialog.open||!button.isConnected||projects[index]!==p)return
+            writeButton(actions,caption,()=>{
+              if(projects[index]!==p)return
               if(invalid?!invalidEvidence(p,i):!hasEvidence(p,i))return
               delete p.proof[i]
               if(pause)p.paused=true
               const event=invalid?'Cleared invalid evidence':'Reopened'
               save(event+(pause?' and paused':'')+' · '+position+archiveMarker+previous)
-            }
+            })
           }
           action(invalid?'Clear invalid evidence':'Reopen',false)
           if(canRun){
@@ -663,13 +687,12 @@ class ProjectDesk extends HTMLElement {
         add(review,'p','No milestone owns this saved value. Move it to Activity before adding a milestone. Your draft will stay here.')
         const previous=JSON.stringify(p.proof[slot])
         add(review,'p',previous)
-        const move=add(review,'button','Move unmatched evidence to Activity')
-        move.onclick=()=>{
-          if(busy||!dialog.open||!move.isConnected||projects[index]!==p)return
+        writeButton(review,'Move unmatched evidence to Activity',()=>{
+          if(projects[index]!==p)return
           if(p.steps.length!==slot||!Object.hasOwn(p.proof,slot))return
           delete p.proof[slot]
           save('Archived unmatched evidence · Position '+(slot+1)+archiveMarker+previous)
-        }
+        })
       }
       nameForm(a,p,'New milestone',v=>{
         if(p.steps.includes(v))return 'This milestone name is already in use. Choose another name.'
