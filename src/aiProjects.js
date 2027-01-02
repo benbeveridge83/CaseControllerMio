@@ -143,12 +143,14 @@ class ProjectDesk extends HTMLElement {
       showDrafts(review)
       review.scrollTop=0
     }
+    function hasDrafts(){
+      return Array.isArray(projects)&&(names.has(projects)||projects.some(p=>
+        names.has(p)||decisions.has(p)||questions.has(p)||notes.has(p)||evidenceDrafts.get(p)?.size))
+    }
     function requestClose(){
       // Cancel even if the user later returns to the same file input.
       cancelReceipt()
-      const drafts=Array.isArray(projects)&&(names.has(projects)||projects.some(p=>
-        names.has(p)||decisions.has(p)||questions.has(p)||notes.has(p)||evidenceDrafts.get(p)?.size))
-      if(unconfirmed||drafts){
+      if(unconfirmed||hasDrafts()){
         reviewDrafts()
         discard.showModal()
       }else dialog.close()
@@ -451,29 +453,59 @@ class ProjectDesk extends HTMLElement {
       const state=freshness??={pending:false,message:''}
       const panel=add(parent,'div','')
       const button=add(panel,'button','Check for updates')
+      const reload=add(panel,'button','Reload latest board')
       const feedback=add(panel,'small','')
       feedback.setAttribute('role','status')
       state.paint=()=>{
-        button.disabled=state.pending
-        feedback.textContent=state.pending?'Checking for updates…':state.message
+        button.disabled=reload.disabled=!!state.pending
+        reload.hidden=!state.stale
+        feedback.textContent=state.pending||state.message
       }
       state.paint()
-      button.onclick=async()=>{
-        if(busy||state.pending||state!==freshness||!dialog.open||!button.isConnected)return
-        state.pending=true
+      button.onclick=()=>read(false)
+      reload.onclick=()=>read(true)
+      const draftWarning='Your drafts are still here. Saving is disabled. Choose Close to review and copy drafts before reloading.'
+      async function read(full){
+        if(busy||state.pending||state!==freshness||!dialog.open||!button.isConnected||discard.open)return
+        if(full&&!state.stale)return
+        if(full&&hasDrafts()){
+          state.message=draftWarning
+          state.paint()
+          return
+        }
+        state.pending=full?'Reloading board…':'Checking for updates…'
         state.paint()
         try{
-          const {data,error}=await table().select('revision').eq('owner_id',owner_id).maybeSingle()
-          if(state!==freshness)return
+          const {data,error}=await table().select(full?'projects,revision':'revision').eq('owner_id',owner_id).maybeSingle()
+          if(state!==freshness||!dialog.open)return
           if(error)throw error
+          if(full){
+            // Navigation and typing stay available during the read. Never
+            // transfer a draft by name or index across board revisions.
+            if(hasDrafts()||discard.open){
+              state.message=draftWarning
+              return
+            }
+            if(typeof data?.revision!=='string'||!data.revision.trim()
+              ||!Array.isArray(data.projects)||!data.projects.some(isReadableProject))throw Error()
+            projects=data.projects
+            revision=data.revision
+            freshness=undefined
+            render(true)
+            q('nav').scrollTop=q('article').scrollTop=0
+            freshness.message='Latest board loaded.'
+            freshness.paint()
+            return
+          }
           state.stale=data?.revision!==revision
           if(state.stale)cancelReceipt()
           for(const [control,blocked] of writeControls)control.disabled=blocked||state.stale
           state.message=!state.stale
             ?'Board was current when checked.'
-            :'Board changed or is unavailable. Saving is disabled. If you have drafts, choose Close to review and copy them. Reopen to reload.'
+            :'Board changed or is unavailable. Saving is disabled. Reload to see the latest queue.'
         }catch{
-          if(!state.stale)state.message='Could not check for updates. Try again. Your drafts are still here.'
+          if(full)state.message='Could not reload the board. Saving is disabled. Try again.'
+          else if(!state.stale)state.message='Could not check for updates. Try again. Your drafts are still here.'
         }finally{
           state.pending=false
           if(state===freshness)state.paint()

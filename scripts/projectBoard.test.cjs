@@ -1607,4 +1607,72 @@ for(const [steps,invalid,eligible,held] of [
  close()
  assert.equal(dialog.open,false)
 }
+{
+ // Refresh a stale snapshot without closing, writing or transferring a draft
+ // to a different project. A draft may appear while the read is in flight.
+ const count=writes.length
+ const find=caption=>a.all().find(x=>x.textContent===caption)
+ const check=()=>find('Check for updates')
+ const reload=()=>find('Reload latest board')
+ const note=()=>a.all().find(x=>x.placeholder==='Work note')
+ const original=global.supabase.from
+ data={revision:'old',projects:[empty,bridge]}
+ await open()
+ assert.ok(!reload()||reload().hidden)
+ data={revision:'new',projects:[bridge,waiting]}
+ await check().onclick()
+ assert.ok(reload()&&!reload().hidden,'missing stale board reload')
+ const reads=[]
+ let reply
+ try{
+   global.supabase.from=()=>({
+     select(columns){reads.push(columns);return this},
+     eq(key,value){reads.push([key,value]);return this},
+     maybeSingle(){return reply()}
+   })
+   for(const result of [{error:true},{data:null},{data:{projects:[waiting]}},
+     {data:{revision:'bad',projects:[null]}}]){
+     reply=()=>result
+     await reload().onclick()
+     assert.equal(selected(),empty.name)
+     assert.ok(find('Pause').disabled)
+     assert.ok(!reload().disabled)
+     assert.ok(a.all().some(x=>x.textContent.includes('Could not reload')))
+   }
+   let finish
+   reply=()=>new Promise(resolve=>{finish=resolve})
+   const pending=reload().onclick()
+   assert.ok(check().disabled&&reload().disabled)
+   const n=reads.length
+   await check().onclick()
+   await reload().onclick()
+   note().value='Keep this note'
+   note().oninput()
+   d.nodes.nav.children[2].onclick()
+   assert.ok(reload().disabled)
+   finish({data:structuredClone(data)})
+   await pending
+   assert.equal(selected(),bridge.name)
+   assert.ok(find('Pause').disabled)
+   await reload().onclick()
+   assert.equal(reads.length,n,'hidden draft should prevent a reload')
+   d.nodes.nav.children[1].onclick()
+   assert.equal(note().value,'Keep this note')
+   note().value=''
+   note().oninput()
+   reply=()=>({data:structuredClone(data)})
+   await reload().onclick()
+   assert.deepEqual(reads.slice(n),['projects,revision',['owner_id','owner']])
+   assert.equal(writes.length,count)
+   assert.equal(dialog.open,true)
+   assert.ok(!reload()||reload().hidden)
+   assert.ok(find('Retry now?'))
+   assert.ok(!find('Pause').disabled)
+ }finally{global.supabase.from=original}
+ await answer('Answer and pause','Reviewed')
+ assert.equal(writes.length,count+1)
+ assert.equal(writes.at(-1).revision,'new')
+ assert.ok(data.projects[1].paused)
+ assert.deepEqual(data.projects[0],bridge)
+}
 })
