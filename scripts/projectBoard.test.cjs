@@ -1072,6 +1072,7 @@ for(const reopenEarly of [false,true]){
  // An unconfirmed submission also needs protection, even without other drafts.
  close()
  assert.equal(d.nodes['#discard'].open,true)
+ assert.ok(d.nodes['#draftReview'].all().some(x=>x.textContent.includes('Keep my draft')))
  d.nodes['#keep'].onclick()
  assert.ok(a.all().some(x=>x.textContent.includes('Keep my draft')))
  discardAndClose()
@@ -1141,8 +1142,16 @@ global.supabase.from=from
  discardAndClose()
  await open()
  assert.ok(draft())
+ close()
+ const review=()=>d.nodes['#draftReview'].all().map(x=>x.textContent)
+ assert.ok(review().includes('Save unconfirmed'))
  finishCheck({data:{revision:committed.revision}})
  await checking
+ assert.ok(review().includes('Save confirmed.'))
+ assert.ok(!review().some(text=>text.includes('Review before retry')))
+ d.nodes['#discard'].oncancel({preventDefault(){}})
+ assert.equal(d.nodes['#discard'].open,false)
+ assert.deepEqual(review(),[''])
  assert.equal(verify(),undefined)
  assert.ok(a.all().some(x=>x.textContent==='Resume'))
  assert.equal(selected(),waiting.name)
@@ -1555,5 +1564,47 @@ for(const [steps,invalid,eligible,held] of [
  assert.equal(writes.at(-1).revision,'local')
  assert.match(data.projects[0].history[0],/Keep this draft/)
  assert.deepEqual(data.projects[0].proof,bridge.proof)
+}
+{
+ // A stale board cannot save. Review drafts from all projects before
+ // discarding, including fields hidden by sorting or duplicate labels.
+ const count=writes.length
+ const review=()=>d.nodes['#draftReview']?.all().map(el=>el.textContent)??[]
+ const type=(field,value)=>{field.value=value;field.oninput()}
+ const field=label=>a.all().find(x=>x.placeholder===label)
+ data={revision:'original',projects:[
+   {...empty,steps:['Manual','Manual'],history:['private saved history']},
+   {...waiting,name:'Cline bridge',question:'Resume now?'}
+ ]}
+ await open()
+ type(d.nodes.nav.children[0].children[0],'Project draft')
+ type(field('Record decision'),'Wait for approval')
+ type(field('New milestone'),'Milestone draft')
+ d.nodes.nav.children[2].onclick()
+ type(field('Open question'),'Which check?')
+ type(field('Work note'),'<b>Unsent</b>')
+ type(a.all().filter(x=>x.placeholder==='Evidence for Manual')[1],'Second only')
+ data.revision='newer'
+ const before=structuredClone(data)
+ await a.all().find(x=>x.textContent==='Check for updates').onclick()
+ close()
+ for(const label of ['Project draft','Resume now?','Wait for approval','Milestone draft',
+   'Which check?','<b>Unsent</b>','Second only','Project 1 · Mio project dashboard · Milestone 2 · Manual',
+   'Project 2 · Cline bridge'])assert.ok(review().includes(label),'missing draft context '+label)
+ assert.ok(!review().includes('private saved history'))
+ d.nodes['#keep'].onclick()
+ assert.deepEqual(review(),[''])
+ assert.equal(field('Work note').value,'<b>Unsent</b>')
+ type(field('Work note'),'Replacement')
+ dialog.oncancel({preventDefault(){}})
+ assert.ok(review().includes('Replacement'))
+ assert.ok(!review().includes('<b>Unsent</b>'))
+ d.nodes['#leave'].onclick()
+ assert.deepEqual(review(),[''])
+ assert.deepEqual(data,before)
+ assert.equal(writes.length,count)
+ await open()
+ close()
+ assert.equal(dialog.open,false)
 }
 })

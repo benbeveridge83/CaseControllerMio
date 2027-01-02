@@ -28,11 +28,14 @@ class ProjectDesk extends HTMLElement {
     [tabindex="-1"]:focus{outline:2px solid #147b71;outline-offset:4px}
     @media(max-width:640px){main{display:block}nav{max-height:160px}dialog{height:90vh}form{flex-wrap:wrap}}
     #discard{width:min(380px,80vw);height:auto;padding:20px}#discard section{flex-wrap:wrap;margin-bottom:0}
+    #draftReview{max-height:40vh;overflow:auto;overflow-wrap:anywhere}
+    #draftReview details{margin-top:8px}#draftReview summary{color:#125853}
     #keep{background:#125853;color:white}
     </style><button id="open">AI Projects</button><dialog aria-label="AI Projects"><header><strong>AI Projects</strong><span></span><button>Close</button></header><main><nav></nav><article></article></main></dialog>
     <dialog id="discard" aria-labelledby="leaveTitle" aria-describedby="leaveHint">
       <h2 id="leaveTitle">Discard local edits?</h2>
       <p id="leaveHint">Reopening reloads the board. Copy any unsent drafts or unconfirmed edits first. Closing won’t cancel a save already in progress.</p>
+      <div id="draftReview"></div>
       <section><button id="keep" autofocus>Keep editing</button><button id="leave">Discard and close</button></section>
     </dialog>`
     const q=s=>root.querySelector(s)
@@ -41,7 +44,7 @@ class ProjectDesk extends HTMLElement {
     const table=()=>supabase.from('mio_project_boards')
     const launcher=q('#open'),dialog=q('dialog')
     const title=launcher.textContent
-    let projects,revision,index=0,busy=false,unseenFailure=false,unconfirmed=false
+    let projects,revision,index=0,busy=false,unseenFailure=false,unconfirmed=''
     // Each read creates new project objects. Never serialize a draft or key it
     // by a name or question that another project can share.
     const decisions=new WeakMap()
@@ -93,7 +96,7 @@ class ProjectDesk extends HTMLElement {
       }
       busy=true
       projects=[]
-      unconfirmed=false
+      unconfirmed=''
       notice('Loading…')
       try{
         const {data,error}=await table().select('projects,revision').eq('owner_id',owner_id).maybeSingle()
@@ -128,18 +131,37 @@ class ProjectDesk extends HTMLElement {
         pendingReceipt=undefined
       }
     }
+    // Use the same read-only review as a failed save. Rebuild on each
+    // close so hidden drafts are visible and cleared fields stay gone.
+    const review=q('#draftReview')
+    function reviewDrafts(){
+      review.replaceChildren()
+      if(unconfirmed){
+        add(review,'h3','Save unconfirmed')
+        add(review,'p',unconfirmed)
+      }
+      showDrafts(review)
+      review.scrollTop=0
+    }
     function requestClose(){
       // Cancel even if the user later returns to the same file input.
       cancelReceipt()
       const drafts=Array.isArray(projects)&&(names.has(projects)||projects.some(p=>
         names.has(p)||decisions.has(p)||questions.has(p)||notes.has(p)||evidenceDrafts.get(p)?.size))
-      if(unconfirmed||drafts)discard.showModal()
-      else dialog.close()
+      if(unconfirmed||drafts){
+        reviewDrafts()
+        discard.showModal()
+      }else dialog.close()
     }
     q('header button').onclick=requestClose
     dialog.oncancel=e=>{e.preventDefault();requestClose()}
-    q('#keep').onclick=()=>discard.close()
-    q('#leave').onclick=()=>{discard.close();dialog.close()}
+    function dismissReview(){
+      review.replaceChildren()
+      discard.close()
+    }
+    discard.oncancel=e=>{e.preventDefault();dismissReview()}
+    q('#keep').onclick=dismissReview
+    q('#leave').onclick=()=>{dismissReview();dialog.close()}
     async function save(event){
       if(busy)return
       busy=true
@@ -155,34 +177,38 @@ class ProjectDesk extends HTMLElement {
         revision=data.revision
         render()
       }catch{
-        unconfirmed=true
+        unconfirmed='Project '+(index+1)+' · '+projects[index].name+' · '+event
+        if(discard.open)reviewDrafts()
         notice('Save unconfirmed')
         // Keep the attempted edit in the dialog only, without persisting or retrying it.
         flagClosedDraft()
         add(q('article'),'p','The board may have changed elsewhere. Copy this edit before reopening to reload the cloud version.')
-        add(q('article'),'p','Project '+(index+1)+' · '+projects[index].name+' · '+event)
+        add(q('article'),'p',unconfirmed)
         if(attemptedRevision)offerConfirmation(attemptedRevision)
-        showUnsent(decisions,'decisions')
-        showUnsent(questions,'questions')
-        showUnsent(notes,'work notes')
-        showUnsent(names,'milestone names')
-        if(names.has(projects)){
-          const panel=add(q('article'),'details','')
-          add(panel,'summary','Copy unsent project name before reloading')
-          add(panel,'p',names.get(projects))
-        }
-        showUnsentEvidence()
+        showDrafts(q('article'))
       }finally{busy=false}
     }
     // Navigation is unavailable during recovery. Keep other drafts readable
     // here without adding them to the attempted edit or a newer revision.
-    function showUnsent(drafts,label){
+    function showDrafts(parent){
+      showUnsent(parent,decisions,'decisions')
+      showUnsent(parent,questions,'questions')
+      showUnsent(parent,notes,'work notes')
+      showUnsent(parent,names,'milestone names')
+      if(names.has(projects)){
+        const panel=add(parent,'details','')
+        add(panel,'summary','Copy unsent project name before reloading')
+        add(panel,'p',names.get(projects))
+      }
+      showUnsentEvidence(parent)
+    }
+    function showUnsent(parent,drafts,label){
       let panel
       projects.forEach((p,i)=>{
         const draft=drafts.get(p)
         if(!draft)return
         if(!panel){
-          panel=add(q('article'),'details','')
+          panel=add(parent,'details','')
           add(panel,'summary','Copy unsent '+label+' before reloading')
           add(panel,'small','These drafts are only in this window. Reloading clears them.')
         }
@@ -191,12 +217,12 @@ class ProjectDesk extends HTMLElement {
         add(panel,'p',draft)
       })
     }
-    function showUnsentEvidence(){
+    function showUnsentEvidence(parent){
       let panel
       projects.forEach((p,i)=>{
         evidenceDrafts.get(p)?.forEach((draft,j)=>{
           if(!panel){
-            panel=add(q('article'),'details','')
+            panel=add(parent,'details','')
             add(panel,'summary','Copy unsent evidence before reloading')
             add(panel,'small','These drafts are only in this window. Reloading clears them.')
           }
@@ -232,7 +258,11 @@ class ProjectDesk extends HTMLElement {
           }
           revision=attemptedRevision
           render()
-          unconfirmed=false
+          unconfirmed=''
+          if(discard.open){
+            reviewDrafts()
+            add(review,'p','Save confirmed.')
+          }
           q('header span').textContent='Save confirmed · '+q('header span').textContent
         }catch{
           feedback.textContent='Could not check the saved revision. Try again or copy your edit before reloading.'
@@ -441,7 +471,7 @@ class ProjectDesk extends HTMLElement {
           for(const [control,blocked] of writeControls)control.disabled=blocked||state.stale
           state.message=!state.stale
             ?'Board was current when checked.'
-            :'Board changed or is unavailable. Saving is disabled. Copy your unsent drafts before closing and reopening. This view is out of date.'
+            :'Board changed or is unavailable. Saving is disabled. If you have drafts, choose Close to review and copy them. Reopen to reload.'
         }catch{
           if(!state.stale)state.message='Could not check for updates. Try again. Your drafts are still here.'
         }finally{
